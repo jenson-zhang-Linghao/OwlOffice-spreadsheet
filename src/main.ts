@@ -13,7 +13,7 @@ import "./styles/control.css";
 import "./styles/print.css";
 import "./styles/find.css";
 
-document.title = "humpk-office";
+document.title = "hump-office";
 
 const app = document.getElementById("app");
 if (!app) {

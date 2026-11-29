@@ -1,10 +1,10 @@
-# humpk-office Spreadsheet
+# hump-office Spreadsheet
 
 浏览器里的表格查看与编辑器，面向 `.xlsx` 与自有 JSON。打开本地文件后按网格绘制，再在画布上编辑单元格、公式和样式。
 
 本仓库是作者此前用 JavaScript 写的表格引擎（xlsheet / x-spreadsheet）的重写：在 Cursor 里把原 JS 实现转为 TypeScript，并按一类一文件继续拆模块。模型（稀疏行列、样式索引、Canvas 即时绘制）沿用旧思路，代码是新写的 TS，不是机械翻译。
 
-姐妹仓库：[humpk-office-word](https://github.com/zhangjintao-china-123/humpk-office-word)。不是完整的 Microsoft Excel 替代品。
+姐妹仓库：[hump-office-word](https://github.com/zhangjintao-china-123/humpk-office-word)。不是完整的 Microsoft Excel 替代品。
 
 ## 功能
 
@@ -44,8 +44,8 @@ flowchart LR
 ## 安装与运行
 
 ```bash
-git clone https://github.com/zhangjintao-china-123/humpk-office-spreadsheet.git
-cd humpk-office-spreadsheet
+git clone https://github.com/zhangjintao-china-123/hump-office-spreadsheet.git
+cd hump-office-spreadsheet
 npm install
 npm run dev
 ```
