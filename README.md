@@ -2,11 +2,11 @@
 
 浏览器里的 Excel 工作簿编辑器。打开本地 `.xlsx` 工作簿，即可编辑单元格、公式和样式。
 
-[在线使用](https://zhangjintao-china-123.github.io/hump-office-spreadsheet/)
+[在线使用](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/)
 
 本仓库是作者此前用 JavaScript 写的表格引擎（xlsheet / x-spreadsheet）的重写：在 Cursor 里把原 JS 实现转为 TypeScript，并按一类一文件继续拆模块。模型（稀疏行列、样式索引、Canvas 即时绘制）沿用旧思路，代码是新写的 TS，不是机械翻译。
 
-姐妹仓库：[hump-office-word](https://github.com/zhangjintao-china-123/humpk-office-word)。不是完整的 Microsoft Excel 替代品。
+姐妹仓库：[hump-office-docx](https://github.com/jenson-zhang-Linghao/hump-office-docx)。不是完整的 Microsoft Excel 替代品。
 
 ## 功能
 
@@ -53,7 +53,7 @@ flowchart LR
 ## 安装与运行
 
 ```bash
-git clone https://github.com/zhangjintao-china-123/hump-office-spreadsheet.git
+git clone https://github.com/jenson-zhang-Linghao/hump-office-spreadsheet.git
 cd hump-office-spreadsheet
 npm install
 npm run dev
