@@ -5,10 +5,15 @@ import {
   CHART_COLORS,
   chartDataForKind,
   parseChartRange,
+  readChartFormat,
   resolveChartData,
+  type ChartAxisFormat,
   type ChartData,
   type ChartKind,
+  type ChartReference,
   type ChartSeries,
+  type ChartSeriesBinding,
+  type ChartSheetLookup,
   type ChartSource,
   type SheetChart,
 } from "../../model/SheetChart";
@@ -63,20 +68,21 @@ export function xmlEscape(value: string): string {
     .replaceAll('"', "&quot;").replaceAll("'", "&apos;");
 }
 
-export function chartXml(sheet: Sheet, chart: SheetChart): string {
-  const data = chartDataForKind(chart.kind, resolveChartData(sheet, chart));
+export function chartXml(sheet: Sheet, chart: SheetChart, findSheet?: ChartSheetLookup): string {
+  const data = chartDataForKind(chart.kind, resolveChartData(sheet, chart, findSheet));
   const isCircular = chart.kind === "pie" || chart.kind === "doughnut";
-  const legend = chart.legend ? '<c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>' : "";
-  const body = chartElement(sheet.name, chart.kind, data);
+  const legend = chart.legend ? `<c:legend><c:legendPos val="${chart.format?.legendPosition ?? "t"}"/><c:overlay val="0"/></c:legend>` : "";
+  const body = chartElement(sheet.name, chart, data);
   const title = chart.title ? `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>${xmlEscape(chart.title)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>` : "";
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <c:chartSpace xmlns:c="${CHART}" xmlns:a="${DRAWING}" xmlns:r="${REL}"><c:lang val="zh-CN"/>
-<c:chart>${title}<c:autoTitleDeleted val="${Number(!chart.title)}"/><c:plotArea><c:layout/>${body}${isCircular ? "" : axes(chart.kind)}</c:plotArea>
+<c:chart>${title}<c:autoTitleDeleted val="${Number(!chart.title)}"/><c:plotArea><c:layout/>${body}${isCircular ? "" : axes(chart)}</c:plotArea>
 ${legend}<c:plotVisOnly val="0"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`;
 }
 
-function chartElement(sheet: string, kind: ChartKind, data: ChartData): string {
-  const series = data.series.map((value, index) => seriesXml(sheet, kind, data, value, index)).join("");
+function chartElement(sheet: string, chart: SheetChart, data: ChartData): string {
+  const { kind } = chart;
+  const series = data.series.map((value, index) => seriesXml(sheet, chart, data, value, index)).join("");
   const ids = '<c:axId val="100"/><c:axId val="200"/>';
   if (kind === "pie" || kind === "doughnut") {
     const hole = kind === "doughnut" ? '<c:holeSize val="52"/>' : "";
@@ -87,25 +93,36 @@ function chartElement(sheet: string, kind: ChartKind, data: ChartData): string {
       <c:varyColors val="0"/>${series}<c:gapWidth val="95"/>${ids}</c:barChart>`;
   }
   if (kind === "scatter") return `<c:scatterChart><c:scatterStyle val="marker"/>${series}${ids}</c:scatterChart>`;
+  if (kind === "radar") return `<c:radarChart><c:radarStyle val="marker"/><c:varyColors val="0"/>${series}${ids}</c:radarChart>`;
   return `<c:${kind}Chart><c:grouping val="standard"/><c:varyColors val="0"/>${series}${ids}</c:${kind}Chart>`;
 }
 
-function seriesXml(sheet: string, kind: ChartKind, data: ChartData, series: ChartSeries, index: number): string {
-  const title = series.titleRef ? stringReference(sheet, series.titleRef, [series.name]) : `<c:v>${xmlEscape(series.name)}</c:v>`;
-  const dataValues = numberReference(sheet, series.valueRef, series.values);
-  const color = CHART_COLORS[index % CHART_COLORS.length].slice(1).toUpperCase();
+function seriesXml(sheet: string, chart: SheetChart, data: ChartData, series: ChartSeries, index: number): string {
+  const { kind } = chart;
+  const binding = series.binding;
+  const nameRef = binding?.title?.ref || series.titleRef;
+  const title = nameRef ? stringReference(binding?.title?.sheet ?? sheet, nameRef, [series.name]) : `<c:v>${xmlEscape(series.name)}</c:v>`;
+  const dataValues = numberReference(binding?.values?.sheet ?? sheet, binding?.values?.ref || series.valueRef, series.values);
+  const style = chart.format?.series?.[index];
+  const color = (style?.color ?? CHART_COLORS[index % CHART_COLORS.length]).slice(1).toUpperCase();
   const fill = `<a:solidFill><a:srgbClr val="${color}"/></a:solidFill>`;
-  const shape = kind === "line" ? `<c:spPr><a:ln>${fill}</a:ln></c:spPr>`
+  const dash = style?.dash ? `<a:prstDash val="${style.dash}"/>` : "";
+  const shape = kind === "line" || kind === "radar" ? `<c:spPr><a:ln>${fill}${dash}</a:ln></c:spPr>`
     : ["column", "bar", "area"].includes(kind) ? `<c:spPr>${fill}</c:spPr>` : "";
-  const marker = kind === "line" || kind === "scatter" ? `<c:marker><c:symbol val="circle"/><c:size val="5"/><c:spPr>${fill}</c:spPr></c:marker>` : "";
+  const marker = kind === "line" || kind === "scatter" || kind === "radar"
+    ? `<c:marker><c:symbol val="circle"/><c:size val="5"/><c:spPr>${fill}</c:spPr></c:marker>` : "";
   const properties = `<c:idx val="${index}"/><c:order val="${index}"/><c:tx>${title}</c:tx>${shape}${marker}`;
+  const categorySheet = binding?.categories?.sheet ?? sheet;
+  const categoryRef = binding?.categories?.ref || data.categoryRef;
+  const labels = series.categoryLabels ?? data.labels;
   if (kind === "scatter") {
-    const values = data.categoryNumbers.some((value) => value !== null)
-      ? numberReference(sheet, data.categoryRef, data.categoryNumbers)
-      : numberReference(sheet, undefined, data.labels.map((_, index) => index + 1));
+    const numbers = series.categoryNumbers ?? data.categoryNumbers;
+    const values = numbers.some((value) => value !== null)
+      ? numberReference(categorySheet, categoryRef, numbers)
+      : numberReference(sheet, undefined, labels.map((_, index) => index + 1));
     return `<c:ser>${properties}<c:xVal>${values}</c:xVal><c:yVal>${dataValues}</c:yVal></c:ser>`;
   }
-  const categories = stringReference(sheet, data.categoryRef, data.labels);
+  const categories = stringReference(categorySheet, categoryRef, labels);
   return `<c:ser>${properties}<c:cat>${categories}</c:cat><c:val>${dataValues}</c:val></c:ser>`;
 }
 
@@ -128,24 +145,29 @@ function qualifiedRef(sheet: string, ref: string): string {
   return xmlEscape(`'${sheet.replaceAll("'", "''")}'!${absolute}`);
 }
 
-function axes(kind: ChartKind): string {
+function axes(chart: SheetChart): string {
+  const { kind } = chart;
   const bar = kind === "bar";
   const pos = bar ? "l" : "b";
-  const valueAxes = (id: number, partner: number, position: string, grid: boolean) =>
-    `<c:valAx><c:axId val="${id}"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${position}"/>
-    ${grid ? "<c:majorGridlines/>" : ""}<c:numFmt formatCode="General" sourceLinked="1"/><c:tickLblPos val="nextTo"/>
+  const valueAxes = (id: number, partner: number, position: string, grid: boolean, format?: ChartAxisFormat) =>
+    `<c:valAx><c:axId val="${id}"/><c:scaling><c:orientation val="minMax"/>${axisLimit("max", format?.max)}${axisLimit("min", format?.min)}</c:scaling><c:delete val="0"/><c:axPos val="${position}"/>
+    ${grid ? "<c:majorGridlines/>" : ""}<c:numFmt formatCode="${xmlEscape(format?.numberFormat ?? "General")}" sourceLinked="${Number(!format?.numberFormat)}"/><c:tickLblPos val="nextTo"/>
     <c:crossAx val="${partner}"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>`;
-  const category = kind === "scatter" ? valueAxes(100, 200, pos, false)
+  const category = kind === "scatter" ? valueAxes(100, 200, pos, false, chart.format?.xAxis)
     : `<c:catAx><c:axId val="100"/><c:scaling><c:orientation val="${bar ? "maxMin" : "minMax"}"/></c:scaling>
       <c:delete val="0"/><c:axPos val="${pos}"/><c:tickLblPos val="nextTo"/><c:crossAx val="200"/><c:crosses val="autoZero"/>
       <c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/></c:catAx>`;
-  return category + valueAxes(200, 100, bar ? "b" : "l", true);
+  return category + valueAxes(200, 100, bar ? "b" : "l", true, chart.format?.valueAxis);
 }
 
-export function decodeChartXml(xml: string, sheetName: string): (ChartSource & Pick<SheetChart, "kind" | "title" | "legend">) | undefined {
+function axisLimit(name: "min" | "max", value: number | undefined): string {
+  return value === undefined ? "" : `<c:${name} val="${value}"/>`;
+}
+
+export function decodeChartXml(xml: string, sheetName: string): (ChartSource & Pick<SheetChart, "kind" | "title" | "legend" | "format">) | undefined {
   const chart = child(parseXml(xml), "chart");
   const plot = child(chart, "plotArea");
-  const chartTypes: Record<string, ChartKind> = { lineChart: "line", areaChart: "area", pieChart: "pie", doughnutChart: "doughnut", scatterChart: "scatter", barChart: "column" };
+  const chartTypes: Record<string, ChartKind> = { lineChart: "line", areaChart: "area", pieChart: "pie", doughnutChart: "doughnut", scatterChart: "scatter", barChart: "column", radarChart: "radar" };
   const types = plot?.children.filter((node) => node.name.endsWith("Chart"));
   if (types?.length !== 1 || !Object.hasOwn(chartTypes, types[0].name)) return undefined;
   const [main] = types;
@@ -153,11 +175,30 @@ export function decodeChartXml(xml: string, sheetName: string): (ChartSource & P
   if (grouping && grouping !== "standard" && grouping !== "clustered") return undefined;
   const kind = main.name === "barChart" && child(main, "barDir")?.attrs.val === "bar" ? "bar" : chartTypes[main.name];
   const series = main.children.filter((node) => node.name === "ser");
-  const values = series.map((entry) => readRef(child(entry, kind === "scatter" ? "yVal" : "val"), sheetName));
-  if (!values.length || values.some((value) => !value)) return undefined;
-  const valueRanges = values as CellRange[];
-  const categories = readRef(child(series[0], kind === "scatter" ? "xVal" : "cat"), sheetName);
-  const titleRefs = series.map((entry) => readRef(child(entry, "tx"), sheetName));
+  const bindings = series.map((entry) => readSeriesBinding(entry, kind, sheetName));
+  if (!bindings.some((entry) => entry.values || entry.valueCache?.some((point) => point !== null))) return undefined;
+  const source = rectangularSource(bindings) ?? { ref: "", direction: "columns", categories: false, headers: false, bindings } as const;
+  const legend = child(chart, "legend");
+  const valueAxes = plot!.children.filter((node) => node.name === "valAx");
+  const xPosition = (node: XmlNode) => ["t", "b"].includes(child(node, "axPos")?.attrs.val ?? "");
+  const xAxis = kind === "scatter" ? valueAxes.find(xPosition) ?? valueAxes[0] : undefined;
+  const format = readChartFormat({
+    legendPosition: child(legend, "legendPos")?.attrs.val,
+    xAxis: readAxis(xAxis), valueAxis: readAxis(valueAxes.find((node) => node !== xAxis)),
+    series: series.map((entry, index) => readSeriesFormat(entry, index)),
+  });
+  return { ...source, kind, legend: !!legend, title: xmlText(child(child(chart, "title"), "tx")).trim(), ...(format && { format }) };
+}
+
+function rectangularSource(bindings: ChartSeriesBinding[]): ChartSource | undefined {
+  const firstCategory = bindings[0]?.categories?.ref;
+  if (bindings.some(({ values, title, categories, name, categoryCache }, index) =>
+    !values || values.sheet || title?.sheet || categories?.sheet || categories?.ref !== firstCategory
+    || (!title && name && name !== `系列 ${index + 1}`)
+    || categoryCache?.some((value, point) => String(value) !== String(point + 1)))) return undefined;
+  const valueRanges = bindings.map(({ values }) => parseChartRange(values!.ref)!);
+  const categories = firstCategory ? parseChartRange(firstCategory) : undefined;
+  const titleRefs = bindings.map(({ title }) => title && parseChartRange(title.ref));
   const visibleSeries = valueRanges.reduce((range, value) => range.union(value));
   const source = [...titleRefs, categories].reduce<CellRange>((range, part) => part ? range.union(part) : range, visibleSeries);
   let direction: ChartSource["direction"] | undefined;
@@ -168,19 +209,69 @@ export function decodeChartXml(xml: string, sheetName: string): (ChartSource & P
     }
   }
   if (!direction || !parseChartRange(source.toString())) return undefined;
-  return {
-    ref: source.toString(), direction,
-    kind, headers: titleRefs.every((entry) => entry !== undefined),
-    categories: categories !== undefined, legend: !!child(chart, "legend"), title: xmlText(child(child(chart, "title"), "tx")).trim(),
-  };
+  return { ref: source.toString(), direction, headers: titleRefs.every(Boolean), categories: !!categories };
 }
 
-function readRef(container: XmlNode | undefined, sheetName: string): CellRange | undefined {
+function readRef(container: XmlNode | undefined, sheetName: string): ChartReference | undefined {
   const qualified = xmlText(child(child(container, "numRef") ?? child(container, "strRef"), "f")).trim();
   const bang = qualified.lastIndexOf("!");
   if (bang < 0) return undefined;
   const name = qualified.slice(0, bang).replace(/^'|'$/g, "").replaceAll("''", "'");
-  return name.toLowerCase() === sheetName.toLowerCase() ? parseChartRange(qualified.slice(bang + 1)) : undefined;
+  const ref = parseChartRange(qualified.slice(bang + 1));
+  if (!ref || !name || /[\[\]]/.test(name)) return undefined;
+  return { ref: ref.toString(), ...(name.toLowerCase() !== sheetName.toLowerCase() && { sheet: name }) };
+}
+
+function readSeriesBinding(entry: XmlNode, kind: ChartKind, sheetName: string): ChartSeriesBinding {
+  const tx = child(entry, "tx");
+  const valuesNode = child(entry, kind === "scatter" ? "yVal" : "val");
+  const categoriesNode = child(entry, kind === "scatter" ? "xVal" : "cat");
+  const values = readRef(valuesNode, sheetName);
+  const title = readRef(tx, sheetName);
+  const categories = readRef(categoriesNode, sheetName);
+  const name = title ? undefined : child(tx, "v")?.text || String(readCache(tx)?.[0] ?? "");
+  const valueCache = values ? undefined : readCache(valuesNode)?.map((value) => typeof value === "number" ? value : null);
+  const categoryCache = categories ? undefined : readCache(categoriesNode);
+  return {
+    ...(title && { title }), ...(values && { values }), ...(categories && { categories }),
+    ...(name && { name }), ...(valueCache && { valueCache }), ...(categoryCache && { categoryCache }),
+  };
+}
+
+function readCache(container: XmlNode | undefined): Array<number | string | null> | undefined {
+  const numeric = child(container, "numLit") ?? child(child(container, "numRef"), "numCache");
+  const points = numeric ?? child(container, "strLit") ?? child(child(container, "strRef"), "strCache");
+  if (!points) return undefined;
+  const count = Math.min(50000, Math.max(0, Number(child(points, "ptCount")?.attrs.val) || 0));
+  const result: Array<number | string | null> = Array.from({ length: count }, () => null);
+  for (const point of points.children.filter((item) => item.name === "pt")) {
+    const index = Number(point.attrs.idx);
+    const text = child(point, "v")?.text;
+    if (!Number.isInteger(index) || index < 0 || index >= 50000 || text === undefined) continue;
+    const value = numeric ? Number(text) : text;
+    result[index] = typeof value === "number" && !Number.isFinite(value) ? null : value;
+  }
+  return Array.from(result, (value) => value ?? null);
+}
+
+function readAxis(axis: XmlNode | undefined): ChartAxisFormat | undefined {
+  if (!axis) return undefined;
+  const scaling = child(axis, "scaling");
+  return {
+    numberFormat: child(axis, "numFmt")?.attrs.formatCode,
+    min: Number(child(scaling, "min")?.attrs.val), max: Number(child(scaling, "max")?.attrs.val),
+  };
+}
+
+function readSeriesFormat(series: XmlNode, index: number): { color?: string; dash?: string } {
+  const shape = child(series, "spPr");
+  const line = child(shape, "ln");
+  const marker = child(child(series, "marker"), "spPr");
+  const fill = child(shape, "solidFill") ?? child(line, "solidFill") ?? child(marker, "solidFill");
+  const rgb = child(fill, "srgbClr")?.attrs.val;
+  const color = rgb && `#${rgb.toLowerCase()}`;
+  const dash = child(line, "prstDash")?.attrs.val;
+  return { color: color === CHART_COLORS[index % CHART_COLORS.length] ? undefined : color, dash };
 }
 
 function isRectangularSeries(

@@ -76,4 +76,27 @@ describe("sheet charts", () => {
     insertChart.do();
     expect(sheet.charts).toEqual([definition]);
   });
+
+  it("updates cross-sheet chart references after sheet rename or row insertion and undo", () => {
+    const book = Workbook.blank("图表");
+    const owner = book.active();
+    const source = book.addSheet("明细");
+    owner.charts = [{ ...definition, ref: "", bindings: [
+      { values: { sheet: "明细", ref: "D2:D4" }, categories: { sheet: "明细", ref: "A2:A4" } },
+      { values: { ref: "B2:B4" }, categories: { ref: "A2:A4" } },
+    ] }];
+    expect(book.renameSheet(1, "新明细")).toBe(true);
+    const before = owner.charts[0];
+    expect(before.bindings?.[0].values?.sheet).toBe("新明细");
+    const command = new InsertRowCommand({
+      workbook: book, sheet: () => source, engine: () => new FormulaEngine(), afterChange: () => {},
+    }, 0, 1);
+    command.do();
+    expect(owner.charts[0].bindings).toEqual([
+      { values: { sheet: "新明细", ref: "D3:D5" }, categories: { sheet: "新明细", ref: "A3:A5" } },
+      { values: { ref: "B2:B4" }, categories: { ref: "A2:A4" } },
+    ]);
+    command.undo();
+    expect(owner.charts[0]).toEqual(before);
+  });
 });

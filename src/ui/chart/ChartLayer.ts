@@ -7,6 +7,7 @@ import {
   MIN_CHART_WIDTH,
   resolveChartData,
   type ChartData,
+  type ChartSheetLookup,
   type SheetChart,
 } from "../../model/SheetChart";
 import type { ImageRect } from "../../model/SheetImage";
@@ -51,6 +52,7 @@ export class ChartLayer {
     private readonly remove: (chart: SheetChart) => void,
     private readonly move: (chart: SheetChart, bounds: ImageRect) => void,
     private readonly onSelectionChange: () => void,
+    private readonly findSheet?: ChartSheetLookup,
   ) {
     this.element.className = "ho-sheet-chart-layer";
     this.element.setAttribute("aria-label", "工作表图表");
@@ -99,7 +101,7 @@ export class ChartLayer {
       if (changed) {
         card.chart = chart;
         card.revision = revision;
-        card.data = resolveChartData(sheet, chart);
+        card.data = resolveChartData(sheet, chart, this.findSheet);
         card.frame.setAttribute("aria-label", chart.title || CHART_TYPES.find((entry) => entry.id === chart.kind)!.label);
       }
       if (changed || wasResized || zoomChanged) this.repaint(card, chart, bounds, zoomChanged);

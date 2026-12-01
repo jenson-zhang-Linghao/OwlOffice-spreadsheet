@@ -138,7 +138,7 @@ export class Workspace implements EditHost {
   private readonly hbar: SheetScrollbar;
   private readonly canvas: HTMLCanvasElement;
   private readonly chartLayer: ChartLayer;
-  private readonly chartEditor = new ChartEditor();
+  private readonly chartEditor = new ChartEditor((name) => this.workbook.sheetNamed(name));
   private chartDataRevision = 0;
   readonly editor: HTMLTextAreaElement;
   readonly capture: HTMLInputElement;
@@ -160,7 +160,7 @@ export class Workspace implements EditHost {
   private readonly noteEditor = new NoteEditor();
   private readonly noteLayer: NoteLayer;
   private readonly noteTip = new NoteTip();
-  private readonly printUi = new PrintPreview();
+  private readonly printUi = new PrintPreview((name) => this.workbook.sheetNamed(name));
   formulaBarVisible = true;
   private readonly recentFunctions: string[] = [];
   private readonly stopImageReady: () => void;
@@ -220,6 +220,7 @@ export class Workspace implements EditHost {
         this.emitUi();
         if (!this.selectedChart()) this.focusCapture();
       },
+      (name) => this.workbook.sheetNamed(name),
     );
     this.noteLayer = new NoteLayer(this.grid);
     this.scroll.addEventListener("pointerdown", () => this.chartLayer.select());

@@ -13,6 +13,7 @@ export const CHART_TYPES = [
   { id: "pie", label: "饼图" },
   { id: "doughnut", label: "圆环图" },
   { id: "scatter", label: "散点图" },
+  { id: "radar", label: "雷达图" },
 ] as const;
 
 export type ChartKind = typeof CHART_TYPES[number]["id"];
@@ -23,6 +24,41 @@ export interface ChartSource {
   direction: ChartDirection;
   headers: boolean;
   categories: boolean;
+  bindings?: ChartSeriesBinding[];
+}
+
+export type ChartSheetLookup = (name: string) => Sheet | undefined;
+
+export interface ChartReference {
+  sheet?: string;
+  ref: string;
+}
+
+export interface ChartSeriesBinding {
+  title?: ChartReference;
+  values?: ChartReference;
+  categories?: ChartReference;
+  name?: string;
+  valueCache?: Array<number | null>;
+  categoryCache?: Array<string | number | null>;
+}
+
+export interface ChartAxisFormat {
+  numberFormat?: string;
+  min?: number;
+  max?: number;
+}
+
+export interface ChartSeriesFormat {
+  color?: string;
+  dash?: string;
+}
+
+export interface ChartFormat {
+  legendPosition?: "t" | "b" | "l" | "r" | "tr";
+  valueAxis?: ChartAxisFormat;
+  xAxis?: ChartAxisFormat;
+  series?: ChartSeriesFormat[];
 }
 
 export interface SheetChart extends ChartSource {
@@ -31,12 +67,16 @@ export interface SheetChart extends ChartSource {
   title: string;
   legend: boolean;
   bounds: ImageRect;
+  format?: ChartFormat;
 }
 
 export interface ChartSeries {
   name: string;
   titleRef?: string;
-  valueRef: string;
+  valueRef?: string;
+  binding?: ChartSeriesBinding;
+  categoryLabels?: string[];
+  categoryNumbers?: Array<number | null>;
   values: Array<number | null>;
 }
 
@@ -83,7 +123,8 @@ export function recommendChart(data: ChartData): ChartKind {
   return data.labels.some((label) => label.length > 12) ? "bar" : "column";
 }
 
-export function resolveChartData(sheet: Sheet, source: ChartSource): ChartData {
+export function resolveChartData(sheet: Sheet, source: ChartSource, findSheet?: ChartSheetLookup): ChartData {
+  if (source.bindings) return resolveSeriesBindings(sheet, source.bindings, findSheet);
   const result: ChartData = { labels: [], categoryNumbers: [], series: [] };
   const range = parseChartRange(source.ref);
   if (!range) return result;
@@ -125,6 +166,36 @@ export function resolveChartData(sheet: Sheet, source: ChartSource): ChartData {
   return result;
 }
 
+function resolveSeriesBindings(sheet: Sheet, bindings: ChartSeriesBinding[], findSheet?: ChartSheetLookup): ChartData {
+  function cells<T>(reference: ChartReference, read: (target: Sheet, ri: number, ci: number) => T): T[] {
+    const target = !reference.sheet || reference.sheet.toLowerCase() === sheet.name.toLowerCase()
+      ? sheet : findSheet?.(reference.sheet);
+    const range = parseChartRange(reference.ref);
+    const values: T[] = [];
+    if (target && range) range.each((ri, ci) => values.push(read(target, ri, ci)));
+    return values;
+  }
+
+  const series = bindings.map((binding, index): ChartSeries => {
+    const values = binding.values ? cells(binding.values, numericValue) : binding.valueCache ?? [];
+    const names = binding.categories ? cells(binding.categories, display) : binding.categoryCache ?? [];
+    const numbers = binding.categories ? cells(binding.categories, numericValue) : names.map((value) =>
+      typeof value === "number" ? value : null);
+    return {
+      binding,
+      name: (binding.title && cells(binding.title, display)[0]) || binding.name || `系列 ${index + 1}`,
+      values, categoryNumbers: numbers,
+      categoryLabels: Array.from({ length: Math.max(values.length, names.length) }, (_, point) => {
+        const name = names[point];
+        return name === "" || name == null ? String(point + 1) : String(name);
+      }),
+    };
+  });
+  const longest = series.reduce<ChartSeries | undefined>((best, entry) =>
+    !best || entry.categoryLabels!.length > best.categoryLabels!.length ? entry : best, undefined);
+  return { series, labels: longest?.categoryLabels ?? [], categoryNumbers: longest?.categoryNumbers ?? [] };
+}
+
 export function chartDataForKind(kind: ChartKind, data: ChartData): ChartData {
   if (kind !== "pie" && kind !== "doughnut") return data;
   const series = data.series.find((entry) => entry.values.some((value) => value !== null && value > 0));
@@ -143,6 +214,8 @@ export function readSheetCharts(value: unknown): SheetChart[] {
     if (!bounds || ![bounds.x, bounds.y, bounds.width, bounds.height]
       .every((size) => typeof size === "number" && Number.isFinite(size))) return [];
     used.add(chart.id);
+    const bindings = readBindings(chart.bindings);
+    const format = readChartFormat(chart.format);
     return [{
       id: chart.id,
       kind: chart.kind,
@@ -152,6 +225,8 @@ export function readSheetCharts(value: unknown): SheetChart[] {
       headers: chart.headers === true,
       categories: chart.categories === true,
       legend: chart.legend !== false,
+      ...(bindings && { bindings }),
+      ...(format && { format }),
       bounds: {
         x: Math.max(0, bounds.x), y: Math.max(0, bounds.y),
         width: Math.min(MAX_CHART_WIDTH, Math.max(MIN_CHART_WIDTH, bounds.width)),
@@ -161,10 +236,98 @@ export function readSheetCharts(value: unknown): SheetChart[] {
   });
 }
 
-export function shiftChartSources(charts: SheetChart[], axis: "row" | "column", index: number, count: number): SheetChart[] {
-  return charts.map((chart) => chart.ref
-    ? shiftStyledRanges([chart], axis, index, count)[0] ?? { ...chart, ref: "" }
-    : chart);
+function readBindings(value: unknown): ChartSeriesBinding[] | undefined {
+  if (!Array.isArray(value) || !value.length) return undefined;
+  const reference = (input: unknown): ChartReference | undefined => {
+    if (!input || typeof input !== "object" || !("ref" in input) || typeof input.ref !== "string") return undefined;
+    const ref = parseChartRange(input.ref);
+    if (!ref && input.ref !== "") return undefined;
+    return { ref: ref?.toString() ?? "", ...("sheet" in input && typeof input.sheet === "string" && { sheet: input.sheet }) };
+  };
+  return value.filter((entry) => entry && typeof entry === "object").map((entry) => {
+    const title = reference(entry.title);
+    const values = reference(entry.values);
+    const categories = reference(entry.categories);
+    return {
+      ...(title && { title }), ...(values && { values }), ...(categories && { categories }),
+      ...(typeof entry.name === "string" && { name: entry.name }),
+      ...(Array.isArray(entry.valueCache) && { valueCache: entry.valueCache.map((point: unknown) =>
+        typeof point === "number" && Number.isFinite(point) ? point : null) }),
+      ...(Array.isArray(entry.categoryCache) && { categoryCache: entry.categoryCache.map((point: unknown) =>
+        typeof point === "string" || (typeof point === "number" && Number.isFinite(point)) ? point : null) }),
+    };
+  });
+}
+
+export function readChartFormat(value: unknown): ChartFormat | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const format = value as ChartFormat;
+  const axis = (input?: ChartAxisFormat): ChartAxisFormat | undefined => {
+    if (!input || typeof input !== "object") return undefined;
+    const numberFormat = typeof input.numberFormat === "string" && input.numberFormat !== "General" ? input.numberFormat : undefined;
+    const min = Number.isFinite(input.min) ? input.min : undefined;
+    const max = Number.isFinite(input.max) ? input.max : undefined;
+    if (numberFormat === undefined && min === undefined && max === undefined) return undefined;
+    return { ...(numberFormat && { numberFormat }), ...(min !== undefined && { min }), ...(max !== undefined && { max }) };
+  };
+  const legendPosition = format.legendPosition && ["b", "l", "r", "tr"].includes(format.legendPosition) ? format.legendPosition : undefined;
+  const valueAxis = axis(format.valueAxis);
+  const xAxis = axis(format.xAxis);
+  const series = Array.isArray(format.series) ? format.series.map((entry) => ({
+    ...(entry && /^#[0-9a-f]{6}$/i.test(entry.color ?? "") && { color: entry.color }),
+    ...(entry && /^(?:sysDash|sysDot|sysDashDot|sysDashDotDot|dot|dash|lgDash|dashDot|lgDashDot|lgDashDotDot)$/.test(entry.dash ?? "") && { dash: entry.dash }),
+  })) : [];
+  if (!legendPosition && !valueAxis && !xAxis && !series.some((entry) => entry.color || entry.dash)) return undefined;
+  return {
+    ...(legendPosition && { legendPosition }), ...(valueAxis && { valueAxis }), ...(xAxis && { xAxis }),
+    ...(series.some((entry) => entry.color || entry.dash) && { series }),
+  };
+}
+
+export function mapChartReferences(
+  chart: SheetChart, update: (reference: ChartReference) => ChartReference,
+): SheetChart {
+  if (!chart.bindings) return chart;
+  let changed = false;
+  const map = (reference?: ChartReference) => {
+    if (!reference) return undefined;
+    const next = update(reference);
+    changed ||= next !== reference;
+    return next;
+  };
+  const bindings = chart.bindings.map((binding) => {
+    const title = map(binding.title);
+    const values = map(binding.values);
+    const categories = map(binding.categories);
+    return { ...binding, ...(title && { title }), ...(values && { values }), ...(categories && { categories }) };
+  });
+  return changed ? { ...chart, bindings } : chart;
+}
+
+export function shiftChartSources(
+  worksheets: readonly Sheet[], sheet: Sheet, axis: "row" | "column", index: number, count: number,
+): Map<Sheet, SheetChart[]> {
+  const previous = new Map<Sheet, SheetChart[]>();
+  const editedName = sheet.name.toLowerCase();
+  for (const owner of worksheets) {
+    const next = owner.charts.map((chart) => {
+      if (chart.bindings) {
+        return mapChartReferences(chart, (reference) => {
+          if (!reference.ref || (reference.sheet ? reference.sheet.toLowerCase() !== editedName : owner !== sheet)) return reference;
+          const ref = shiftStyledRanges([reference], axis, index, count)[0]?.ref ?? "";
+          return ref === reference.ref ? reference : { ...reference, ref };
+        });
+      }
+      if (owner !== sheet || !chart.ref) return chart;
+      const ref = shiftStyledRanges([chart], axis, index, count)[0]?.ref ?? "";
+      return ref === chart.ref ? chart : { ...chart, ref };
+    });
+    if (next.some((chart, position) => chart !== owner.charts[position])) {
+      previous.set(owner, owner.charts);
+      owner.charts = next;
+    }
+  }
+  return previous;
 }
 
 function sourceCell(range: CellRange, direction: ChartDirection, lane: number, point: number): { ri: number; ci: number } {

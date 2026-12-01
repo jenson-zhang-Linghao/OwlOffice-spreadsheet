@@ -2,6 +2,7 @@ import type { WorkbookProtection } from "./WorkbookProtection";
 import { Sheet } from "./Sheet";
 import { renameFormulaSheet } from "../formula/formulaRefs";
 import { cellIsFormula } from "./InputParse";
+import { mapChartReferences } from "./SheetChart";
 
 const INVALID_SHEET_CHARS = /[:\\/?*[\]]/;
 const CHECKMARKS_NAME = "__xld_checkmarks";
@@ -71,6 +72,10 @@ export class Workbook {
     return this.sheets[this.activeIndex] ?? this.sheets[0];
   }
 
+  sheetNamed(name: string): Sheet | undefined {
+    return this.sheets.find((sheet) => sheet.name.toLowerCase() === name.toLowerCase());
+  }
+
   addSheet(name?: string): Sheet {
     const sheet = new Sheet(name ?? this.uniqueSheetName());
     this.sheets.push(sheet);
@@ -123,6 +128,8 @@ export class Workbook {
     if (previous === next) return true;
     sheet.name = next;
     for (const entry of this.sheets) {
+      entry.charts = entry.charts.map((chart) => mapChartReferences(chart, (ref) =>
+        ref.sheet?.toLowerCase() === previous.toLowerCase() ? { ...ref, sheet: next } : ref));
       entry.rows.each((ri, row) => {
         for (const [column, cell] of Object.entries(row.cells ?? {})) {
           if (cell.text?.startsWith("=") && cellIsFormula(cell, entry.rawStyle(ri, Number(column)))) {

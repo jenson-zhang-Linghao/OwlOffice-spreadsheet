@@ -4,6 +4,7 @@ import {
   isChartKind,
   parseChartRange,
   resolveChartData,
+  type ChartSheetLookup,
   type SheetChart,
 } from "../../model/SheetChart";
 import type { Sheet } from "../../model/Sheet";
@@ -12,6 +13,8 @@ import { paintChart } from "../../render/paintChart";
 
 export class ChartEditor {
   private dialog?: HTMLDialogElement;
+
+  constructor(private readonly findSheet?: ChartSheetLookup) {}
 
   open(sheet: Sheet, chart: SheetChart, existing: boolean, save: (chart: SheetChart) => void): void {
     this.close();
@@ -52,7 +55,16 @@ export class ChartEditor {
     const submit = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
     const canvas = dialog.querySelector("canvas")!;
     const draw = new Draw(canvas);
-    ref.value = chart.ref;
+    if (chart.bindings) {
+      ref.value = chart.bindings.map(({ values }) =>
+        values?.ref ? `${values.sheet ? `${values.sheet}!` : ""}${values.ref}` : "图表内数据").join(", ");
+      ref.readOnly = true;
+      direction.disabled = true;
+      headers.disabled = true;
+      categories.disabled = true;
+    } else {
+      ref.value = chart.ref;
+    }
     title.value = chart.title;
     kind.value = chart.kind;
     direction.value = chart.direction;
@@ -63,7 +75,7 @@ export class ChartEditor {
     const config = (): SheetChart => {
       const range = parseChartRange(ref.value);
       return {
-        ...chart, title: title.value.trim(), ref: range?.toString() ?? "",
+        ...chart, title: title.value.trim(), ref: chart.bindings ? chart.ref : range?.toString() ?? "",
         kind: isChartKind(kind.value) ? kind.value : "column",
         direction: direction.value === "rows" ? "rows" : "columns",
         headers: headers.checked, categories: categories.checked, legend: legend.checked,
@@ -72,14 +84,15 @@ export class ChartEditor {
     const paint = () => {
       const value = config();
       const range = parseChartRange(value.ref);
-      const validRange = range && range.eri < sheet.rows.len && range.eci < sheet.cols.len;
-      const data = resolveChartData(sheet, validRange ? value : { ...value, ref: "" });
+      const validRange = value.bindings || (range && range.eri < sheet.rows.len && range.eci < sheet.cols.len);
+      const data = resolveChartData(sheet, validRange ? value : { ...value, ref: "" }, this.findSheet);
       const usable = chartDataForKind(value.kind, data);
+      const hasValues = usable.series.some((series) => series.values.some((point) => point !== null));
       const hint = !validRange ? "请输入当前工作表内的区域，例如 A1:D9。"
-        : !usable.series.length ? (value.kind === "pie" || value.kind === "doughnut"
+        : !hasValues ? (value.kind === "pie" || value.kind === "doughnut"
           ? "请为饼图或圆环图选择包含正数的数据。" : "该区域里没有可绘制的数值。")
           : `${usable.series.length} 个系列 · ${usable.labels.length} 个数据项`;
-      submit.disabled = !validRange || !usable.series.length;
+      submit.disabled = !validRange || !hasValues;
       feedback.textContent = hint;
       const width = Math.max(220, canvas.parentElement!.clientWidth - 16);
       const height = Math.max(175, Math.min(245, Math.round(width * 0.6)));

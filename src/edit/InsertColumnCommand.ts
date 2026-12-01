@@ -18,7 +18,7 @@ export class InsertColumnCommand implements EditCommand {
   private filterSnap!: AutoFilterJson;
   private ruleSnap: ConditionalRule[] = [];
   private tableSnap: StyledTable[] = [];
-  private chartSnap: SheetChart[] = [];
+  private chartSnap = new Map<Sheet, SheetChart[]>();
   private pageLayoutSnap!: PageLayout;
   private freezeSnap: [number, number] = [0, 0];
   private rowLen = 0;
@@ -40,7 +40,6 @@ export class InsertColumnCommand implements EditCommand {
     this.filterSnap = sheet.captureFilter();
     this.ruleSnap = sheet.conditionalRules;
     this.tableSnap = sheet.styledTables;
-    this.chartSnap = sheet.charts;
     this.pageLayoutSnap = sheet.pageLayout;
     this.freezeSnap = [sheet.freeze[0], sheet.freeze[1]];
     this.rowLen = sheet.rows.len;
@@ -50,7 +49,7 @@ export class InsertColumnCommand implements EditCommand {
     sheet.merges.shift("column", this.index, this.count);
     sheet.autoFilter.shift("column", this.index, this.count);
     sheet.shiftHomeStyles("column", this.index, this.count);
-    sheet.charts = shiftChartSources(sheet.charts, "column", this.index, this.count);
+    this.chartSnap = shiftChartSources(this.host.workbook?.sheets ?? [sheet], sheet, "column", this.index, this.count);
     sheet.pageLayout = shiftPageLayout(sheet.pageLayout, "column", this.index, this.count);
     sheet.shiftFreeze("column", this.index, this.count);
     sheet.refreshFilterView();
@@ -67,7 +66,7 @@ export class InsertColumnCommand implements EditCommand {
     sheet.restoreFilter(this.filterSnap);
     sheet.conditionalRules = this.ruleSnap;
     sheet.styledTables = this.tableSnap;
-    sheet.charts = this.chartSnap;
+    for (const [owner, charts] of this.chartSnap) owner.charts = charts;
     sheet.pageLayout = this.pageLayoutSnap;
     sheet.setFreeze(this.freezeSnap[0], this.freezeSnap[1]);
     this.host.engine().recalculate(sheet);

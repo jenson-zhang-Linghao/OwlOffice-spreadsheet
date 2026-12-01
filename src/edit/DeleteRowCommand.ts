@@ -16,7 +16,7 @@ export class DeleteRowCommand implements EditCommand {
   private filterSnap!: AutoFilterJson;
   private ruleSnap: ConditionalRule[] = [];
   private tableSnap: StyledTable[] = [];
-  private chartSnap: SheetChart[] = [];
+  private chartSnap = new Map<Sheet, SheetChart[]>();
   private pageLayoutSnap!: PageLayout;
   private freezeSnap: [number, number] = [0, 0];
   private len = 0;
@@ -36,7 +36,6 @@ export class DeleteRowCommand implements EditCommand {
     this.filterSnap = sheet.captureFilter();
     this.ruleSnap = sheet.conditionalRules;
     this.tableSnap = sheet.styledTables;
-    this.chartSnap = sheet.charts;
     this.pageLayoutSnap = sheet.pageLayout;
     this.freezeSnap = [sheet.freeze[0], sheet.freeze[1]];
     this.len = sheet.rows.len;
@@ -44,7 +43,7 @@ export class DeleteRowCommand implements EditCommand {
     sheet.merges.shift("row", this.index, -this.count);
     sheet.autoFilter.shift("row", this.index, -this.count);
     sheet.shiftHomeStyles("row", this.index, -this.count);
-    sheet.charts = shiftChartSources(sheet.charts, "row", this.index, -this.count);
+    this.chartSnap = shiftChartSources(this.host.workbook?.sheets ?? [sheet], sheet, "row", this.index, -this.count);
     sheet.pageLayout = shiftPageLayout(sheet.pageLayout, "row", this.index, -this.count);
     sheet.shiftFreeze("row", this.index, -this.count);
     sheet.refreshFilterView();
@@ -60,7 +59,7 @@ export class DeleteRowCommand implements EditCommand {
     sheet.restoreFilter(this.filterSnap);
     sheet.conditionalRules = this.ruleSnap;
     sheet.styledTables = this.tableSnap;
-    sheet.charts = this.chartSnap;
+    for (const [owner, charts] of this.chartSnap) owner.charts = charts;
     sheet.pageLayout = this.pageLayoutSnap;
     sheet.setFreeze(this.freezeSnap[0], this.freezeSnap[1]);
     this.host.engine().recalculate(sheet);

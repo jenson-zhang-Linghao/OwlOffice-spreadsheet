@@ -20,6 +20,7 @@ import { pageBreaksXml, printNamesXml, readPageBreaks, readPrintAreaNames } from
 const EMU_PER_PX = 9525;
 const CHART_TYPE = "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
 const DRAWING_TYPE = "application/vnd.openxmlformats-officedocument.drawing+xml";
+const SPREADSHEET = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
 export async function writeXlsxSheetParts(bytes: ArrayBuffer, book: Workbook): Promise<ArrayBuffer> {
   const names = book.sheets.map((sheet, index) => printNamesXml(sheet.name, sheet.pageLayout, index)).join("");
@@ -100,7 +101,7 @@ export async function writeXlsxSheetParts(bytes: ArrayBuffer, book: Workbook): P
       used.add(id);
       links.push(relationship(id, "chart", `../charts/humpChart${chartNumber}.xml`));
       anchors.push(chartAnchor(sheet, chart, id, firstId + anchors.length));
-      zip.file(part, chartXml(sheet, chart));
+      zip.file(part, chartXml(sheet, chart, (name) => book.sheetNamed(name)));
       overrides.push(contentType(part, CHART_TYPE));
     }
     drawingXml = beforeClose(drawingXml, "xdr:wsDr", anchors.join(""));
@@ -124,15 +125,30 @@ export async function openXlsxArchive(bytes: ArrayBuffer): Promise<{
   readSheetParts: (book: Workbook) => Promise<void>;
 }> {
   const zip = await JSZip.loadAsync(bytes);
-  const hasCharts = zip.file(/^xl\/charts\/[^/]+\.xml$/).length > 0;
   const notes = await detachCommentRelationships(zip);
   let changed = notes.size > 0;
-  for (const file of hasCharts ? zip.file(/^xl\/drawings\/[^/]+\.xml$/) : []) {
+  const workbook = await text(zip, "xl/workbook.xml");
+  const worksheets = await workbookParts(zip, workbook);
+  const drawings = new Set<string>();
+  for (const path of worksheets.values()) {
+    for (const { part, type } of await relationshipsFor(zip, path)) {
+      if (type === `${REL}/drawing`) drawings.add(part);
+    }
+  }
+  for (const file of zip.file(/^xl\/(?:workbook\.xml|styles\.xml|sharedStrings\.xml|worksheets\/[^/]+\.xml|tables\/[^/]+\.xml)$/)) {
     const xml = await file.async("string");
-    if (/<xdr:wsDr\b/.test(xml)) continue;
-    const normalized = normalizeDrawingPrefixes(xml);
+    if (!needsSpreadsheetPrefixes(xml)) continue;
+    const normalized = normalizePrefixes(xml, { [SPREADSHEET]: "", [REL]: "r" });
     if (!normalized) continue;
     zip.file(file.name, normalized);
+    changed = true;
+  }
+  for (const part of drawings) {
+    const xml = await text(zip, part);
+    if (/<xdr:wsDr\b/.test(xml)) continue;
+    const normalized = normalizePrefixes(xml, { [DRAWING_SHEET]: "xdr", [DRAWING]: "a", [REL]: "r" });
+    if (!normalized) continue;
+    zip.file(part, normalized);
     changed = true;
   }
   return {
@@ -175,7 +191,7 @@ export async function openXlsxArchive(bytes: ArrayBuffer): Promise<{
           columnBreaks: readPageBreaks(xml, "col"),
         });
       }
-      if (hasCharts) await readChartParts(zip, book, parts);
+      if (drawings.size) await readChartParts(zip, book, parts);
     },
   };
 }
@@ -251,19 +267,26 @@ async function detachCommentRelationships(zip: JSZip): Promise<Map<string, Excel
   return notes;
 }
 
-function normalizeDrawingPrefixes(xml: string): string | undefined {
-  // ExcelJS expects the xdr, a and r prefixes even when another prefix has the same namespace.
+function needsSpreadsheetPrefixes(xml: string): boolean {
+  for (const [, prefix, , uri] of xml.matchAll(/\bxmlns(?::([\w.-]+))?\s*=\s*(["'])(.*?)\2/g)) {
+    if ((uri === SPREADSHEET && prefix) || (uri === REL && prefix !== "r")) return true;
+  }
+  return false;
+}
+
+function normalizePrefixes(xml: string, prefixes: Record<string, string>): string | undefined {
+  // ExcelJS compares the lexical tag names and does not resolve equivalent namespace prefixes.
   const parser = new SaxesParser({ xmlns: true });
   const result = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'];
   const stack: string[] = [];
-  const prefixes: Record<string, string> = { [DRAWING_SHEET]: "xdr", [DRAWING]: "a", [REL]: "r" };
   parser.on("opentag", (tag) => {
-    const name = prefixes[tag.uri] ? `${prefixes[tag.uri]}:${tag.local}` : tag.name;
+    const prefix = prefixes[tag.uri];
+    const name = prefix === "" ? tag.local : prefix ? `${prefix}:${tag.local}` : tag.name;
     const attrs = new Map(Object.values(tag.attributes).map((attr) => [
       prefixes[attr.uri] ? `${prefixes[attr.uri]}:${attr.local}` : attr.name, attr.value,
     ]));
-    if (!stack.length) {
-      for (const [uri, prefix] of Object.entries(prefixes)) attrs.set(`xmlns:${prefix}`, uri);
+    if (!stack.length) for (const [uri, mapped] of Object.entries(prefixes)) {
+      attrs.set(mapped ? `xmlns:${mapped}` : "xmlns", uri);
     }
     const attributes = [...attrs].map(([key, value]) => ` ${key}="${xmlEscape(value)}"`).join("");
     result.push(`<${name}${attributes}>`);
@@ -307,7 +330,7 @@ async function readChartParts(zip: JSZip, book: Workbook, parts: Map<string, str
       // Keep original blank and nonnumeric columns when the native chart omits them.
       const originalRange = local && parseChartRange(local.ref);
       const nativeRange = external && parseChartRange(external.ref);
-      const preserveSource = local && (!external || (originalRange && nativeRange && originalRange.contains(nativeRange)));
+      const preserveSource = local && (!external || (!external.bindings && originalRange && nativeRange && originalRange.contains(nativeRange)));
       const config = preserveSource
         ? { ...local, ...external, ref: local.ref, direction: local.direction, categories: local.categories, headers: local.headers }
         : external!;

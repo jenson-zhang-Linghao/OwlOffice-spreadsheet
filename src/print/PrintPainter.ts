@@ -5,7 +5,7 @@ import { DEFAULT_STYLE } from "../model/CellStyle";
 import { displayStyleForSheet } from "../model/HomeStyles";
 import { cellIsFormula } from "../model/InputParse";
 import type { Sheet } from "../model/Sheet";
-import { resolveChartData } from "../model/SheetChart";
+import { resolveChartData, type ChartSheetLookup } from "../model/SheetChart";
 import { paintChart } from "../render/paintChart";
 import { imageRect } from "../model/SheetImage";
 import type { Draw } from "../render/Draw";
@@ -24,6 +24,8 @@ type PrintRow = { ri: number; top: number; height: number };
 type AxisSegment = { items: PrintAxisItem[]; start: number; size: number; title: boolean };
 
 export class PrintPainter {
+  constructor(private readonly findSheet?: ChartSheetLookup) {}
+
   paint(draw: Draw, sheet: Sheet, page: PrintPage, setup: PrintSetup): void {
     draw.clear();
     draw.fillRect(0, 0, setup.cssWidth, setup.cssHeight, "#ffffff");
@@ -52,7 +54,7 @@ export class PrintPainter {
         draw.clipRect(0, 0, window.width, window.height);
         if (setup.layout.printGridLines) paintGrid(draw, sheet, visible, viewRows, window);
         paintCells(draw, sheet, visible, viewRows, window, displayStyle);
-        if (!vertical.title && !horizontal.title) paintObjects(draw, sheet, window);
+        if (!vertical.title && !horizontal.title) paintObjects(draw, sheet, window, this.findSheet);
         draw.restore();
       }
     }
@@ -230,7 +232,7 @@ function paintCells(
   }
 }
 
-function paintObjects(draw: Draw, sheet: Sheet, page: PrintWindow): void {
+function paintObjects(draw: Draw, sheet: Sheet, page: PrintWindow, findSheet?: ChartSheetLookup): void {
   const intersects = (x: number, y: number, width: number, height: number) =>
     x < page.width && y < page.height && x + width > 0 && y + height > 0;
   for (const image of sheet.images.list()) {
@@ -248,7 +250,7 @@ function paintObjects(draw: Draw, sheet: Sheet, page: PrintWindow): void {
     if (!intersects(left, top, width, height)) continue;
     draw.save();
     draw.translate(left, top);
-    paintChart(draw.ctx, chart, resolveChartData(sheet, chart), width, height);
+    paintChart(draw.ctx, chart, resolveChartData(sheet, chart, findSheet), width, height);
     draw.restore();
   }
 }

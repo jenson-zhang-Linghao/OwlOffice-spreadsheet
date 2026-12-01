@@ -7,7 +7,7 @@ import { XlsxWriter } from "../../src/io/xlsx/XlsxWriter";
 import { type CellComment } from "../../src/model/CellComment";
 import { CellRange } from "../../src/model/CellRange";
 import { displayStyleForSheet } from "../../src/model/HomeStyles";
-import { CHART_TYPES, type SheetChart } from "../../src/model/SheetChart";
+import { CHART_TYPES, resolveChartData, type SheetChart } from "../../src/model/SheetChart";
 import { Workbook } from "../../src/model/Workbook";
 
 describe("xlsx import", () => {
@@ -357,7 +357,7 @@ describe("xlsx import", () => {
     expect(chart).toContain("销量 &lt; 预期");
     const drawing = await zip.file("xl/drawings/drawing1.xml")!.async("string");
     expect(drawing).toContain("<xdr:pic>");
-    expect(drawing.match(/<xdr:graphicFrame\b/g)).toHaveLength(7);
+    expect(drawing.match(/<xdr:graphicFrame\b/g)).toHaveLength(CHART_TYPES.length);
     const second = await zip.file("xl/worksheets/sheet2.xml")!.async("string");
     expect(second).toContain("<drawing ");
     const reopened = await new XlsxReader().read(buffer);
@@ -374,6 +374,65 @@ describe("xlsx import", () => {
     zip.file(thirdPartyDrawing, unprefixed);
     const thirdParty = await new XlsxReader().read(await zip.generateAsync({ type: "arraybuffer" }));
     expect(thirdParty.sheets[1].charts).toEqual(other.charts);
+  });
+
+  it("imports prefixed spreadsheet XML and chart relationships outside the standard chart folder", async () => {
+    const book = Workbook.blank("看板");
+    const sheet = book.active();
+    const data = book.addSheet("实验'明细");
+    sheet.rows.setCellText(0, 0, "看板");
+    [
+      ["月份", "甲", "辅助", "乙"],
+      ["一月", "0.75", "999", "0.9"],
+      ["二月", "0.82", "998", "0.93"],
+    ].forEach((row, ri) => row.forEach((value, ci) => data.rows.setCellText(ri, ci, value)));
+    const binding = (column: "B" | "D") => ({
+      categories: { sheet: data.name, ref: "A2:A3" },
+      values: { sheet: data.name, ref: `${column}2:${column}3` },
+      title: { sheet: data.name, ref: `${column}1` },
+    });
+    const chart: SheetChart = {
+      id: 0, title: "两组实验", kind: "radar", legend: true, ref: "", direction: "columns",
+      headers: false, categories: false, bounds: { x: 80, y: 40, width: 380, height: 240 },
+      bindings: [binding("B"), binding("D")],
+      format: { legendPosition: "b", valueAxis: { numberFormat: "0%", min: 0.5, max: 1 }, series: [{ color: "#a05c43", dash: "dash" }] },
+    };
+    sheet.charts = [chart];
+    const zip = await JSZip.loadAsync(await new XlsxWriter().write(book));
+    for (const name of ["xl/workbook.xml", "xl/styles.xml", "xl/sharedStrings.xml", "xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml"]) {
+      const xml = await zip.file(name)!.async("string");
+      zip.file(name, xml.replace(/<(\/?)([\w.-]+)(?=[\s/>])/g, "<$1s:$2").replace('xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"', 'xmlns:s="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'));
+    }
+    const drawing = "xl/drawings/humpCharts1.xml";
+    zip.file(drawing, (await zip.file(drawing)!.async("string")).replace(/ descr="[^"]*"/g, ""));
+    const original = "xl/charts/humpChart1.xml";
+    const nested = "xl/drawings/charts/humpChart1.xml";
+    zip.file(nested, await zip.file(original)!.async("string"));
+    zip.remove(original);
+    const rels = "xl/drawings/_rels/humpCharts1.xml.rels";
+    zip.file(rels, (await zip.file(rels)!.async("string")).replace("../charts/", "charts/"));
+    zip.file("[Content_Types].xml", (await zip.file("[Content_Types].xml")!.async("string")).replace(original, nested));
+
+    const reader = new XlsxReader();
+    const loaded = await reader.read(await zip.generateAsync({ type: "arraybuffer" }));
+    expect(loaded.sheets.map((entry) => entry.name)).toEqual(["看板", "实验'明细"]);
+    const decoded = loaded.sheets[0].charts[0];
+    expect(decoded).toMatchObject({ ...chart, format: { ...chart.format, series: [{ color: "#a05c43", dash: "dash" }, {}] } });
+    const drawData = () => resolveChartData(loaded.sheets[0], decoded, (name) => loaded.sheetNamed(name));
+    expect(drawData().labels).toEqual(["一月", "二月"]);
+    expect(drawData().series.map(({ name, values }) => ({ name, values }))).toEqual([
+      { name: "甲", values: [0.75, 0.82] },
+      { name: "乙", values: [0.9, 0.93] },
+    ]);
+    loaded.sheets[1].rows.setCellText(1, 3, "0.95");
+    const roundtrip = await new XlsxWriter().write(loaded);
+    const saved = await JSZip.loadAsync(roundtrip);
+    const chartXml = await saved.file(original)!.async("string");
+    expect(chartXml).toContain("$D$2:$D$3");
+    expect(chartXml).toContain("<c:v>0.95</c:v>");
+    expect(chartXml).toContain('formatCode="0%"');
+    expect(chartXml).toContain('<a:prstDash val="dash"/>');
+    expect((await reader.read(roundtrip)).active().charts[0]).toEqual(decoded);
   });
 
   it("roundtrips a floating image", async () => {

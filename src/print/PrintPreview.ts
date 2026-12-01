@@ -1,5 +1,6 @@
 import type { PageLayoutPatch } from "../model/PageLayout";
 import type { Sheet } from "../model/Sheet";
+import type { ChartSheetLookup } from "../model/SheetChart";
 import { Draw } from "../render/Draw";
 import { paginateSheet } from "./PrintPaginator";
 import { PrintPainter } from "./PrintPainter";
@@ -8,14 +9,15 @@ import { MAX_PRINT_PAGES, PAPER_NAMES, type Orientation, type PaperName, PrintSe
 export class PrintPreview {
   readonly el: HTMLElement;
   private setup = new PrintSetup();
-  private readonly painter = new PrintPainter();
+  private readonly painter: PrintPainter;
   private readonly pagesEl: HTMLElement;
   private readonly countEl: HTMLElement;
   private canvases: HTMLCanvasElement[] = [];
   private sheet: Sheet | undefined;
   private onSetupChange?: (patch: PageLayoutPatch) => void;
 
-  constructor() {
+  constructor(findSheet?: ChartSheetLookup) {
+    this.painter = new PrintPainter(findSheet);
     this.el = document.createElement("div");
     this.el.className = "ho-sheet-print";
     this.el.hidden = true;

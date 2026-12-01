@@ -10,6 +10,7 @@ const chartIcons: Record<ChartKind, string> = {
   pie: ribbonOutline('<path d="M12 4v8h8a8 8 0 1 1-8-8zm3-1v6h6a7 7 0 0 0-6-6z"/>'),
   doughnut: ribbonOutline('<path d="M20 12a8 8 0 1 1-8-8v4a4 4 0 1 0 4 4zm-5-9v5a4 4 0 0 1 1 1h5a8 8 0 0 0-6-6z"/>'),
   scatter: ribbonOutline('<path d="M4 4v16h17"/><circle cx="8" cy="15" r="1"/><circle cx="12" cy="11" r="1"/><circle cx="16" cy="13" r="1"/><circle cx="19" cy="6" r="1"/>'),
+  radar: ribbonOutline('<path d="m12 3 9 7-3 10H6L3 10zM12 3v10l9-3m-9 3 6 7m-6-7-6 7m6-7-9-3"/>'),
 };
 
 export function insertRibbonMarkup(): string {
