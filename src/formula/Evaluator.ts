@@ -1,5 +1,5 @@
 import { expr2xy, indexAt } from "../shared/alphabet";
-import { isFormula } from "../model/Cell";
+import { isFormula, type Cell } from "../model/Cell";
 import { isTextFormat } from "../model/NumberFormat";
 import { CellRange } from "../model/CellRange";
 import type { Sheet } from "../model/Sheet";
@@ -13,6 +13,7 @@ import {
   isErrorValue,
   type FormulaErrorValue,
   matchCriteria,
+  matchesWildcard,
   toNumber,
   type FormulaValue,
 } from "./functions";
@@ -54,7 +55,8 @@ export class Evaluator {
   ) {}
 
   evaluate(ast: Ast): FormulaValue {
-    return this.visit(ast);
+    const value = this.visit(ast);
+    return value === null && ast.kind === "ref" ? 0 : value;
   }
 
   cellValue(ri: number, ci: number): FormulaValue {
@@ -64,10 +66,12 @@ export class Evaluator {
     }
     const cell = this.sheet.getCell(ri, ci);
     const text = cell?.text ?? "";
-    if (!isFormula(text) || isTextFormat(this.sheet.getCellStyle(ri, ci).numFmt)) {
+    const textFormat = isTextFormat(this.sheet.getCellStyle(ri, ci).numFmt);
+    if (!isFormula(text) || textFormat) {
       if (text === "") {
-        return "";
+        return null;
       }
+      if (textFormat) return text;
       if (typeof cell?.value === "number" && Number.isFinite(cell.value)) {
         return cell.value;
       }
@@ -75,25 +79,21 @@ export class Evaluator {
       return Number.isFinite(n) && text.trim() !== "" ? n : text;
     }
     if (this.cachePolicy && !this.cachePolicy.dirty.has(key) && cell?.value !== undefined) {
-      return cachedFormulaValue(cell.value);
+      return cachedFormulaValue(cell.value, cell.formulaResult);
     }
     if (this.cachePolicy?.computed.has(key) && cell?.value !== undefined) {
-      return cachedFormulaValue(cell.value);
+      return cachedFormulaValue(cell.value, cell.formulaResult);
     }
     this.visiting.add(key);
     try {
       const ast = this.parseAst ? this.parseAst(text.slice(1)) : new Parser(new Lexer(text.slice(1)).tokenize()).parse();
-      const value = this.visit(ast);
-      if (cell) {
-        cell.value = stringifyValue(value);
-      }
+      const value = this.evaluate(ast);
+      if (cell) storeFormulaValue(cell, value);
       this.cachePolicy?.computed.add(key);
       return value;
     } catch (error) {
       const code = error instanceof FormulaError ? error.code : "#VALUE!";
-      if (cell) {
-        cell.value = code;
-      }
+      if (cell) storeFormulaValue(cell, errorValue(code));
       this.cachePolicy?.computed.add(key);
       return errorValue(code);
     } finally {
@@ -111,9 +111,13 @@ export class Evaluator {
   private visit(ast: Ast): FormulaValue {
     switch (ast.kind) {
       case "number":
-        return ast.value;
+        return Number.isFinite(ast.value) ? ast.value : errorValue("#NUM!");
       case "string":
         return ast.value;
+      case "error":
+        return errorValue(ast.value);
+      case "missing":
+        return null;
       case "ref":
         return this.refValue(ast.value, ast.sheet);
       case "range":
@@ -121,7 +125,9 @@ export class Evaluator {
       case "unary": {
         const value = this.visit(ast.expr);
         if (isErrorValue(value)) return value;
-        return -(asNumber(value) ?? 0);
+        const number = asNumber(value);
+        if (number === null) return errorValue("#VALUE!");
+        return ast.op === "%" ? number / 100 : ast.op === "-" ? -number : number;
       }
       case "binary": {
         const left = this.visit(ast.left);
@@ -146,17 +152,7 @@ export class Evaluator {
   }
 
   private rangeValues(start: string, end: string, sheetName?: string): FormulaValue[] {
-    if (start === "#REF!" || end === "#REF!") {
-      return [errorValue("#REF!")];
-    }
-    const target = this.evaluatorFor(sheetName);
-    if (!(target instanceof Evaluator)) return [target];
-    const range = CellRange.valueOf(`${start}:${end}`);
-    const values: FormulaValue[] = [];
-    range.each((ri, ci) => {
-      values.push(target.cellValue(ri, ci));
-    });
-    return values;
+    return this.rangeMatrix(start, end, sheetName).flat();
   }
 
   private evaluatorFor(sheetName?: string): Evaluator | FormulaErrorValue {
@@ -189,20 +185,20 @@ export class Evaluator {
     if (name === "SWITCH") return this.callSwitch(args);
     if (name === "CHOOSE") return this.callChoose(args);
     if (name === "SUMIF") return this.callSumIf(args);
-    if (name === "SUMIFS") return this.callSumIfs(args);
+    if (name === "SUMIFS" || name === "COUNTIFS" || name === "AVERAGEIFS") return this.callMultiCriteria(name, args);
     if (name === "COUNTIF") return this.callCountIf(args);
-    if (name === "COUNTIFS") return this.callCountIfs(args);
     if (name === "AVERAGEIF") return this.callAverageIf(args);
     if (name === "INDEX") return this.callIndex(args);
     if (name === "MATCH") return this.callMatch(args);
     if (name === "VLOOKUP") return this.callVlookup(args);
     if (name === "XLOOKUP") return this.callXlookup(args);
+    if (name === "SUMPRODUCT") return this.callSumProduct(args);
     if (name === "GETPIVOTDATA") return this.callGetPivotData(args);
     const fn = FUNCTIONS[name];
     if (!fn) {
       return errorValue("#NAME?");
     }
-    return fn(args.map((arg) => this.argValues(arg)));
+    return fn(args.map((arg) => this.argValues(arg)), args.map((arg) => arg.kind === "ref" || arg.kind === "range"));
   }
 
   private callGetPivotData(args: Ast[]): FormulaValue {
@@ -252,7 +248,7 @@ export class Evaluator {
 
   private scalar(ast: Ast): FormulaValue {
     const values = this.argValues(ast);
-    return values[0] ?? "";
+    return values[0] ?? null;
   }
 
   private rangeMatrix(start: string, end: string, sheetName?: string): FormulaValue[][] {
@@ -300,13 +296,14 @@ export class Evaluator {
   }
 
   private callIf(args: Ast[]): FormulaValue {
-    if (!args.length) return errorValue("#VALUE!");
+    if (args.length < 2 || args.length > 3) return errorValue("#VALUE!");
     const cond = this.scalar(args[0]);
     if (isErrorValue(cond)) return cond;
     const bit = excelLogical(cond);
     if (isErrorValue(bit)) return bit;
-    if (bit) return args[1] !== undefined ? this.scalar(args[1]) : false;
-    return args[2] !== undefined ? this.scalar(args[2]) : false;
+    const branch = bit ? args[1] : args[2];
+    if (!branch) return false;
+    return this.scalar(branch) ?? 0;
   }
 
   private callIfs(args: Ast[]): FormulaValue {
@@ -338,31 +335,28 @@ export class Evaluator {
   }
 
   private callAnd(args: Ast[]): FormulaValue {
-    if (!args.length) return errorValue("#VALUE!");
-    let result = true;
-    for (const arg of args) {
-      for (const item of this.argValues(arg)) {
-        if (isErrorValue(item)) return item;
-        const bit = excelLogical(item);
-        if (isErrorValue(bit)) return bit;
-        if (!bit) result = false;
-      }
-    }
-    return result;
+    return this.callLogical(args, true);
   }
 
   private callOr(args: Ast[]): FormulaValue {
-    if (!args.length) return errorValue("#VALUE!");
-    let result = false;
+    return this.callLogical(args, false);
+  }
+
+  private callLogical(args: Ast[], and: boolean): FormulaValue {
+    let count = 0;
+    let result = and;
     for (const arg of args) {
+      const reference = arg.kind === "ref" || arg.kind === "range";
       for (const item of this.argValues(arg)) {
         if (isErrorValue(item)) return item;
+        if (reference && (item === null || typeof item === "string")) continue;
         const bit = excelLogical(item);
         if (isErrorValue(bit)) return bit;
-        if (bit) result = true;
+        count += 1;
+        result = and ? result && bit : result || bit;
       }
     }
-    return result;
+    return count ? result : errorValue("#VALUE!");
   }
 
   private callSwitch(args: Ast[]): FormulaValue {
@@ -386,85 +380,93 @@ export class Evaluator {
   }
 
   private callSumIf(args: Ast[]): FormulaValue {
-    if (args.length < 2) return errorValue("#VALUE!");
-    const range = this.argValues(args[0]);
-    const criteria = this.scalar(args[1]);
-    if (isErrorValue(criteria)) return criteria;
-    const sums = args[2] ? this.argValues(args[2]) : range;
-    let total = 0;
-    const n = Math.min(range.length, sums.length);
-    for (let i = 0; i < n; i += 1) {
-      if (!matchCriteria(range[i], criteria)) continue;
-      const num = toNumber(sums[i]);
-      if (num !== null) total += num;
-    }
-    return total;
+    return this.callSingleCriteria(args, false);
   }
 
-  private callSumIfs(args: Ast[]): FormulaValue {
-    if (args.length < 3 || args.length % 2 === 0) return errorValue("#VALUE!");
-    const sums = this.argValues(args[0]);
-    const criteriaRanges: FormulaValue[][] = [];
-    const criteria: FormulaValue[] = [];
-    for (let i = 1; i < args.length; i += 2) {
-      criteriaRanges.push(this.argValues(args[i]));
-      const item = this.scalar(args[i + 1]);
-      if (isErrorValue(item)) return item;
-      criteria.push(item);
+  private callMultiCriteria(name: "SUMIFS" | "COUNTIFS" | "AVERAGEIFS", args: Ast[]): FormulaValue {
+    const firstCriteria = name === "COUNTIFS" ? 0 : 1;
+    if (args.length < firstCriteria + 2 || (args.length - firstCriteria) % 2 !== 0) return errorValue("#VALUE!");
+    const result = firstCriteria ? this.argMatrix(args[0]) : undefined;
+    const checks: Array<{ matrix: FormulaValue[][]; criterion: FormulaValue }> = [];
+    const first = result ?? this.argMatrix(args[0]);
+    const rows = first.length;
+    const columns = first[0]?.length ?? 0;
+    for (let i = firstCriteria; i < args.length; i += 2) {
+      const matrix = i === 0 ? first : this.argMatrix(args[i]);
+      const criterion = this.scalar(args[i + 1]);
+      if (isErrorValue(criterion)) return criterion;
+      if (matrix.length !== rows || matrix[0]?.length !== columns) return errorValue("#VALUE!");
+      checks.push({ matrix, criterion: criterion ?? 0 });
     }
-    const n = Math.min(sums.length, ...criteriaRanges.map((item) => item.length));
     let total = 0;
-    for (let i = 0; i < n; i += 1) {
-      if (!criteriaRanges.every((range, idx) => matchCriteria(range[i], criteria[idx]))) continue;
-      const num = toNumber(sums[i]);
-      if (num !== null) total += num;
+    let count = 0;
+    for (let ri = 0; ri < rows; ri += 1) {
+      for (let ci = 0; ci < columns; ci += 1) {
+        if (!checks.every(({ matrix, criterion }) => matchCriteria(matrix[ri][ci], criterion))) continue;
+        if (!result) {
+          count += 1;
+          continue;
+        }
+        const value = result[ri][ci];
+        if (isErrorValue(value)) return value;
+        if (typeof value === "number") {
+          total += value;
+          count += 1;
+        } else if (typeof value === "boolean") {
+          total += Number(value);
+          count += 1;
+        }
+      }
     }
-    return total;
+    if (name === "COUNTIFS") return count;
+    if (name === "SUMIFS") return total;
+    return count ? total / count : errorValue("#DIV/0!");
   }
 
   private callCountIf(args: Ast[]): FormulaValue {
     if (args.length < 2) return errorValue("#VALUE!");
     const range = this.argValues(args[0]);
-    const criteria = this.scalar(args[1]);
+    const criteria = this.scalar(args[1]) ?? 0;
     if (isErrorValue(criteria)) return criteria;
     return range.filter((item) => matchCriteria(item, criteria)).length;
   }
 
-  private callCountIfs(args: Ast[]): FormulaValue {
-    if (args.length < 2 || args.length % 2 !== 0) return errorValue("#VALUE!");
-    const ranges: FormulaValue[][] = [];
-    const criteria: FormulaValue[] = [];
-    for (let i = 0; i < args.length; i += 2) {
-      ranges.push(this.argValues(args[i]));
-      const item = this.scalar(args[i + 1]);
-      if (isErrorValue(item)) return item;
-      criteria.push(item);
-    }
-    const n = Math.min(...ranges.map((item) => item.length));
-    let count = 0;
-    for (let i = 0; i < n; i += 1) {
-      if (ranges.every((range, idx) => matchCriteria(range[i], criteria[idx]))) count += 1;
-    }
-    return count;
+  private callAverageIf(args: Ast[]): FormulaValue {
+    return this.callSingleCriteria(args, true);
   }
 
-  private callAverageIf(args: Ast[]): FormulaValue {
-    if (args.length < 2) return errorValue("#VALUE!");
-    const range = this.argValues(args[0]);
-    const criteria = this.scalar(args[1]);
+  private callSingleCriteria(args: Ast[], average: boolean): FormulaValue {
+    if (args.length < 2 || args.length > 3) return errorValue("#VALUE!");
+    const range = this.argMatrix(args[0]);
+    const criteria = this.scalar(args[1]) ?? 0;
     if (isErrorValue(criteria)) return criteria;
-    const avgs = args[2] ? this.argValues(args[2]) : range;
+    const result = args[2] && args[2].kind !== "missing"
+      ? this.resultMatrix(args[2], range.length, range[0]?.length ?? 0)
+      : range;
     let total = 0;
     let count = 0;
-    const n = Math.min(range.length, avgs.length);
-    for (let i = 0; i < n; i += 1) {
-      if (!matchCriteria(range[i], criteria)) continue;
-      const num = toNumber(avgs[i]);
-      if (num === null) continue;
-      total += num;
-      count += 1;
+    for (let ri = 0; ri < range.length; ri += 1) {
+      for (let ci = 0; ci < range[ri].length; ci += 1) {
+        if (!matchCriteria(range[ri][ci], criteria)) continue;
+        const value = result[ri]?.[ci];
+        if (value === undefined) continue;
+        if (isErrorValue(value)) return value;
+        if (typeof value !== "number") continue;
+        total += value;
+        count += 1;
+      }
     }
-    return count === 0 ? errorValue("#DIV/0!") : total / count;
+    return average ? count ? total / count : errorValue("#DIV/0!") : total;
+  }
+
+  private resultMatrix(arg: Ast, rows: number, columns: number): FormulaValue[][] {
+    if (arg.kind !== "ref" && arg.kind !== "range") return this.argMatrix(arg);
+    const evaluator = this.evaluatorFor(arg.sheet);
+    if (!(evaluator instanceof Evaluator)) return [[evaluator]];
+    const start = arg.kind === "ref" ? arg.value : arg.start;
+    const columnRange = isColumnRef(start);
+    const [ci, ri] = columnRange ? [indexAt(start), 0] : expr2xy(start);
+    return this.fillMatrix(evaluator, ri, ri + rows - 1, ci, ci + columns - 1);
   }
 
   private callIndex(args: Ast[]): FormulaValue {
@@ -483,7 +485,7 @@ export class Evaluator {
       ri = 1;
     }
     if (ri < 1 || ci < 1 || ri > rows || ci > cols) return errorValue("#REF!");
-    return grid[ri - 1]?.[ci - 1] ?? errorValue("#REF!");
+    return grid[ri - 1]?.[ci - 1] ?? 0;
   }
 
   private callMatch(args: Ast[]): FormulaValue {
@@ -493,7 +495,7 @@ export class Evaluator {
     const vector = this.argValues(args[1]);
     const type = args[2] !== undefined ? (toNumber(this.scalar(args[2])) ?? 1) : 1;
     if (type === 0) {
-      const index = vector.findIndex((item) => compareLookup(item, lookup) === 0);
+      const index = vector.findIndex((item) => exactLookup(item, lookup));
       return index < 0 ? errorValue("#N/A") : index + 1;
     }
     let found = -1;
@@ -521,30 +523,87 @@ export class Evaluator {
     if (isErrorValue(approx)) return approx;
     if (col < 1 || !grid[0] || col > grid[0].length) return errorValue("#REF!");
     if (!approx) {
-      const row = grid.find((item) => compareLookup(item[0], lookup) === 0);
-      return row ? (row[col - 1] ?? errorValue("#N/A")) : errorValue("#N/A");
+      const row = grid.find((item) => exactLookup(item[0], lookup));
+      return row ? (row[col - 1] ?? 0) : errorValue("#N/A");
     }
     let found: FormulaValue[] | undefined;
     for (const row of grid) {
       if (compareLookup(row[0], lookup) <= 0) found = row;
       else break;
     }
-    return found ? (found[col - 1] ?? errorValue("#N/A")) : errorValue("#N/A");
+    return found ? (found[col - 1] ?? 0) : errorValue("#N/A");
   }
 
   private callXlookup(args: Ast[]): FormulaValue {
-    if (args.length < 3) return errorValue("#N/A");
+    if (args.length < 3 || args.length > 6) return errorValue("#VALUE!");
     const lookup = this.scalar(args[0]);
     if (isErrorValue(lookup)) return lookup;
-    const keys = this.argValues(args[1]);
-    const values = this.argValues(args[2]);
-    const index = keys.findIndex((item) => compareLookup(item, lookup) === 0);
-    if (index < 0) return errorValue("#N/A");
-    return values[index] ?? errorValue("#N/A");
+    const keys = this.argMatrix(args[1]);
+    const values = this.argMatrix(args[2]);
+    const rows = keys.length;
+    const columns = keys[0]?.length ?? 0;
+    if ((rows > 1 && columns > 1) || rows !== values.length || columns !== values[0]?.length) return errorValue("#VALUE!");
+    const mode = args[4] === undefined || args[4].kind === "missing" ? 0 : this.scalar(args[4]);
+    const search = args[5] === undefined || args[5].kind === "missing" ? 1 : this.scalar(args[5]);
+    if (isErrorValue(mode)) return mode;
+    if (isErrorValue(search)) return search;
+    const matchMode = asNumber(mode);
+    const searchMode = asNumber(search);
+    if (matchMode === null || ![-1, 0, 1, 2].includes(matchMode) ||
+      searchMode === null || ![-2, -1, 1, 2].includes(searchMode)) return errorValue("#VALUE!");
+    const index = lookupIndex(keys.flat(), lookup, matchMode, searchMode);
+    if (index < 0) return args[3] && args[3].kind !== "missing" ? this.scalar(args[3]) ?? 0 : errorValue("#N/A");
+    return values.flat()[index] ?? 0;
+  }
+
+  private callSumProduct(args: Ast[]): FormulaValue {
+    if (!args.length) return errorValue("#VALUE!");
+    const matrices = args.map((arg) => this.productMatrix(arg));
+    const rows = matrices[0].length;
+    const columns = matrices[0][0]?.length ?? 0;
+    if (matrices.some((matrix) => matrix.length !== rows || matrix[0]?.length !== columns)) return errorValue("#VALUE!");
+    let total = 0;
+    for (let ri = 0; ri < rows; ri += 1) {
+      for (let ci = 0; ci < columns; ci += 1) {
+        let product = 1;
+        for (const matrix of matrices) {
+          const value = matrix[ri][ci];
+          if (isErrorValue(value)) return value;
+          product *= typeof value === "number" ? value : 0;
+        }
+        total += product;
+      }
+    }
+    return Number.isFinite(total) ? total : errorValue("#NUM!");
+  }
+
+  private productMatrix(ast: Ast): FormulaValue[][] {
+    if (ast.kind === "unary") {
+      return this.productMatrix(ast.expr).map((row) => row.map((value) => {
+        if (isErrorValue(value)) return value;
+        const number = asNumber(value);
+        if (number === null) return errorValue("#VALUE!");
+        return ast.op === "%" ? number / 100 : ast.op === "-" ? -number : number;
+      }));
+    }
+    if (ast.kind !== "binary") return this.argMatrix(ast);
+    const left = this.productMatrix(ast.left);
+    const right = this.productMatrix(ast.right);
+    const leftScalar = left.length === 1 && left[0].length === 1;
+    const rightScalar = right.length === 1 && right[0].length === 1;
+    if (!leftScalar && !rightScalar &&
+      (left.length !== right.length || left[0]?.length !== right[0]?.length)) return [[errorValue("#VALUE!")]];
+    return (leftScalar ? right : left).map((row, ri) => row.map((_, ci) => {
+      const a = leftScalar ? left[0][0] : left[ri][ci];
+      const b = rightScalar ? right[0][0] : right[ri][ci];
+      if (isErrorValue(a)) return a;
+      if (isErrorValue(b)) return b;
+      return this.binary(ast.op, a, b);
+    }));
   }
 
   private binary(
-    op: "+" | "-" | "*" | "/" | "&" | "=" | "<>" | ">" | ">=" | "<" | "<=",
+    op: Extract<Ast, { kind: "binary" }>["op"],
     left: FormulaValue,
     right: FormulaValue,
   ): FormulaValue {
@@ -557,47 +616,29 @@ export class Evaluator {
       }
       return `${excelConcatText(left)}${excelConcatText(right)}`;
     }
-    if (op === "=") {
-      return left === right || Number(left) === Number(right);
-    }
-    if (op === "<>") {
-      return left !== right && Number(left) !== Number(right);
-    }
-    if (op === ">" || op === ">=" || op === "<" || op === "<=") {
-      const a = asNumber(left);
-      const b = asNumber(right);
-      if (a === null || b === null) {
-        return errorValue("#VALUE!");
-      }
+    if (["=", "<>", ">", ">=", "<", "<="].includes(op)) {
+      const comparison = compareLookup(left ?? emptyAs(right), right ?? emptyAs(left));
+      if (op === "=") return comparison === 0;
+      if (op === "<>") return comparison !== 0;
       if (op === ">") {
-        return a > b;
+        return comparison > 0;
       }
       if (op === ">=") {
-        return a >= b;
+        return comparison >= 0;
       }
       if (op === "<") {
-        return a < b;
+        return comparison < 0;
       }
-      return a <= b;
+      return comparison <= 0;
     }
     const a = asNumber(left);
     const b = asNumber(right);
     if (a === null || b === null) {
       return errorValue("#VALUE!");
     }
-    if (op === "+") {
-      return a + b;
-    }
-    if (op === "-") {
-      return a - b;
-    }
-    if (op === "*") {
-      return a * b;
-    }
-    if (b === 0) {
-      return errorValue("#DIV/0!");
-    }
-    return a / b;
+    if ((op === "/" && b === 0) || (op === "^" && a === 0 && b < 0)) return errorValue("#DIV/0!");
+    const value = op === "+" ? a + b : op === "-" ? a - b : op === "*" ? a * b : op === "^" ? a ** b : a / b;
+    return Number.isFinite(value) ? value : errorValue("#NUM!");
   }
 }
 
@@ -605,7 +646,16 @@ export function cellEvalKey(sheet: Sheet, ri: number, ci: number): string {
   return `${sheetId(sheet)}:${ri},${ci}`;
 }
 
-export function cachedFormulaValue(raw: string | number): FormulaValue {
+export function storeFormulaValue(cell: Cell, value: FormulaValue): void {
+  cell.value = stringifyValue(value);
+  cell.formulaResult = value === null ? "blank" : isErrorValue(value) ? "error"
+    : typeof value === "boolean" ? "boolean" : typeof value === "string" ? "text" : undefined;
+}
+
+export function cachedFormulaValue(raw: string | number, kind?: Cell["formulaResult"]): FormulaValue {
+  if (kind === "text") return String(raw);
+  if (kind === "blank") return null;
+  if (kind === "error") return errorValue(String(raw));
   if (typeof raw === "number") {
     return raw;
   }
@@ -615,10 +665,53 @@ export function cachedFormulaValue(raw: string | number): FormulaValue {
   if (raw === "FALSE") {
     return false;
   }
-  if (raw.startsWith("#") && raw.endsWith("!")) {
+  if (/^#(?:DIV\/0!|VALUE!|REF!|NAME\?|NUM!|NULL!|N\/A|CIRCLE!|SPILL!|CALC!)$/.test(raw)) {
     return errorValue(raw);
   }
   return raw;
+}
+
+function exactLookup(value: FormulaValue, lookup: FormulaValue): boolean {
+  return typeof value === "string" && typeof lookup === "string"
+    ? matchesWildcard(value, lookup)
+    : compareLookup(value, lookup) === 0;
+}
+
+function lookupIndex(keys: FormulaValue[], lookup: FormulaValue, mode: number, search: number): number {
+  const wildcard = mode === 2;
+  const direction = search < 0 ? -1 : 1;
+  if (Math.abs(search) === 2 && !wildcard) {
+    let start = 0;
+    let end = keys.length - 1;
+    while (start <= end) {
+      const mid = Math.floor((start + end) / 2);
+      const order = compareLookup(keys[mid], lookup);
+      if (order === 0) return mid;
+      if (order * direction < 0) start = mid + 1;
+      else end = mid - 1;
+    }
+    const closest = mode === direction ? start : end;
+    return mode && closest >= 0 && closest < keys.length ? closest : -1;
+  }
+  let closest = -1;
+  for (let i = direction > 0 ? 0 : keys.length - 1; i >= 0 && i < keys.length; i += direction) {
+    const key = keys[i];
+    if (isErrorValue(key)) continue;
+    if (wildcard) {
+      if (typeof key === "string" && matchesWildcard(key, String(lookup ?? ""))) return i;
+      continue;
+    }
+    const order = compareLookup(key, lookup);
+    if (order === 0) return i;
+    if (Math.sign(order) === mode &&
+      (closest < 0 || compareLookup(key, keys[closest]) * mode < 0)) closest = i;
+  }
+  return closest;
+}
+
+function emptyAs(other: FormulaValue): FormulaValue {
+  if (typeof other === "boolean") return false;
+  return typeof other === "string" ? "" : 0;
 }
 
 export function stringifyValue(value: FormulaValue): string | number {

@@ -93,7 +93,8 @@ export class FormulaBar {
         if (this.committing || !this.editing || document.activeElement === this.input) {
           return;
         }
-        if (this.workspace.root.contains(document.activeElement)) {
+        if (this.workspace.root.contains(document.activeElement) ||
+          document.activeElement?.closest(".ho-sheet-function-dialog")) {
           return;
         }
         this.commit("none");
@@ -111,7 +112,7 @@ export class FormulaBar {
   }
 
   commitIfEditing(): void {
-    if (this.committing || !this.editing || this.workspace.isFormulaEditing()) {
+    if (this.committing || !this.editing) {
       return;
     }
     this.commit("none");

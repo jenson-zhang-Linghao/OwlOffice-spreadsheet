@@ -1,4 +1,4 @@
-import { expr2xy, xy2expr } from "../shared/alphabet";
+import { expr2xy, indexAt, stringAt, xy2expr } from "../shared/alphabet";
 import { isFormula } from "../model/Cell";
 import type { Sheet } from "../model/Sheet";
 import type { Ast } from "./Ast";
@@ -48,7 +48,7 @@ function shiftAst(ast: Ast, spec: ShiftSpec): Ast {
         sheet: ast.sheet,
       };
     case "unary":
-      return { kind: "unary", op: "-", expr: shiftAst(ast.expr, spec) };
+      return { kind: "unary", op: ast.op, expr: shiftAst(ast.expr, spec) };
     case "binary":
       return { kind: "binary", op: ast.op, left: shiftAst(ast.left, spec), right: shiftAst(ast.right, spec) };
     case "call":
@@ -62,14 +62,21 @@ function shiftRef(ref: string, spec: ShiftSpec): string {
   if (ref === "#REF!") {
     return ref;
   }
-  const [ci, ri] = expr2xy(ref);
+  const columnOnly = /^[A-Z]+$/i.test(ref);
+  if (columnOnly && spec.type === "row") return ref;
+  const [ci, ri] = columnOnly ? [indexAt(ref), 0] : expr2xy(ref);
+  const preserveAbsolute = (address: string): string => {
+    if (ref.startsWith("$")) address = "$" + address;
+    if (ref.slice(1).includes("$")) address = address.replace(/\d/, "$$$&");
+    return address;
+  };
   if (spec.type === "row") {
     if (spec.count < 0 && ri >= spec.index && ri < spec.index - spec.count) {
       return "#REF!";
     }
     if (ri >= spec.index) {
       const next = ri + spec.count;
-      return next < 0 ? "#REF!" : xy2expr(ci, next);
+      return next < 0 ? "#REF!" : preserveAbsolute(xy2expr(ci, next));
     }
     return ref;
   }
@@ -78,7 +85,7 @@ function shiftRef(ref: string, spec: ShiftSpec): string {
   }
   if (ci >= spec.index) {
     const next = ci + spec.count;
-    return next < 0 ? "#REF!" : xy2expr(next, ri);
+    return next < 0 ? "#REF!" : columnOnly ? stringAt(next) : preserveAbsolute(xy2expr(next, ri));
   }
   return ref;
 }
@@ -93,21 +100,30 @@ function printSheetRef(sheet: string | undefined, ref: string): string {
   return `${quoted}!${ref}`;
 }
 
-function printAst(ast: Ast): string {
+function printAst(ast: Ast, operand = false): string {
   switch (ast.kind) {
     case "number":
       return String(ast.value);
     case "string":
-      return `"${ast.value}"`;
+      return `"${ast.value.replaceAll('"', '""')}"`;
+    case "error":
+      return ast.value;
+    case "missing":
+      return "";
     case "ref":
-      return printSheetRef(ast.sheet, ast.value);
+      return ast.value === "#REF!" ? "#REF!" : printSheetRef(ast.sheet, ast.value);
     case "range":
-      return printSheetRef(ast.sheet, `${ast.start}:${ast.end}`);
-    case "unary":
-      return `-${printAst(ast.expr)}`;
-    case "binary":
-      return `${printAst(ast.left)}${ast.op}${printAst(ast.right)}`;
+      return ast.start === "#REF!" || ast.end === "#REF!" ? "#REF!" : printSheetRef(ast.sheet, `${ast.start}:${ast.end}`);
+    case "unary": {
+      const expr = printAst(ast.expr, true);
+      const text = ast.op === "%" ? `${expr}%` : `${ast.op}${expr}`;
+      return operand ? `(${text})` : text;
+    }
+    case "binary": {
+      const text = `${printAst(ast.left, true)}${ast.op}${printAst(ast.right, true)}`;
+      return operand ? `(${text})` : text;
+    }
     case "call":
-      return `${ast.name}(${ast.args.map(printAst).join(",")})`;
+      return `${ast.name}(${ast.args.map((arg) => printAst(arg)).join(",")})`;
   }
 }

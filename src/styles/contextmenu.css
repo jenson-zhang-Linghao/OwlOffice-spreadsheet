@@ -2,10 +2,13 @@
   position: fixed;
   z-index: 20;
   min-width: 160px;
-  padding: 4px 0;
+  padding: 4px;
   background: #fff;
-  border: 1px solid #c6c6c6;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  border: 1px solid #c7d9d0;
+  border-radius: 7px;
+  box-shadow: 0 8px 24px #193a3026, 0 1px 4px #193a301a;
+  box-sizing: border-box;
+  font-family: "Segoe UI", "PingFang SC", system-ui, sans-serif;
   user-select: none;
 }
 
@@ -13,29 +16,33 @@
   display: flex;
   align-items: center;
   width: 100%;
-  height: 26px;
-  padding: 0 16px;
+  height: 28px;
+  padding: 0 10px;
   border: 0;
+  border-radius: 4px;
   background: transparent;
   font-size: 12px;
   text-align: left;
-  color: #222;
+  color: #233d33;
+  cursor: pointer;
 }
 
-.ho-sheet-contextmenu button:hover {
-  background: #e6e6e6;
+.ho-sheet-contextmenu button:hover,
+.ho-sheet-contextmenu button:focus-visible {
+  background: #e9f3ed;
+  outline: none;
 }
 
 .ho-sheet-contextmenu button:disabled {
-  color: #999;
+  color: #83918a;
   background: transparent;
   cursor: default;
 }
 
 .ho-sheet-contextmenu-split {
   height: 1px;
-  margin: 4px 0;
-  background: #e5e5e5;
+  margin: 4px 5px;
+  background: #e1eae5;
 }
 
 .ho-sheet-submenu {
@@ -54,8 +61,30 @@
 }
 
 .ho-sheet-submenu.is-open > .ho-sheet-submenu-trigger {
-  background: #e6e6e6;
+  background: #e9f3ed;
 }
+
+.ho-sheet-tab-menu { width: min(198px, calc(100vw - 12px)); }
+
+.ho-sheet-tab-menu-name {
+  overflow: hidden;
+  margin: 0 4px 3px;
+  padding: 4px 6px 6px;
+  border-bottom: 1px solid #e1eae5;
+  color: #526b5f;
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ho-sheet-tab-menu button { gap: 8px; }
+.ho-sheet-tab-menu .ho-sheet-icon { flex: none; color: #28765d; }
+.ho-sheet-tab-menu button kbd { margin-left: auto; color: #62786e; font-family: inherit; font-size: 11px; }
+.ho-sheet-tab-menu button[data-act=delete]:not(:disabled) { color: #a23135; }
+.ho-sheet-tab-menu button[data-act=delete]:not(:disabled) .ho-sheet-icon { color: inherit; }
+.ho-sheet-tab-menu button[data-act=delete]:not(:disabled):is(:hover, :focus-visible) { background: #fbecef; }
+.ho-sheet-tab-menu button:disabled .ho-sheet-icon { color: inherit; }
 
 .ho-sheet-contextmenu.ho-sheet-submenu-panel {
   display: none;

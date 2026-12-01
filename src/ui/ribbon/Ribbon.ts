@@ -1,21 +1,34 @@
-import {
-  FORMULA_GROUP_ORDER,
-  formulasInGroup,
-  type FormulaItem,
-} from "../../formula/FormulaInsert";
 import type { BorderMode, FormatAction } from "../../edit/FormatAction";
-import type { FormatState } from "../workspace/Workspace";
-import { COMMA_FORMAT, CURRENCY_FORMATS, NUMBER_FORMATS, PERCENT_FORMAT, formatPresetId } from "../../model/NumberFormat";
-import { borderIcon, borderItem } from "./BorderIcon";
-import { colorPaletteMarkup, normalizeHex } from "./ColorPalette";
-import { noteMarkMenuMarkup } from "./MarkPalette";
+import { isChartKind, type ChartKind } from "../../model/SheetChart";
+import type { FormatState, Workspace } from "../workspace/Workspace";
+import { COMMA_FORMAT, NUMBER_FORMATS, PERCENT_FORMAT, formatPresetId } from "../../model/NumberFormat";
+import { normalizeHex, syncPaletteTheme } from "./ColorPalette";
 import { cssFontFamily } from "../../model/FontFamily";
-import { ensureFontOption, fontSelectMarkup } from "./Fonts";
+import { ensureFontOption } from "./Fonts";
 import { RibbonIcons, ribbonButton } from "./RibbonIcons";
 
-const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 36, 48];
+import { formulaRibbonMarkup, syncFormulaRibbon } from "./FormulaRibbon";
+import { homeRibbonMarkup, toolsRibbonMarkup } from "./HomeRibbon";
+import { insertRibbonMarkup } from "./InsertRibbon";
+import { layoutRibbonMarkup, syncLayoutRibbon } from "./LayoutRibbon";
+import type { PagePalette } from "../../model/PageLayout";
+import { RibbonOverflow } from "./RibbonOverflow";
+import { reviewRibbonMarkup, syncReviewRibbon, type CommentRibbonState } from "./ReviewRibbon";
+import { syncViewRibbon, viewRibbonMarkup } from "./ViewRibbon";
 
 export interface RibbonActions {
+  homeCommand?(command: string): void;
+  formulaCommand?(command: string): void;
+  pageLayoutCommand?(command: string): void;
+  pageLayoutField?(field: string, value: string | boolean): void;
+  viewCommand?(command: string): void;
+  reviewCommand?(command: string): void;
+  reviewNotes?(): ReturnType<Workspace["noteReviewState"]>;
+  reviewComments?(): CommentRibbonState;
+  viewField?(field: string, value: string | boolean): void;
+  insertChart?(kind?: ChartKind): void;
+  editChart?(): void;
+  deleteChart?(): void;
   applyFormat(action: FormatAction): void;
   applyBorder(mode: BorderMode): void;
   undo(): void;
@@ -23,8 +36,6 @@ export interface RibbonActions {
   newBlank(): void;
   openFile(): void;
   saveFile(): void;
-  importFile(): void;
-  exportFile(): void;
   loadTemplate?: () => void;
   print(): void;
   find?: () => void;
@@ -58,25 +69,44 @@ export interface RibbonActions {
 export class Ribbon {
   readonly el: HTMLElement;
   private readonly templateMode: boolean;
+  private readonly overflowPanels: RibbonOverflow[];
+  private palette: PagePalette = "office";
 
   constructor(host: HTMLElement, private readonly actions: RibbonActions, options?: { templateMode?: boolean }) {
     this.el = host;
     this.templateMode = options?.templateMode === true;
     host.classList.add("ho-sheet-ribbon");
     host.innerHTML = this.markup();
+    this.overflowPanels = Array.from(host.querySelectorAll<HTMLElement>("[data-ribbon-overflow]"),
+      (panel) => new RibbonOverflow(panel, () => this.closeDrops()));
     host.addEventListener("mousedown", this.onMouseDown);
     host.addEventListener("click", this.onClick);
     host.addEventListener("change", this.onChange);
+    document.addEventListener("keydown", this.onKeyDown, true);
     document.addEventListener("mousedown", this.onDocumentMouseDown, true);
     this.sync();
   }
 
   destroy(): void {
+    for (const panel of this.overflowPanels) panel.destroy();
     document.removeEventListener("mousedown", this.onDocumentMouseDown, true);
+    document.removeEventListener("keydown", this.onKeyDown, true);
   }
 
   sync(): void {
     const state = this.actions.formatState();
+    syncViewRibbon(this.el, state);
+    if (this.el.querySelector(".ho-sheet-ribbon-review.is-on")) {
+      syncReviewRibbon(this.el, state, this.actions.reviewNotes?.(), this.actions.reviewComments?.());
+    }
+    syncFormulaRibbon(this.el, state.recentFunctions ?? [], state.showFormulas ?? false);
+    if (state.pageLayout) {
+      syncLayoutRibbon(this.el, state.pageLayout);
+      if (this.palette !== state.pageLayout.palette) {
+        this.palette = state.pageLayout.palette;
+        syncPaletteTheme(this.el, this.palette);
+      }
+    }
     this.toggle("bold", state.bold);
     this.toggle("italic", state.italic);
     this.toggle("underline", state.underline);
@@ -98,8 +128,15 @@ export class Ribbon {
     this.markSelectedChip("priority", state.selectionPriority ? String(state.selectionPriority) : "");
     this.markSelectedChip("shape", state.selectionShape ?? "");
     this.markSelectedChip("verdict", state.selectionVerdict ?? "");
+    this.setDisabled("insert-sheet", !state.canChangeSheetTabs);
+    this.setDisabled("delete-sheet", !state.canChangeSheetTabs || state.sheetNames.length < 2);
     this.setDisabled("undo", !state.canUndo);
     this.setDisabled("redo", !state.canRedo);
+    this.setDisabled("edit-chart", !state.hasSelectedChart);
+    this.setDisabled("delete-chart", !state.hasSelectedChart);
+    for (const act of ["paste-formulas", "paste-format", "paste-transpose"]) {
+      this.setDisabled(act, !state.hasClipboard);
+    }
     this.toggle("edit-control", state.editControl);
     this.toggle("control-text", state.editControl && state.selectionEditable && !state.cellControl);
     this.toggle("control-dropdown", state.cellControl === "dropdown");
@@ -117,7 +154,11 @@ export class Ribbon {
       font.style.fontFamily = cssFontFamily(state.fontFamily);
     }
     if (size) {
-      size.value = String(SIZES.includes(state.fontSizePt) ? state.fontSizePt : 10);
+      const value = String(state.fontSizePt);
+      if (!Array.from(size.options).some((option) => option.value === value)) {
+        size.add(new Option(value, value));
+      }
+      size.value = value;
     }
     if (numFmt) {
       const preset = formatPresetId(state.numFmt);
@@ -144,14 +185,8 @@ export class Ribbon {
         meta.append(chip);
       }
     }
-    const color = this.el.querySelector<HTMLElement>("[data-swatch=color]");
-    if (color) {
-      color.style.background = state.color;
-    }
-    const fill = this.el.querySelector<HTMLElement>("[data-swatch=fill]");
-    if (fill) {
-      fill.style.background = state.bgcolor;
-    }
+    this.el.querySelector("[data-swatch=color]")?.setAttribute("fill", state.color);
+    this.el.querySelector("[data-swatch=fill]")?.setAttribute("fill", state.bgcolor);
     this.markSelectedSwatch("color", state.color);
     this.markSelectedSwatch("fill", state.bgcolor);
   }
@@ -255,6 +290,7 @@ export class Ribbon {
     if (tab?.dataset.ribbonTab) {
       this.switchTab(tab.dataset.ribbonTab);
       this.closeDrops();
+      this.sync();
       return;
     }
     const toggle = el.closest<HTMLElement>("[data-drop-toggle]");
@@ -262,7 +298,11 @@ export class Ribbon {
       const drop = toggle.closest(".ho-sheet-drop");
       const open = drop?.classList.contains("is-open");
       this.closeDrops();
-      drop?.classList.toggle("is-open", !open);
+      if (!open && drop) {
+        drop.classList.add("is-open");
+        toggle.setAttribute("aria-expanded", "true");
+        this.placeDrop(drop as HTMLElement, toggle);
+      }
       return;
     }
     this.closeDrops();
@@ -281,12 +321,8 @@ export class Ribbon {
       this.actions.openFile();
     } else if (act === "save") {
       this.actions.saveFile();
-    } else if (act === "import") {
-      this.actions.importFile();
     } else if (act === "load-template") {
       this.actions.loadTemplate?.();
-    } else if (act === "export") {
-      this.actions.exportFile();
     } else if (act === "print") {
       this.actions.print();
     } else if (act === "find") {
@@ -299,6 +335,23 @@ export class Ribbon {
       this.actions.unmerge();
     } else if (act === "insert-image") {
       this.actions.insertImage();
+    } else if (act?.startsWith("layout-")) {
+      this.actions.pageLayoutCommand?.(act.slice("layout-".length));
+    } else if (act?.startsWith("view-")) {
+      this.actions.viewCommand?.(act.slice("view-".length));
+    } else if (act?.startsWith("review-")) {
+      this.actions.reviewCommand?.(act.slice("review-".length));
+    } else if (act?.startsWith("formula-")) {
+      this.actions.formulaCommand?.(act.slice("formula-".length));
+    } else if (act?.startsWith("insert-chart-")) {
+      const kind = act.slice("insert-chart-".length);
+      this.actions.insertChart?.(isChartKind(kind) ? kind : undefined);
+    } else if (act === "edit-chart") {
+      this.actions.editChart?.();
+    } else if (act === "delete-chart") {
+      this.actions.deleteChart?.();
+    } else if (act === "show-formula-tab") {
+      this.switchTab("formula");
     } else if (act === "delete-image") {
       this.actions.deleteImage();
     } else if (act === "autofilter") {
@@ -341,12 +394,26 @@ export class Ribbon {
       this.actions.setSelectionSwitch?.();
     } else if (act === "deny-edit") {
       this.actions.clearSelectionEditable?.();
+    } else if (act) {
+      this.actions.homeCommand?.(act);
     }
     this.sync();
   };
 
   private onChange = (event: Event): void => {
-    const select = event.target as HTMLSelectElement;
+    const select = event.target as HTMLSelectElement | HTMLInputElement;
+    if (select.dataset.pageField) {
+      const value = select instanceof HTMLInputElement && select.type === "checkbox" ? select.checked : select.value;
+      this.actions.pageLayoutField?.(select.dataset.pageField, value);
+      this.sync();
+      return;
+    }
+    if (select.dataset.viewField) {
+      const value = select instanceof HTMLInputElement && select.type === "checkbox" ? select.checked : select.value;
+      this.actions.viewField?.(select.dataset.viewField, value);
+      this.sync();
+      return;
+    }
     if (select.dataset.select === "font") {
       this.actions.applyFormat({ type: "fontFamily", value: select.value });
     }
@@ -380,14 +447,38 @@ export class Ribbon {
     this.el.querySelectorAll("[data-ribbon-tab]").forEach((button) => {
       button.classList.toggle("is-on", button.getAttribute("data-ribbon-tab") === name);
     });
-    this.el.querySelector(".ho-sheet-ribbon-home")?.classList.toggle("is-on", name === "home");
-    this.el.querySelector(".ho-sheet-ribbon-formula")?.classList.toggle("is-on", name === "formula");
-    this.el.querySelector(".ho-sheet-ribbon-options")?.classList.toggle("is-on", name === "options");
+    for (const panel of ["home", "insert", "layout", "tools", "formula", "review", "view", "options"]) {
+      this.el.querySelector(`.ho-sheet-ribbon-${panel}`)?.classList.toggle("is-on", name === panel);
+    }
   }
 
   private closeDrops(): void {
-    this.el.querySelectorAll(".ho-sheet-drop.is-open").forEach((drop) => drop.classList.remove("is-open"));
+    this.el.querySelectorAll(".ho-sheet-drop.is-open").forEach((drop) => {
+      drop.classList.remove("is-open");
+      drop.querySelector("[data-drop-toggle]")?.setAttribute("aria-expanded", "false");
+    });
   }
+
+  private placeDrop(drop: HTMLElement, toggle: HTMLElement): void {
+    const menu = drop.querySelector<HTMLElement>(":scope > div:last-child");
+    if (!menu) return;
+    const anchor = toggle.getBoundingClientRect();
+    const panel = this.el.getBoundingClientRect();
+    const cap = Math.max(48, window.innerHeight - panel.bottom - 8);
+    menu.style.maxHeight = `${cap}px`;
+    menu.style.left = `${Math.max(4, Math.min(anchor.left, window.innerWidth - menu.offsetWidth - 6))}px`;
+    menu.style.top = `${Math.round(anchor.bottom + 3)}px`;
+  }
+
+  private onKeyDown = (event: KeyboardEvent): void => {
+    const open = this.el.querySelector(".ho-sheet-drop.is-open");
+    if (event.key === "Escape" && open) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.closeDrops();
+      open.querySelector<HTMLElement>("[data-drop-toggle]")?.focus();
+    }
+  };
 
   private openMoreColor(kind: "color" | "fill"): void {
     const input = this.el.querySelector<HTMLInputElement>(`[data-color-input="${kind}"]`);
@@ -431,150 +522,36 @@ export class Ribbon {
         <div class="ho-sheet-brand">表格</div>
         <div class="ho-sheet-tabs-label">
           <button type="button" data-ribbon-tab="home" class="is-on">开始</button>
+          <button type="button" data-ribbon-tab="insert">插入</button>
+          <button type="button" data-ribbon-tab="layout">页面布局</button>
           <button type="button" data-ribbon-tab="formula">公式</button>
+          <button type="button" data-ribbon-tab="review">审阅</button>
+          <button type="button" data-ribbon-tab="view">视图</button>
+          <button type="button" data-ribbon-tab="tools">工具</button>
           ${this.templateMode ? `<button type="button" data-ribbon-tab="options">选项</button>` : ""}
+        </div>
+        <div class="ho-sheet-quick-access ho-sheet-history-actions" role="group" aria-label="编辑历史">
+          ${ribbonButton("undo", "撤销", RibbonIcons.undo)}
+          ${ribbonButton("redo", "重做", RibbonIcons.redo)}
         </div>
         <div class="ho-sheet-meta" data-meta></div>
         <div class="ho-sheet-save-status" data-save-status></div>
         <div class="ho-sheet-caption" data-caption tabindex="0" title="点击选中后可复制">未命名工作簿</div>
+        <div class="ho-sheet-quick-access ho-sheet-file-actions" role="group" aria-label="文件操作">
+          ${ribbonButton("new", "新建工作簿", RibbonIcons.fileNew)}
+          ${ribbonButton("open", "打开 Excel 工作簿", RibbonIcons.fileOpen)}
+          ${ribbonButton("save", "保存 Excel 工作簿", RibbonIcons.fileSave)}
+          ${this.actions.loadTemplate ? ribbonButton("load-template", "加载模版", RibbonIcons.fileTemplate) : ""}
+          ${ribbonButton("print", "打印预览", RibbonIcons.print)}
+        </div>
       </div>
-      <div class="ho-sheet-ribbon-home is-on">
-        <section class="ho-sheet-group">
-          <div class="ho-sheet-group-body">
-            <div class="ho-sheet-row">
-              ${ribbonButton("new", "新建", RibbonIcons.fileNew)}
-              ${ribbonButton("open", "打开 JSON", RibbonIcons.fileOpen)}
-              ${ribbonButton("save", "保存 JSON", RibbonIcons.fileSave)}
-              ${ribbonButton("import", "导入 Excel", RibbonIcons.fileImport)}
-              ${this.actions.loadTemplate ? ribbonButton("load-template", "加载模版", RibbonIcons.fileTemplate) : ""}
-              ${ribbonButton("export", "导出 Excel", RibbonIcons.fileExport)}
-            </div>
-            <div class="ho-sheet-row">
-              ${ribbonButton("undo", "撤销", RibbonIcons.undo)}
-              ${ribbonButton("redo", "重做", RibbonIcons.redo)}
-              ${ribbonButton("paintformat", "格式刷", RibbonIcons.paint)}
-              ${ribbonButton("print", "打印 (Ctrl+P)", RibbonIcons.print)}
-              ${ribbonButton("find", "查找 (Ctrl+F)", RibbonIcons.find)}
-            </div>
-          </div>
-          <span>文件</span>
-        </section>
-        <section class="ho-sheet-group">
-          <div class="ho-sheet-group-body ho-sheet-font">
-            <div class="ho-sheet-row">
-              <select data-select="font">${fontSelectMarkup()}</select>
-              <select data-select="size">${SIZES.map((size) => `<option value="${size}">${size}</option>`).join("")}</select>
-            </div>
-            <div class="ho-sheet-row">
-              ${ribbonButton("bold", "加粗", RibbonIcons.bold)}
-              ${ribbonButton("italic", "倾斜", RibbonIcons.italic)}
-              ${ribbonButton("underline", "下划线", RibbonIcons.underline)}
-              ${ribbonButton("strike", "删除线", RibbonIcons.strike)}
-              <div class="ho-sheet-drop">
-                <button type="button" data-drop-toggle title="字体颜色">${RibbonIcons.color}<span data-swatch="color"></span></button>
-                ${colorPaletteMarkup("color")}
-              </div>
-              <div class="ho-sheet-drop">
-                <button type="button" data-drop-toggle title="填充">${RibbonIcons.fill}<span data-swatch="fill"></span></button>
-                ${colorPaletteMarkup("fill")}
-              </div>
-              <div class="ho-sheet-drop">
-                <button type="button" data-drop-toggle title="边框" class="ho-sheet-border-btn">${borderIcon("all")}</button>
-                <div class="ho-sheet-border-menu">
-                  ${borderItem("all", "全框线")}
-                  ${borderItem("outside", "外边框")}
-                  ${borderItem("inside", "内框线")}
-                  ${borderItem("none", "无框线")}
-                  ${borderItem("top", "上框线")}
-                  ${borderItem("bottom", "下框线")}
-                  ${borderItem("left", "左框线")}
-                  ${borderItem("right", "右框线")}
-                </div>
-              </div>
-              ${ribbonButton("clear", "清除格式", RibbonIcons.clear)}
-            </div>
-          </div>
-          <span>字体</span>
-        </section>
-        <section class="ho-sheet-group">
-          <div class="ho-sheet-group-body">
-            <div class="ho-sheet-row">
-              ${ribbonButton("valign-top", "顶端对齐", RibbonIcons.valignTop)}
-              ${ribbonButton("valign-middle", "垂直居中", RibbonIcons.valignMiddle)}
-              ${ribbonButton("valign-bottom", "底端对齐", RibbonIcons.valignBottom)}
-              ${ribbonButton("textwrap", "自动换行", RibbonIcons.wrap)}
-            </div>
-            <div class="ho-sheet-row">
-              ${ribbonButton("align-left", "左对齐", RibbonIcons.alignLeft)}
-              ${ribbonButton("align-center", "居中", RibbonIcons.alignCenter)}
-              ${ribbonButton("align-right", "右对齐", RibbonIcons.alignRight)}
-              ${ribbonButton("merge", "合并单元格", RibbonIcons.merge)}
-              ${ribbonButton("unmerge", "取消合并", RibbonIcons.unmerge)}
-            </div>
-          </div>
-          <span>对齐</span>
-        </section>
-        <section class="ho-sheet-group">
-          <div class="ho-sheet-group-body ho-sheet-number">
-            <div class="ho-sheet-row">
-              <select data-select="numfmt" title="数字格式">
-                ${NUMBER_FORMATS.map((item) => `<option value="${escapeAttr(item.code)}">${item.label}</option>`).join("")}
-                <option value="__custom__" hidden>自定义</option>
-              </select>
-            </div>
-            <div class="ho-sheet-row">
-              <div class="ho-sheet-drop">
-                <button type="button" data-drop-toggle title="会计数字格式" class="ho-sheet-currency-btn">${RibbonIcons.currency}${RibbonIcons.chevron}</button>
-                <div class="ho-sheet-border-menu">
-                  ${CURRENCY_FORMATS.map((item) => `<button type="button" data-numfmt="${escapeAttr(item.code)}">${item.label}</button>`).join("")}
-                </div>
-              </div>
-              ${ribbonButton("num-percent", "百分比样式", RibbonIcons.percent)}
-              ${ribbonButton("num-comma", "千位分隔样式", RibbonIcons.comma)}
-              <span class="ho-sheet-split"></span>
-              ${ribbonButton("dec-more", "增加小数位数", RibbonIcons.decMore)}
-              ${ribbonButton("dec-less", "减少小数位数", RibbonIcons.decLess)}
-            </div>
-          </div>
-          <span>数字</span>
-        </section>
-        <section class="ho-sheet-group">
-          <div class="ho-sheet-group-body">
-            <div class="ho-sheet-row">
-              ${ribbonButton("insert-image", "插入浮动图片", RibbonIcons.image)}
-              ${ribbonButton("delete-image", "删除选中图片", RibbonIcons.imageOff)}
-            </div>
-            <div class="ho-sheet-row">
-              ${ribbonButton("autofilter", "自动筛选", RibbonIcons.filter)}
-              ${ribbonButton("freeze", "冻结窗格", RibbonIcons.freeze)}
-              <div class="ho-sheet-drop">
-                <button type="button" data-drop-toggle data-mark-toggle="note-mark" title="备注和标记">${RibbonIcons.note}</button>
-                ${noteMarkMenuMarkup()}
-              </div>
-              ${ribbonButton("append-row", "在下方追加行", RibbonIcons.appendRow)}
-            </div>
-          </div>
-          <span>单元格</span>
-        </section>
-      </div>
-      <div class="ho-sheet-ribbon-formula">
-        <section class="ho-sheet-group ho-sheet-formula-lib">
-          <div class="ho-sheet-group-body ho-sheet-formula-cats">
-            ${formulaCategory("插入函数", RibbonIcons.fx, allFormulaMenu(), "wide")}
-            <button type="button" data-formula="SUM" title="SUM" class="ho-sheet-formula-autosum">
-              ${RibbonIcons.sigma}<span>自动求和</span>
-            </button>
-            ${formulaCategory("统计", RibbonIcons.average, formulaMenuItems(formulasInGroup("常用")))}
-            ${formulaCategory("逻辑", RibbonIcons.logic, formulaMenuItems(formulasInGroup("逻辑")))}
-            ${formulaCategory("文本", RibbonIcons.textA, formulaMenuItems(formulasInGroup("文本")))}
-            ${formulaCategory("日期和时间", RibbonIcons.date, formulaMenuItems(formulasInGroup("日期")))}
-            ${formulaCategory("查找和引用", RibbonIcons.lookup, formulaMenuItems(formulasInGroup("查找")))}
-            ${formulaCategory("数学", RibbonIcons.math, formulaMenuItems(formulasInGroup("数学")))}
-            ${formulaCategory("其他函数", RibbonIcons.more, otherFormulaMenu())}
-          </div>
-          <span>函数库</span>
-        </section>
-      </div>
+      ${homeRibbonMarkup()}
+      ${insertRibbonMarkup()}
+      ${layoutRibbonMarkup()}
+      ${reviewRibbonMarkup()}
+      ${viewRibbonMarkup()}
+      ${toolsRibbonMarkup()}
+      ${formulaRibbonMarkup()}
       ${this.templateMode ? `
       <div class="ho-sheet-ribbon-options">
         <section class="ho-sheet-group">
@@ -600,43 +577,4 @@ export class Ribbon {
 
 function ribbonCmd(act: string, title: string, label: string, svg: string): string {
   return `<button type="button" data-act="${act}" title="${title}" class="ho-sheet-ribbon-cmd">${svg}<span>${label}</span></button>`;
-}
-
-function formulaCategory(title: string, icon: string, menu: string, wide?: "wide"): string {
-  return `
-    <div class="ho-sheet-drop ho-sheet-formula-cat${wide ? " is-wide" : ""}">
-      <button type="button" data-drop-toggle title="${title}">
-        ${icon}<span>${title}</span>
-      </button>
-      <div class="ho-sheet-formula-menu">${menu}</div>
-    </div>
-  `;
-}
-
-function formulaMenuItems(items: FormulaItem[]): string {
-  if (!items.length) {
-    return `<div class="ho-sheet-formula-empty">暂无</div>`;
-  }
-  return items
-    .map(
-      (item) =>
-        `<button type="button" data-formula="${item.name}" title="${item.name} ${item.label}"><span>${item.name}</span><em>${item.label === item.name ? "" : item.label}</em></button>`,
-    )
-    .join("");
-}
-
-function allFormulaMenu(): string {
-  return FORMULA_GROUP_ORDER.map((group) => {
-    const items = formulasInGroup(group);
-    if (!items.length) return "";
-    return `<div class="ho-sheet-formula-heading">${group}</div>${formulaMenuItems(items)}`;
-  }).join("");
-}
-
-function otherFormulaMenu(): string {
-  return `<div class="ho-sheet-formula-heading">条件</div>${formulaMenuItems(formulasInGroup("条件"))}`;
-}
-
-function escapeAttr(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 }

@@ -1,12 +1,16 @@
 import { cloneStyle } from "../../model/CellStyle";
+import { readPageLayout } from "../../model/PageLayout";
 import type { Sheet } from "../../model/Sheet";
 import type { SheetJson, WorkbookJson } from "../../model/SheetJson";
 import type { Workbook } from "../../model/Workbook";
 import { xy2expr } from "../../shared/alphabet";
+import { DEFAULT_SHEET_ZOOM } from "../../shared/sheetZoom";
 
 export class WorkbookWriter {
   write(book: Workbook): WorkbookJson {
-    return book.sheets.map((sheet) => this.writeSheet(sheet));
+    const sheets = book.sheets.map((sheet) => this.writeSheet(sheet));
+    if (sheets.length && Object.keys(book.protection).length) sheets[0].workbookProtection = { ...book.protection };
+    return sheets;
   }
 
   writeSheet(sheet: Sheet): SheetJson {
@@ -15,10 +19,17 @@ export class WorkbookWriter {
       table: sheet.table,
       filters: sheet.filters,
       styles: sheet.styles.map((style) => cloneStyle(style)),
+      conditionalRules: sheet.conditionalRules.length ? sheet.conditionalRules.map((rule) => ({ ...rule })) : undefined,
+      styledTables: sheet.styledTables.length ? sheet.styledTables.map((table) => ({ ...table })) : undefined,
       merges: sheet.merges.getData(),
       cols: sheet.cols.getData(),
       rows: sheet.rows.getData(),
       uploadimages: sheet.images.getData(),
+      pageLayout: readPageLayout(sheet.pageLayout),
+      viewZoom: sheet.viewZoom !== DEFAULT_SHEET_ZOOM ? sheet.viewZoom : undefined,
+      viewMode: sheet.viewMode !== "normal" ? sheet.viewMode : undefined,
+      showFormulas: sheet.showFormulas || undefined,
+      charts: sheet.charts.length ? sheet.charts.map((chart) => ({ ...chart, bounds: { ...chart.bounds } })) : undefined,
       autofilter: sheet.autoFilter.getData(),
       freeze: xy2expr(sheet.freeze[1], sheet.freeze[0]),
       checkmarks: sheet.listCheckmarks().map((item) => xy2expr(item.ci, item.ri)),

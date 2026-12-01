@@ -23,6 +23,8 @@ export type MenuAction =
   | "set-verdict"
   | "unmark"
   | "unmark-sheet"
+  | "cell-comment"
+  | "delete-cell-comment"
   | "edit-note"
   | "delete-note"
   | "allow-edit"
@@ -86,6 +88,8 @@ export class ContextMenu {
         <button type="button" data-act="merge">合并单元格</button>
         <button type="button" data-act="unmerge">取消合并</button>
       `)}
+      <button type="button" data-act="cell-comment">新建批注</button>
+      <button type="button" data-act="delete-cell-comment" hidden>删除批注</button>
       ${submenu("备注和标记", noteMarkMenuMarkup())}
       ${submenu("图片", `
         <button type="button" data-act="insert-image">插入图片</button>
@@ -101,7 +105,7 @@ export class ContextMenu {
     this.el.addEventListener("mouseover", (event) => this.onHover(event.target as HTMLElement));
     this.el.addEventListener("click", (event) => {
       const button = (event.target as HTMLElement).closest<HTMLElement>("[data-act], [data-priority], [data-shape], [data-verdict]");
-      if (!button || !this.el.contains(button)) {
+      if (!button || !this.el.contains(button) || (button instanceof HTMLButtonElement && button.disabled)) {
         return;
       }
       if (button.dataset.priority) {
@@ -140,6 +144,15 @@ export class ContextMenu {
     this.closeSubmenus();
     this.el.hidden = true;
     this.el.remove();
+  }
+
+  setCommentState(hasThread: boolean, allowCreate: boolean, allowDelete: boolean): void {
+    const comment = this.el.querySelector<HTMLButtonElement>("[data-act=cell-comment]")!;
+    comment.textContent = hasThread ? "显示批注" : "新建批注";
+    comment.disabled = !hasThread && !allowCreate;
+    const deleteButton = this.el.querySelector<HTMLButtonElement>("[data-act=delete-cell-comment]")!;
+    deleteButton.hidden = !hasThread;
+    deleteButton.disabled = !allowDelete;
   }
 
   setEditControl(on: boolean): void {

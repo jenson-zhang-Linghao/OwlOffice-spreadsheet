@@ -9,7 +9,7 @@ import {
 } from "../shared/constants";
 import { type Cell, cellDisplay, cloneCell, effectiveAlign, materializeTextFormat } from "./Cell";
 import { isTextFormat } from "./NumberFormat";
-import { hasExplicitBreak, measurerForStyle, wrapLines, wrappedBlockHeight } from "../render/textLayout";
+import { cellLineHeight, hasExplicitBreak, measurerForStyle, wrapLines, wrappedBlockHeight } from "../render/textLayout";
 import { imageRect } from "./SheetImage";
 import { CellRange } from "./CellRange";
 import {
@@ -25,16 +25,29 @@ import {
 import { AutoFilter, skipFilterBannerRows, type AutoFilterJson, type FilterVerdict } from "./AutoFilter";
 import { cloneCellControl, type CellControl } from "./CellControl";
 import { cloneMark, isEmptyMark, type CellMark, type CellVerdictMark } from "./CellMarks";
+import { shiftStyledRanges, type ConditionalRule, type StyledTable } from "./HomeStyles";
 import { Cols } from "./Cols";
+import { createPageLayout } from "./PageLayout";
 import { Merges } from "./Merges";
 import { Rows } from "./Rows";
+import type { SheetChart } from "./SheetChart";
 import { SheetImages } from "./SheetImages";
+import { DEFAULT_SHEET_ZOOM } from "../shared/sheetZoom";
+import type { SheetViewMode } from "./SheetView";
 
 export class Sheet {
   name: string;
   table?: string;
   filters?: Record<string, string | number>;
   styles: CellStyle[] = [];
+  conditionalRules: ConditionalRule[] = [];
+  styledTables: StyledTable[] = [];
+  charts: SheetChart[] = [];
+  pageLayout = createPageLayout();
+  viewZoom = DEFAULT_SHEET_ZOOM;
+  /** Round-trip the view preference stored by Excel. */
+  viewMode: SheetViewMode = "normal";
+  showFormulas = false;
   merges = new Merges();
   images = new SheetImages();
   autoFilter = new AutoFilter();
@@ -60,7 +73,10 @@ export class Sheet {
 
   getCellStyle(ri: number, ci: number): CellStyle {
     const index = this.getCell(ri, ci)?.style;
-    return resolveStyle(index === undefined ? undefined : this.styles[index]);
+    const style = index === undefined ? undefined : this.styles[index];
+    const resolved = resolveStyle(style);
+    if (!style?.font?.name && resolved.font) resolved.font.name = this.pageLayout.font;
+    return resolved;
   }
 
   cellAlign(ri: number, ci: number): Align {
@@ -101,14 +117,14 @@ export class Sheet {
     const toText = isTextFormat(patch.numFmt);
     range.each((ri, ci) => {
       const current = this.getCellStyle(ri, ci);
-      const next = mergeStyle(current, patch);
+      const next = mergeStyle(this.rawStyle(ri, ci), patch);
       const cell = this.rows.getCellOrNew(ri, ci);
       cell.style = this.addStyle(next);
       if (toText && !isTextFormat(current.numFmt)) {
         materializeTextFormat(cell);
       }
     });
-    if (patch.textwrap) {
+    if (patch.textwrap || patch.rotation) {
       this.growRowsToFit(range);
     }
     return before;
@@ -440,6 +456,14 @@ export class Sheet {
     this.freeze = [Math.max(0, ri), Math.max(0, ci)];
   }
 
+  shiftHomeStyles(axis: "row" | "column", index: number, count: number): void {
+    this.conditionalRules = shiftStyledRanges(this.conditionalRules, axis, index, count).map((rule) => {
+      const scope = rule.scope ? shiftStyledRanges([{ ref: rule.scope }], axis, index, count)[0]?.ref : undefined;
+      return { ...rule, scope };
+    });
+    this.styledTables = shiftStyledRanges(this.styledTables, axis, index, count);
+  }
+
   shiftFreeze(axis: "row" | "column", index: number, count: number): void {
     const slot = axis === "row" ? 0 : 1;
     if (this.freeze[slot] <= index) {
@@ -575,10 +599,16 @@ export class Sheet {
       eri = Math.max(eri, range.eri);
       eci = Math.max(eci, range.eci);
     });
-    for (const image of this.images.list()) {
-      const rect = imageRect(image);
-      const right = this.findColAt(rect.x + rect.width - INDEX_WIDTH) ?? { ci: this.cols.len - 1 };
-      const bottom = this.findRowAt(rect.y + rect.height - HEADER_HEIGHT) ?? { ri: this.rows.len - 1 };
+    const floatingBounds = [
+      ...this.images.list().map((image) => {
+        const rect = imageRect(image);
+        return { ...rect, x: rect.x - INDEX_WIDTH, y: rect.y - HEADER_HEIGHT };
+      }),
+      ...this.charts.map((chart) => chart.bounds),
+    ];
+    for (const rect of floatingBounds) {
+      const right = this.findColAt(rect.x + rect.width) ?? { ci: this.cols.len - 1 };
+      const bottom = this.findRowAt(rect.y + rect.height) ?? { ri: this.rows.len - 1 };
       eci = Math.max(eci, right.ci);
       eri = Math.max(eri, bottom.ri);
     }
@@ -597,12 +627,21 @@ export class Sheet {
         return;
       }
       const wrap = !!style.textwrap;
-      if (!wrap && !hasExplicitBreak(text)) {
+      if (!wrap && !style.rotation && !hasExplicitBreak(text)) {
         return;
       }
-      const width = Math.max(1, this.cellBox(ri, ci).width - CELL_PAD * 2);
-      const lines = wrapLines(measurerForStyle(style), text, width, wrap);
-      const height = wrappedBlockHeight(lines.length, style);
+      const pad = CELL_PAD + (style.indent ?? 0) * 9;
+      const width = Math.max(1, this.cellBox(ri, ci).width - pad * 2);
+      const measure = measurerForStyle(style);
+      const lines = wrapLines(measure, text, width, wrap);
+      let height = wrappedBlockHeight(lines.length, style);
+      if (style.rotation === "vertical") {
+        height = wrappedBlockHeight(Array.from(text.replace(/[\r\n]/g, "")).length, style);
+      } else if (style.rotation) {
+        const angle = Math.abs(style.rotation) * Math.PI / 180;
+        const lineWidth = Math.max(...lines.map((line) => measure.measureText(line)));
+        height = Math.ceil(CELL_PAD * 2 + lineWidth * Math.sin(angle) + lines.length * cellLineHeight(style) * Math.cos(angle));
+      }
       needed.set(ri, Math.max(needed.get(ri) ?? 0, height));
     });
     for (const [ri, height] of needed) {

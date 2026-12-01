@@ -8,14 +8,17 @@ import {
   looksLikeDateFormat,
   looksLikeScientificText,
 } from "./NumberFormat";
+import type { CellComment } from "./CellComment";
 import type { Align, CellStyle } from "./CellStyle";
 
 export interface Cell {
   text?: string;
   value?: string | number;
+  formulaResult?: "text" | "boolean" | "error" | "blank";
   style?: number;
   merge?: [number, number];
   note?: string;
+  comment?: CellComment;
 }
 
 export function cloneCell(cell: Cell | undefined): Cell | undefined {
@@ -36,7 +39,8 @@ export function cellIsBlank(cell: Cell | undefined): boolean {
     && cell.style === undefined
     && !cell.merge
     && cell.value === undefined
-    && !cell.note;
+    && !cell.note
+    && !cell.comment;
 }
 
 export function cellNoteText(cell: Cell | undefined): string {
@@ -72,7 +76,7 @@ export function cellDisplay(cell: Cell | undefined, style?: CellStyle): string {
     if (cell.value === undefined || cell.value === "") {
       return "";
     }
-    return formatCellValue(cell.value, style?.numFmt);
+    return typeof cell.value === "string" ? cell.value : formatCellValue(cell.value, style?.numFmt);
   }
   if (isTextFormat(style?.numFmt) && !isFormula(cell.text)) {
     const literal = cell.text ?? "";
@@ -98,6 +102,8 @@ export function effectiveAlign(cell: Cell | undefined, raw: CellStyle, resolved?
   if (isTextFormat(style.numFmt)) {
     return "left";
   }
+  if (cell?.formulaResult === "text") return "left";
+  if (cell?.formulaResult === "error" || cell?.formulaResult === "boolean") return "center";
   if (looksLikeDateFormat(style.numFmt) || isNumericDisplayFormat(style.numFmt)) {
     return "right";
   }

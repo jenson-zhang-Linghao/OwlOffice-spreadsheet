@@ -148,6 +148,18 @@ export class PointerController {
       } else {
         ws.selection.set(hit.ri, hit.ci, sheet);
       }
+      const { ri, ci, thread } = ws.commentSelection();
+      if (thread && !event.shiftKey && !isAdditive(event)) {
+        const box = ws.cellScreenRect(ri, ci);
+        const { x, y } = ws.pointerInGrid(event.clientX, event.clientY);
+        const marker = Math.min(8, Math.max(5, Math.min(box.width, box.height) * 0.28));
+        if (x >= box.x + box.width - marker - 2 && y <= box.y + marker + 2) {
+          event.preventDefault();
+          ws.render();
+          ws.onRequestComment?.(false);
+          return;
+        }
+      }
       const controlHit = ws.controlHitAt(event.clientX, event.clientY);
       if (controlHit === "switch") {
         event.preventDefault();
@@ -227,14 +239,14 @@ export class PointerController {
     }
     const ws = this.workspace;
     if (drag.kind === "col-resize" && drag.index !== undefined) {
-      const width = ws.sheet().cols.getWidth(drag.index) + (event.clientX - drag.start);
+      const width = ws.sheet().cols.getWidth(drag.index) + (event.clientX - drag.start) / ws.zoomFactor();
       drag.start = event.clientX;
       ws.sheet().cols.setWidth(drag.index, Math.max(24, width));
       ws.syncPreview();
       return;
     }
     if (drag.kind === "row-resize" && drag.index !== undefined) {
-      const height = ws.sheet().rows.getHeight(drag.index) + (event.clientY - drag.start);
+      const height = ws.sheet().rows.getHeight(drag.index) + (event.clientY - drag.start) / ws.zoomFactor();
       drag.start = event.clientY;
       ws.sheet().rows.setHeight(drag.index, Math.max(16, height));
       ws.syncPreview();
@@ -404,8 +416,9 @@ export class PointerController {
     if (!image) {
       return;
     }
-    const dx = event.clientX - drag.startX;
-    const dy = event.clientY - drag.startY;
+    const zoom = this.workspace.zoomFactor();
+    const dx = (event.clientX - drag.startX) / zoom;
+    const dy = (event.clientY - drag.startY) / zoom;
     const startImage = { id: drag.id, url: image.url, options: drag.start };
     const startRect = imageRect(startImage);
     if (drag.mode === "move") {
@@ -426,11 +439,11 @@ export class PointerController {
 
   private previewFill(event: MouseEvent, drag: { source: CellRange; dest?: CellRange; axis?: FillAxis }): void {
     const ws = this.workspace;
-    const rect = ws.scroll.getBoundingClientRect();
+    const { x, y } = ws.pointerInGrid(event.clientX, event.clientY);
     const target = hitFillTarget(
       ws.sheet(),
-      event.clientX - rect.left,
-      event.clientY - rect.top,
+      x,
+      y,
       ws.scrollX(),
       ws.scrollY(),
     );
@@ -450,46 +463,46 @@ export class PointerController {
     if (ws.selectedImageId !== undefined) {
       return false;
     }
-    const rect = ws.scroll.getBoundingClientRect();
+    const { x, y } = ws.pointerInGrid(event.clientX, event.clientY);
     return hitFillHandle(
       ws.sheet(),
       ws.selection.range,
-      event.clientX - rect.left,
-      event.clientY - rect.top,
+      x,
+      y,
       ws.scrollX(),
       ws.scrollY(),
     );
   }
 
   private hitOf(event: MouseEvent) {
-    const rect = this.workspace.scroll.getBoundingClientRect();
+    const { x, y } = this.workspace.pointerInGrid(event.clientX, event.clientY);
     return this.workspace.hit.hit(
       this.workspace.sheet(),
-      event.clientX - rect.left,
-      event.clientY - rect.top,
+      x,
+      y,
       this.workspace.scrollX(),
       this.workspace.scrollY(),
     );
   }
 
   private formulaHitOf(event: MouseEvent): FormulaRefHit | undefined {
-    const rect = this.workspace.scroll.getBoundingClientRect();
+    const { x, y } = this.workspace.pointerInGrid(event.clientX, event.clientY);
     return this.formulaHit.hit(
       this.workspace.sheet(),
       this.workspace.formulaPaintRefs(),
-      event.clientX - rect.left,
-      event.clientY - rect.top,
+      x,
+      y,
       this.workspace.scrollX(),
       this.workspace.scrollY(),
     );
   }
 
   private imageHitOf(event: MouseEvent): ImageHit | undefined {
-    const rect = this.workspace.scroll.getBoundingClientRect();
+    const { x, y } = this.workspace.pointerInGrid(event.clientX, event.clientY);
     return this.imageHit.hit(
       this.workspace.sheet(),
-      event.clientX - rect.left,
-      event.clientY - rect.top,
+      x,
+      y,
       this.workspace.scrollX(),
       this.workspace.scrollY(),
       this.workspace.selectedImageId,

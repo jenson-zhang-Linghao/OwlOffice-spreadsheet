@@ -1,55 +1,44 @@
-export type PaperName = "A3" | "A4" | "A5" | "B4" | "B5";
-export type Orientation = "portrait" | "landscape";
+import { createPageLayout, PAPERS, paperPixels, type Orientation, type PageLayout, type PaperName } from "../model/PageLayout";
 
-export const PAPER_NAMES: PaperName[] = ["A3", "A4", "A5", "B4", "B5"];
-export const PAPER_INCHES: Record<PaperName, [number, number]> = {
-  A3: [11.69, 16.54],
-  A4: [8.27, 11.69],
-  A5: [5.83, 8.27],
-  B4: [9.84, 13.9],
-  B5: [6.93, 9.84],
-};
+export type { Orientation, PaperName };
+export const PAPER_NAMES = PAPERS.map(({ id }) => id);
 export const PRINT_SCALES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
 export const MAX_PRINT_PAGES = 200;
-
-export function inchesToPx(inches: number): number {
-  return Math.round(inches * 96);
-}
+export const PRINT_HEADING_WIDTH = 34;
+export const PRINT_HEADING_HEIGHT = 20;
 
 export class PrintSetup {
-  name: PaperName = "A4";
-  orientation: Orientation = "landscape";
-  marginX = 30;
-  marginY = 30;
-  scale = 1;
+  readonly layout: PageLayout;
 
-  get cssWidth(): number {
-    const [width, height] = PAPER_INCHES[this.name];
-    const pw = inchesToPx(width);
-    const ph = inchesToPx(height);
-    return this.orientation === "landscape" ? ph : pw;
+  constructor(layout: PageLayout = createPageLayout()) {
+    this.layout = { ...layout, margins: { ...layout.margins } };
   }
 
-  get cssHeight(): number {
-    const [width, height] = PAPER_INCHES[this.name];
-    const pw = inchesToPx(width);
-    const ph = inchesToPx(height);
-    return this.orientation === "landscape" ? pw : ph;
-  }
+  get name(): PaperName { return this.layout.paper; }
+  set name(value: PaperName) { this.layout.paper = value; }
+  get orientation(): Orientation { return this.layout.orientation; }
+  set orientation(value: Orientation) { this.layout.orientation = value; }
+
+  get marginX(): number { return this.layout.margins.left; }
+  set marginX(value: number) { this.layout.margins.left = this.layout.margins.right = value; }
+  get marginY(): number { return this.layout.margins.top; }
+  set marginY(value: number) { this.layout.margins.top = this.layout.margins.bottom = value; }
+  get scale(): number { return this.layout.scale; }
+  set scale(value: number) { this.layout.scale = value; }
+
+  get cssWidth(): number { return paperPixels(this.name, this.orientation)[0]; }
+  get cssHeight(): number { return paperPixels(this.name, this.orientation)[1]; }
 
   get contentWidth(): number {
-    return Math.max(1, this.cssWidth - this.marginX * 2);
+    const { left, right } = this.layout.margins;
+    return Math.max(1, this.cssWidth - left - right);
   }
 
   get contentHeight(): number {
-    return Math.max(1, this.cssHeight - this.marginY * 2);
+    const { top, bottom } = this.layout.margins;
+    return Math.max(1, this.cssHeight - top - bottom);
   }
 
-  get cellSpaceWidth(): number {
-    return this.contentWidth / this.scale;
-  }
-
-  get cellSpaceHeight(): number {
-    return this.contentHeight / this.scale;
-  }
+  get headingWidth(): number { return this.layout.printHeadings ? PRINT_HEADING_WIDTH : 0; }
+  get headingHeight(): number { return this.layout.printHeadings ? PRINT_HEADING_HEIGHT : 0; }
 }

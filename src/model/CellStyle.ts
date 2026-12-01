@@ -25,7 +25,9 @@ export interface CellStyle {
   color?: string;
   textwrap?: boolean;
   strike?: boolean;
-  underline?: boolean;
+  underline?: boolean | "double";
+  indent?: number;
+  rotation?: number | "vertical";
   font?: FontStyle;
   border?: BorderStyle;
   numFmt?: string;
@@ -38,6 +40,8 @@ export const DEFAULT_STYLE: Required<Omit<CellStyle, "border">> & { border?: Bor
   textwrap: false,
   strike: false,
   underline: false,
+  indent: 0,
+  rotation: 0,
   color: "#0a0a0a",
   font: { name: "Arial", size: 10, bold: false, italic: false },
   numFmt: "General",
@@ -88,6 +92,8 @@ export function normalizeStyle(style: CellStyle): CellStyle {
     textwrap: style.textwrap,
     strike: style.strike,
     underline: style.underline,
+    indent: style.indent,
+    rotation: style.rotation,
     numFmt: style.numFmt,
     font: font
       ? {

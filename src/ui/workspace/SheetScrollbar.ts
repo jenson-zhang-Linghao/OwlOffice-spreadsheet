@@ -23,8 +23,10 @@ export class SheetScrollbar {
 
   layout(): void {
     const view = Math.max(1, this.host.viewSize());
-    const content = Math.max(this.host.contentSize(), view + 1);
-    const thumb = Math.max(28, (view / content) * view);
+    const content = this.host.contentSize();
+    this.thumb.hidden = content - view <= 1;
+    if (this.thumb.hidden) return;
+    const thumb = Math.min(view, Math.max(28, (view / content) * view));
     const maxScroll = content - view;
     const travel = Math.max(1, view - thumb);
     const pos = maxScroll <= 0 ? 0 : (this.host.scrollPos() / maxScroll) * travel;
@@ -59,7 +61,7 @@ export class SheetScrollbar {
   };
 
   private onTrackDown = (event: PointerEvent): void => {
-    if (event.target === this.thumb) {
+    if (event.target === this.thumb || this.thumb.hidden) {
       return;
     }
     event.preventDefault();

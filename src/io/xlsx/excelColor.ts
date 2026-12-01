@@ -65,3 +65,11 @@ function cssToRgb(css: string): [number, number, number] | null {
   if (!Number.isFinite(n)) return null;
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
+
+export function cssToArgb(css: string): string {
+  const hex = css.replace("#", "").toLowerCase();
+  if (hex.length === 3) {
+    return `FF${[...hex].map((ch) => ch + ch).join("")}`.toUpperCase();
+  }
+  return `FF${hex.padStart(6, "0")}`.slice(-8).toUpperCase();
+}

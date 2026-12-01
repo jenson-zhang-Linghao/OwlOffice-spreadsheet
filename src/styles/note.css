@@ -1,7 +1,8 @@
 .ho-sheet-note-editor {
-  position: absolute;
+  position: fixed;
   z-index: 50;
-  width: 260px;
+  width: min(260px, calc(100vw - 8px));
+  box-sizing: border-box;
   padding: 10px 10px 8px;
   background: #fffbe6;
   border: 1px solid #e2c56a;
@@ -17,6 +18,7 @@
 .ho-sheet-note-editor-text {
   display: block;
   width: 100%;
+  box-sizing: border-box;
   min-height: 92px;
   padding: 6px 8px;
   border: 1px solid #ead79a;
@@ -78,4 +80,26 @@
   white-space: pre-wrap;
   word-break: break-word;
   pointer-events: none;
+}
+
+.ho-sheet-note-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.ho-sheet-note-card {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  overflow: hidden;
+  border: 1px solid #e2c56a;
+  border-radius: 3px;
+  background: #fffbe6;
+  box-shadow: 0 3px 8px #4d381522;
+  color: #3f2f0c;
+  font: 12px/1.45 system-ui, sans-serif;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

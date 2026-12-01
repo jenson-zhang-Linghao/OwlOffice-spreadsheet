@@ -24,10 +24,11 @@ export type FormulaRef = {
   endAbs: FormulaAbs;
 };
 
+const NUMBER = /(?:\d+(?:\.\d*)?|\.\d+)(?:E[+-]?\d+)?/iy;
 const CELL = /\$?[A-Za-z]+\$?[0-9]+/y;
-const UNQUOTED_SHEET = /[A-Za-z_][A-Za-z0-9_]*!/y;
+const UNQUOTED_SHEET = /[\p{L}_][\p{L}\d_]*!/uy;
 
-export function scanFormulaRefs(text: string, currentSheet: string): FormulaRef[] {
+export function scanFormulaRefs(text: string, currentSheet: string, includeStringRefs = true): FormulaRef[] {
   const refs: FormulaRef[] = [];
   let i = text.startsWith("=") ? 1 : 0;
   while (i < text.length) {
@@ -37,7 +38,7 @@ export function scanFormulaRefs(text: string, currentSheet: string): FormulaRef[
       if (close < 0) {
         break;
       }
-      scanStringRefs(text, i + 1, close, currentSheet, refs);
+      if (includeStringRefs) scanStringRefs(text, i + 1, close, currentSheet, refs);
       i = close + 1;
       continue;
     }
@@ -53,6 +54,11 @@ export function scanFormulaRefs(text: string, currentSheet: string): FormulaRef[
       i += 1;
       continue;
     }
+    NUMBER.lastIndex = i;
+    if (NUMBER.test(text)) {
+      i = NUMBER.lastIndex;
+      continue;
+    }
     const pair = readCellOrRange(text, i);
     if (pair) {
       refs.push(makeRef(text, i, i + pair.consumed, undefined, currentSheet, pair, refs.length));
@@ -62,6 +68,18 @@ export function scanFormulaRefs(text: string, currentSheet: string): FormulaRef[
     i += 1;
   }
   return refs;
+}
+
+export function renameFormulaSheet(text: string, previous: string, next: string): string {
+  const target = previous.toLowerCase();
+  const prefix = /^[A-Za-z_][A-Za-z0-9_]*$/.test(next) ? next : `'${next.replaceAll("'", "''")}'`;
+  const refs = scanFormulaRefs(text, previous, false);
+  for (const ref of refs.reverse()) {
+    if (ref.sheet?.toLowerCase() !== target) continue;
+    const delimiter = ref.start + ref.raw.lastIndexOf("!");
+    text = text.slice(0, ref.start) + prefix + text.slice(delimiter);
+  }
+  return text;
 }
 
 export function formatFormulaRange(range: CellRange, startAbs?: FormulaAbs, endAbs?: FormulaAbs): string {

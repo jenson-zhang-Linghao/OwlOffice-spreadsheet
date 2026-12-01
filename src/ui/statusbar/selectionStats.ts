@@ -1,102 +1,64 @@
 import type { Cell } from "../../model/Cell";
-import { CellRange } from "../../model/CellRange";
+import type { CellRange } from "../../model/CellRange";
+import { isTextFormat } from "../../model/NumberFormat";
 import type { Sheet } from "../../model/Sheet";
 
 export type SelectionStats = {
   count: number;
   numericCount: number;
   sum: number;
+  min: number;
+  max: number;
 };
 
-export function emptySelectionStats(): SelectionStats {
-  return { count: 0, numericCount: 0, sum: 0 };
-}
-
-export function accumulateCell(stats: SelectionStats, cell: Cell | undefined): void {
-  if (!cellNonEmpty(cell)) {
-    return;
-  }
-  stats.count += 1;
-  const n = cellNumeric(cell);
-  if (n === null) {
-    return;
-  }
-  stats.numericCount += 1;
-  stats.sum += n;
-}
-
-export function selectionStats(sheet: Sheet, range: CellRange): SelectionStats {
-  return selectionStatsForRanges(sheet, [range]);
-}
+export const SELECTION_METRICS = [
+  { id: "average", label: "平均值", visible: true, value: (stats) => stats.numericCount ? stats.sum / stats.numericCount : undefined },
+  { id: "count", label: "计数", visible: true, value: (stats) => stats.count || undefined },
+  { id: "numericCount", label: "数字计数", visible: false, value: (stats) => stats.numericCount || undefined },
+  { id: "min", label: "最小值", visible: false, value: (stats) => stats.numericCount ? stats.min : undefined },
+  { id: "max", label: "最大值", visible: false, value: (stats) => stats.numericCount ? stats.max : undefined },
+  { id: "sum", label: "求和", visible: true, value: (stats) => stats.numericCount ? stats.sum : undefined },
+] satisfies Array<{ id: string; label: string; visible: boolean; value: (stats: SelectionStats) => number | undefined }>;
 
 export function selectionStatsForRanges(sheet: Sheet, ranges: CellRange[]): SelectionStats {
-  if (ranges.length === 0 || (ranges.length === 1 && !ranges[0].multiple())) {
-    return emptySelectionStats();
+  const stats: SelectionStats = { count: 0, numericCount: 0, sum: 0, min: Infinity, max: -Infinity };
+  if (!ranges.length || (ranges.length === 1 && !ranges[0].multiple())) return stats;
+
+  const addCell = (cell: Cell | undefined) => {
+    if (!cell || (!cell.text && (cell.value === undefined || cell.value === ""))) return;
+    stats.count += 1;
+    if (cell.style !== undefined && isTextFormat(sheet.styles[cell.style]?.numFmt)) return;
+    const value = typeof cell.value === "number"
+      ? cell.value
+      : cell.value === undefined && cell.text?.trim() && !cell.text.startsWith("=")
+        ? Number(cell.text)
+        : NaN;
+    if (!Number.isFinite(value)) return;
+    stats.numericCount += 1;
+    stats.sum += value;
+    stats.min = Math.min(stats.min, value);
+    stats.max = Math.max(stats.max, value);
+  };
+
+  const first = ranges[0];
+  if (ranges.length === 1 && first.rowCount() * first.colCount() <= 512) {
+    first.each((ri, ci) => {
+      if (!sheet.isRowHidden(ri)) addCell(sheet.getCell(ri, ci));
+    });
+    return stats;
   }
-  const stats = emptySelectionStats();
   sheet.rows.each((ri, row) => {
-    if (!row.cells) {
-      return;
-    }
+    if (!row.cells || sheet.isRowHidden(ri) || !ranges.some(({ sri, eri }) => ri >= sri && ri <= eri)) return;
     for (const [key, cell] of Object.entries(row.cells)) {
       const ci = Number(key);
-      if (!ranges.some((range) => range.includes(ri, ci))) {
-        continue;
-      }
-      accumulateCell(stats, cell);
+      if (ranges.some((range) => range.includes(ri, ci))) addCell(cell);
     }
   });
   return stats;
 }
 
 export function formatStatNumber(value: number): string {
-  if (!Number.isFinite(value)) {
-    return "—";
-  }
-  if (Math.abs(value - Math.round(value)) < 1e-9) {
-    return Math.round(value).toLocaleString("zh-CN");
-  }
-  return value.toLocaleString("zh-CN", { maximumFractionDigits: 6 });
-}
-
-export function formatSelectionStats(stats: SelectionStats): string[] {
-  const parts: string[] = [];
-  if (stats.numericCount >= 2) {
-    parts.push(`平均值: ${formatStatNumber(stats.sum / stats.numericCount)}`);
-  }
-  if (stats.count >= 2) {
-    parts.push(`计数: ${stats.count.toLocaleString("zh-CN")}`);
-  }
-  if (stats.numericCount >= 2) {
-    parts.push(`求和: ${formatStatNumber(stats.sum)}`);
-  }
-  return parts;
-}
-
-function cellNonEmpty(cell: Cell | undefined): boolean {
-  if (!cell) {
-    return false;
-  }
-  if (cell.value !== undefined && cell.value !== "") {
-    return true;
-  }
-  return cell.text !== undefined && cell.text !== "";
-}
-
-function cellNumeric(cell: Cell | undefined): number | null {
-  if (!cell) {
-    return null;
-  }
-  if (typeof cell.value === "number" && Number.isFinite(cell.value)) {
-    return cell.value;
-  }
-  if (typeof cell.value === "string" && cell.value !== "") {
-    const n = Number(cell.value);
-    return Number.isFinite(n) ? n : null;
-  }
-  if (cell.text && !cell.text.startsWith("=")) {
-    const n = Number(cell.text);
-    return Number.isFinite(n) ? n : null;
-  }
-  return null;
+  if (!Number.isFinite(value)) return "—";
+  if (value !== 0 && Math.abs(value) < 1e-8) return value.toExponential(5);
+  return value.toLocaleString("zh-CN", { maximumFractionDigits: 8 });
 }

@@ -1,0 +1,448 @@
+import JSZip from "jszip";
+import { SaxesParser } from "saxes";
+import { copyCellComment, sheetComments, type AnchoredComment, type CommentAuthor } from "../../model/CellComment";
+import type { Sheet } from "../../model/Sheet";
+import { parseChartRange, readSheetCharts, type SheetChart } from "../../model/SheetChart";
+import type { ImageRect } from "../../model/SheetImage";
+import type { Workbook } from "../../model/Workbook";
+import { readWorkbookProtection } from "../../model/WorkbookProtection";
+import { readPageLayout } from "../../model/PageLayout";
+import { CHART, CHART_META, DRAWING, DRAWING_SHEET, PACKAGE_REL, REL, chartXml, child, decodeChartXml, parseXml, xmlEscape, type XmlNode } from "./chartXml";
+import { applyExcelNotes, readExcelNotes, type ExcelNote } from "./cellNote";
+import {
+  COMMENT_PERSON_PART, THREADED_COMMENT_PART, commentPeopleXml, linkLegacyPlaceholders,
+  readCommentPeople, readThreadedComments, threadedCommentsXml,
+} from "./threadedComments";
+import { pageBreaksXml, printNamesXml, readPageBreaks, readPrintAreaNames } from "./pageLayout";
+
+const EMU_PER_PX = 9525;
+const CHART_TYPE = "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
+const DRAWING_TYPE = "application/vnd.openxmlformats-officedocument.drawing+xml";
+
+export async function writeXlsxSheetParts(bytes: ArrayBuffer, book: Workbook): Promise<ArrayBuffer> {
+  const names = book.sheets.map((sheet, index) => printNamesXml(sheet.name, sheet.pageLayout, index)).join("");
+  const protectionAttrs = Object.entries(readWorkbookProtection(book.protection))
+    .map(([name, value]) => ` ${name}="${xmlEscape(value)}"`).join("");
+  const comments = book.sheets.map(sheetComments);
+  if (!names && !protectionAttrs && !comments.some((entries) => entries.length) && !book.sheets.some((sheet) =>
+    sheet.charts.length || sheet.showFormulas || sheet.pageLayout.rowBreaks.length || sheet.pageLayout.columnBreaks.length)) return bytes;
+  const zip = await JSZip.loadAsync(bytes);
+  let workbook = await text(zip, "xl/workbook.xml");
+  const parts = await workbookParts(zip, workbook);
+  if (names) {
+    workbook = workbook.includes("</definedNames>")
+      ? beforeClose(workbook, "definedNames", names)
+      : workbook.includes("<definedNames/>")
+        ? workbook.replace("<definedNames/>", `<definedNames>${names}</definedNames>`)
+        : workbook.replace("</sheets>", `</sheets><definedNames>${names}</definedNames>`);
+  }
+  if (protectionAttrs) {
+    workbook = workbook.replace(/<(?:bookViews|sheets)(?=[\s/>])/, (next) => `<workbookProtection${protectionAttrs}/>${next}`);
+  }
+  if (names || protectionAttrs) zip.file("xl/workbook.xml", workbook);
+  const overrides: string[] = [];
+  const people = new Map<string, CommentAuthor>();
+  let chartNumber = 0;
+  for (const [index, sheet] of book.sheets.entries()) {
+    const worksheet = parts.get(sheet.name);
+    if (!worksheet) continue;
+    if (comments[index].length) {
+      const filename = `threadedComment${index + 1}.xml`;
+      const path = `xl/threadedComments/${filename}`;
+      zip.file(path, threadedCommentsXml(comments[index], people));
+      overrides.push(contentType(path, THREADED_COMMENT_PART.contentType));
+      await appendRelationship(zip, worksheet, THREADED_COMMENT_PART.relationship, `../threadedComments/${filename}`);
+      const legacy = (await relationshipsFor(zip, worksheet)).find(({ type }) => type === `${REL}/comments`);
+      if (legacy) zip.file(legacy.part, linkLegacyPlaceholders(await text(zip, legacy.part), comments[index]));
+    }
+    const layout = sheet.pageLayout;
+    const breaks = pageBreaksXml(layout.rowBreaks, "row") + pageBreaksXml(layout.columnBreaks, "col");
+    if (breaks || sheet.showFormulas) {
+      let xml = await text(zip, worksheet);
+      if (sheet.showFormulas) xml = xml.replace(/<sheetView(?=[\s/>])/, '<sheetView showFormulas="1"');
+      if (breaks) {
+        const offset = worksheetDrawingOffset(xml, true);
+        xml = xml.slice(0, offset) + breaks + xml.slice(offset);
+      }
+      zip.file(worksheet, xml);
+    }
+    if (!sheet.charts.length) continue;
+    const drawing = await getOrCreateDrawing(zip, worksheet, index, overrides);
+    const relationships = await text(zip, relsPath(drawing)) || emptyRelationships();
+    const used = new Set(parseXml(relationships)?.children.map(({ attrs }) => attrs.Id));
+    let drawingXml = await text(zip, drawing);
+    const firstId = drawingId(drawingXml);
+    const anchors = [];
+    const links = [];
+    for (const chart of sheet.charts) {
+      chartNumber += 1;
+      const part = `xl/charts/humpChart${chartNumber}.xml`;
+      const id = nextRelationshipId(used);
+      used.add(id);
+      links.push(relationship(id, "chart", `../charts/humpChart${chartNumber}.xml`));
+      anchors.push(chartAnchor(sheet, chart, id, firstId + anchors.length));
+      zip.file(part, chartXml(sheet, chart));
+      overrides.push(contentType(part, CHART_TYPE));
+    }
+    drawingXml = beforeClose(drawingXml, "xdr:wsDr", anchors.join(""));
+    zip.file(drawing, drawingXml);
+    zip.file(relsPath(drawing), beforeClose(relationships, "Relationships", links.join("")));
+  }
+  if (people.size) {
+    zip.file(COMMENT_PERSON_PART.path, commentPeopleXml(people));
+    overrides.push(contentType(COMMENT_PERSON_PART.path, COMMENT_PERSON_PART.contentType));
+    await appendRelationship(zip, "xl/workbook.xml", COMMENT_PERSON_PART.relationship, "persons/person.xml");
+  }
+  if (overrides.length) {
+    const types = await text(zip, "[Content_Types].xml");
+    zip.file("[Content_Types].xml", beforeClose(types, "Types", overrides.join("")));
+  }
+  return zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
+}
+
+export async function openXlsxArchive(bytes: ArrayBuffer): Promise<{
+  input: ArrayBuffer;
+  readSheetParts: (book: Workbook) => Promise<void>;
+}> {
+  const zip = await JSZip.loadAsync(bytes);
+  const hasCharts = zip.file(/^xl\/charts\/[^/]+\.xml$/).length > 0;
+  const notes = await detachCommentRelationships(zip);
+  let changed = notes.size > 0;
+  for (const file of hasCharts ? zip.file(/^xl\/drawings\/[^/]+\.xml$/) : []) {
+    const xml = await file.async("string");
+    if (/<xdr:wsDr\b/.test(xml)) continue;
+    const normalized = normalizeDrawingPrefixes(xml);
+    if (!normalized) continue;
+    zip.file(file.name, normalized);
+    changed = true;
+  }
+  return {
+    input: changed ? await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" }) : bytes,
+    readSheetParts: async (book) => {
+      const workbook = await text(zip, "xl/workbook.xml");
+      book.protection = readWorkbookProtection(child(parseXml(workbook), "workbookProtection")?.attrs);
+      const areas = readPrintAreaNames(workbook);
+      const parts = await workbookParts(zip, workbook);
+      const annotations = await readAnnotationThreads(zip, parts, notes);
+      for (const sheet of book.sheets) {
+        const part = parts.get(sheet.name);
+        if (!part) continue;
+        const xml = await text(zip, part);
+        applyExcelNotes(sheet, notes.get(part) ?? []);
+        for (const { ri, ci, thread } of annotations.get(part) ?? []) {
+          const cell = sheet.rows.getCellOrNew(ri, ci);
+          if (cell.note || cell.comment) continue;
+          cell.comment = thread;
+          sheet.rows.len = Math.max(sheet.rows.len, ri + 1);
+          sheet.cols.len = Math.max(sheet.cols.len, ci + 1);
+        }
+        sheet.showFormulas = /<(?:[\w.-]+:)?sheetView\b[^>]*\bshowFormulas\s*=\s*(["'])(?:1|true)\1/.test(xml);
+        sheet.pageLayout = readPageLayout({
+          ...sheet.pageLayout,
+          printAreas: areas.get(sheet.name) ?? sheet.pageLayout.printAreas,
+          rowBreaks: readPageBreaks(xml, "row"),
+          columnBreaks: readPageBreaks(xml, "col"),
+        });
+      }
+      if (hasCharts) await readChartParts(zip, book, parts);
+    },
+  };
+}
+
+async function readAnnotationThreads(zip: JSZip, parts: ReadonlyMap<string, string>, notes: ReadonlyMap<string, ExcelNote[]>):
+  Promise<Map<string, AnchoredComment[]>> {
+  const people = new Map<string, CommentAuthor>();
+  for (const entry of await relationshipsFor(zip, "xl/workbook.xml")) {
+    if (entry.type !== COMMENT_PERSON_PART.relationship) continue;
+    for (const [id, author] of readCommentPeople(await text(zip, entry.part))) people.set(id, author);
+  }
+  const roots = new Map<string, { part: string; comment: AnchoredComment }>();
+  for (const part of parts.values()) {
+    for (const link of await relationshipsFor(zip, part)) {
+      if (link.type !== THREADED_COMMENT_PART.relationship) continue;
+      for (const comment of readThreadedComments(await text(zip, link.part), people)) {
+        roots.set(comment.thread.root.id, { part, comment });
+      }
+    }
+  }
+  const placed = new Map<string, AnchoredComment[]>();
+  const add = (part: string, comment: AnchoredComment) => {
+    const entries = placed.get(part) ?? [];
+    entries.push(comment);
+    placed.set(part, entries);
+  };
+  const claimed = new Set<string>();
+  for (const [part, entries] of notes) {
+    for (const { threadId, ri, ci } of entries) {
+      const root = threadId ? roots.get(threadId) : undefined;
+      if (!threadId || !root) continue;
+      const thread = claimed.has(threadId) ? copyCellComment(root.comment.thread) : root.comment.thread;
+      add(part, { ...root.comment, ri, ci, thread });
+      claimed.add(threadId);
+    }
+  }
+  for (const [id, { part, comment }] of roots) {
+    if (!claimed.has(id) && comment.ri >= 0 && comment.ci >= 0) add(part, comment);
+  }
+  return placed;
+}
+
+async function appendRelationship(zip: JSZip, part: string, type: string, target: string): Promise<void> {
+  const rels = relsPath(part);
+  const xml = await text(zip, rels) || emptyRelationships();
+  const ids = new Set(parseXml(xml)?.children.map(({ attrs }) => attrs.Id));
+  const relation = `<Relationship Id="${nextRelationshipId(ids)}" Type="${type}" Target="${target}"/>`;
+  zip.file(rels, beforeClose(xml, "Relationships", relation));
+}
+
+async function detachCommentRelationships(zip: JSZip): Promise<Map<string, ExcelNote[]>> {
+  // ExcelJS assumes fixed filenames for comments and VML. Read notes through their
+  // actual relationships, including notes whose cells are absent from sheetData.
+  const notes = new Map<string, ExcelNote[]>();
+  for (const worksheet of zip.file(/^xl\/worksheets\/[^/]+\.xml$/)) {
+    const rels = relsPath(worksheet.name);
+    const links = parseXml(await text(zip, rels))?.children ?? [];
+    const commentLinks = links.filter((link) => link.attrs.Type?.endsWith("/comments"));
+    if (!commentLinks.length) continue;
+
+    const entries = [];
+    for (const { attrs } of commentLinks) {
+      const part = attrs.TargetMode !== "External" && attrs.Target ? resolvePart(worksheet.name, attrs.Target) : undefined;
+      if (part) entries.push(...readExcelNotes(await text(zip, part)));
+    }
+    notes.set(worksheet.name, entries);
+    const otherLinks = links.filter((link) => !commentLinks.includes(link)).map(({ attrs }) => {
+      const fields = Object.entries(attrs).map(([name, value]) => ` ${name}="${xmlEscape(value)}"`).join("");
+      return `<Relationship${fields}/>`;
+    }).join("");
+    zip.file(rels, beforeClose(emptyRelationships(), "Relationships", otherLinks));
+  }
+  return notes;
+}
+
+function normalizeDrawingPrefixes(xml: string): string | undefined {
+  // ExcelJS expects the xdr, a and r prefixes even when another prefix has the same namespace.
+  const parser = new SaxesParser({ xmlns: true });
+  const result = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'];
+  const stack: string[] = [];
+  const prefixes: Record<string, string> = { [DRAWING_SHEET]: "xdr", [DRAWING]: "a", [REL]: "r" };
+  parser.on("opentag", (tag) => {
+    const name = prefixes[tag.uri] ? `${prefixes[tag.uri]}:${tag.local}` : tag.name;
+    const attrs = new Map(Object.values(tag.attributes).map((attr) => [
+      prefixes[attr.uri] ? `${prefixes[attr.uri]}:${attr.local}` : attr.name, attr.value,
+    ]));
+    if (!stack.length) {
+      for (const [uri, prefix] of Object.entries(prefixes)) attrs.set(`xmlns:${prefix}`, uri);
+    }
+    const attributes = [...attrs].map(([key, value]) => ` ${key}="${xmlEscape(value)}"`).join("");
+    result.push(`<${name}${attributes}>`);
+    stack.push(name);
+  });
+  parser.on("text", (value) => { result.push(xmlEscape(value)); });
+  parser.on("cdata", (value) => { result.push(xmlEscape(value)); });
+  parser.on("closetag", () => { result.push(`</${stack.pop()}>`); });
+  try {
+    parser.write(xml).close();
+    return result.join("");
+  } catch {
+    return undefined;
+  }
+}
+
+async function readChartParts(zip: JSZip, book: Workbook, parts: Map<string, string>): Promise<void> {
+  for (const sheet of book.sheets) {
+    const worksheet = parts.get(sheet.name);
+    if (!worksheet) continue;
+    const linkedDrawing = (await relationshipsFor(zip, worksheet)).find((entry) => entry.type.endsWith("/drawing"));
+    if (!linkedDrawing) continue;
+    const drawing = parseXml(await text(zip, linkedDrawing.part));
+    const charts = new Map((await relationshipsFor(zip, linkedDrawing.part)).map((entry) => [entry.id, entry]));
+    const configs: SheetChart[] = [];
+    for (const anchor of drawing?.children ?? []) {
+      const frame = child(anchor, "graphicFrame");
+      if (!frame) continue;
+      const reference = child(child(child(frame, "graphic"), "graphicData"), "chart");
+      const linkedChart = charts.get(idAttr(reference) ?? "");
+      if (!linkedChart?.type.endsWith("/chart")) continue;
+      const bounds = readBounds(sheet, anchor);
+      if (!bounds) continue;
+      const chartText = await text(zip, linkedChart.part);
+      const external = decodeChartXml(chartText, sheet.name);
+      const description = child(child(frame, "nvGraphicFramePr"), "cNvPr")?.attrs.descr;
+      const local = decodeMetadata(description);
+      if (!external && !local) continue;
+      const id = local && !configs.some((item) => item.id === local.id)
+        ? local.id : configs.reduce((max, item) => Math.max(max, item.id), -1) + 1;
+      // Keep original blank and nonnumeric columns when the native chart omits them.
+      const originalRange = local && parseChartRange(local.ref);
+      const nativeRange = external && parseChartRange(external.ref);
+      const preserveSource = local && (!external || (originalRange && nativeRange && originalRange.contains(nativeRange)));
+      const config = preserveSource
+        ? { ...local, ...external, ref: local.ref, direction: local.direction, categories: local.categories, headers: local.headers }
+        : external!;
+      configs.push({ ...config, id, bounds });
+    }
+    sheet.charts = readSheetCharts(configs);
+  }
+}
+
+async function getOrCreateDrawing(zip: JSZip, worksheet: string, index: number, overrides: string[]): Promise<string> {
+  const existing = (await relationshipsFor(zip, worksheet)).find((entry) => entry.type.endsWith("/drawing"));
+  if (existing && zip.file(existing.part)) return existing.part;
+  const part = `xl/drawings/humpCharts${index + 1}.xml`;
+  const worksheetRels = await text(zip, relsPath(worksheet)) || emptyRelationships();
+  const used = new Set(parseXml(worksheetRels)?.children.map(({ attrs }) => attrs.Id));
+  const id = nextRelationshipId(used);
+  const drawingTag = `<drawing xmlns:r="${REL}" r:id="${id}"/>`;
+  const worksheetXml = await text(zip, worksheet);
+  const offset = worksheetDrawingOffset(worksheetXml);
+  zip.file(worksheet, worksheetXml.slice(0, offset) + drawingTag + worksheetXml.slice(offset));
+  zip.file(relsPath(worksheet), beforeClose(worksheetRels, "Relationships", relationship(id, "drawing", `../drawings/humpCharts${index + 1}.xml`)));
+  zip.file(part, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="${DRAWING_SHEET}" xmlns:a="${DRAWING}"></xdr:wsDr>`);
+  overrides.push(contentType(part, DRAWING_TYPE));
+  return part;
+}
+
+function worksheetDrawingOffset(xml: string, beforeDrawing = false): number {
+  const followsDrawing = new Set(["legacyDrawing", "legacyDrawingHF", "picture", "oleObjects", "controls", "webPublishItems", "tableParts", "extLst"]);
+  if (beforeDrawing) followsDrawing.add("drawing");
+  const parser = new SaxesParser();
+  let depth = 0;
+  let offset = -1;
+  parser.on("opentag", ({ name }) => {
+    if (depth === 1 && offset < 0 && followsDrawing.has(name)) offset = xml.lastIndexOf("<", parser.position - 1);
+    depth += 1;
+  });
+  parser.on("closetag", () => { depth -= 1; });
+  parser.write(xml).close();
+  return offset >= 0 ? offset : xml.lastIndexOf("</worksheet>");
+}
+
+function drawingId(xml: string): number {
+  let max = 0;
+  for (const match of xml.matchAll(/<xdr:cNvPr\b[^>]*\bid="(\d+)"/g)) max = Math.max(max, Number(match[1]));
+  return max + 1;
+}
+
+function chartAnchor(sheet: Sheet, chart: SheetChart, id: string, objectId: number): string {
+  const { x, y, width, height } = chart.bounds;
+  const col = anchorOffset(x, sheet.cols.len, (ci) => sheet.cols.getWidth(ci), 16384);
+  const row = anchorOffset(y, sheet.rows.len, (ri) => sheet.isRowHidden(ri) ? 0 : sheet.rows.getHeight(ri), 1048576);
+  const meta = CHART_META + JSON.stringify(chart);
+  return `<xdr:oneCellAnchor><xdr:from><xdr:col>${col.index}</xdr:col><xdr:colOff>${col.offset}</xdr:colOff>
+<xdr:row>${row.index}</xdr:row><xdr:rowOff>${row.offset}</xdr:rowOff></xdr:from>
+<xdr:ext cx="${Math.round(width * EMU_PER_PX)}" cy="${Math.round(height * EMU_PER_PX)}"/>
+<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${objectId}" name="Chart ${objectId}" descr="${xmlEscape(meta)}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>
+<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>
+<a:graphic><a:graphicData uri="${CHART}"><c:chart xmlns:c="${CHART}" xmlns:r="${REL}" r:id="${id}"/></a:graphicData></a:graphic>
+</xdr:graphicFrame><xdr:clientData/></xdr:oneCellAnchor>`;
+}
+
+function anchorOffset(value: number, length: number, sizeAt: (index: number) => number, limit: number): { index: number; offset: number } {
+  let offset = Math.max(0, value);
+  for (let index = 0; index < Math.min(length, limit); index += 1) {
+    const size = sizeAt(index);
+    if (offset < size) return { index, offset: Math.round(offset * EMU_PER_PX) };
+    offset -= size;
+  }
+  const size = Math.max(1, sizeAt(length));
+  return { index: Math.min(limit - 1, length + Math.floor(offset / size)), offset: Math.round(offset % size * EMU_PER_PX) };
+}
+
+function readBounds(sheet: Sheet, anchor: XmlNode): ImageRect | undefined {
+  const position = child(anchor, "pos");
+  const from = child(anchor, "from");
+  const to = child(anchor, "to");
+  const ext = child(anchor, "ext");
+  const offset = (node: XmlNode, axis: "row" | "col"): number => {
+    const index = Math.max(0, Math.min(axis === "row" ? 1048575 : 16383, Number(xmlNodeValue(node, axis)) || 0));
+    const withinCell = (Number(xmlNodeValue(node, `${axis}Off`)) || 0) / EMU_PER_PX;
+    return (axis === "row" ? sheet.rowTop(index) : sheet.colLeft(index)) + withinCell;
+  };
+  const x = from ? offset(from, "col") : Number(position?.attrs.x) / EMU_PER_PX;
+  const y = from ? offset(from, "row") : Number(position?.attrs.y) / EMU_PER_PX;
+  const width = to ? offset(to, "col") - x : Number(ext?.attrs.cx) / EMU_PER_PX;
+  const height = to ? offset(to, "row") - y : Number(ext?.attrs.cy) / EMU_PER_PX;
+  return [x, y, width, height].every(Number.isFinite) && width > 0 && height > 0 ? { x, y, width, height } : undefined;
+}
+
+function xmlNodeValue(node: XmlNode, name: string): string {
+  return child(node, name)?.text.trim() ?? "";
+}
+
+function decodeMetadata(value: string | undefined): SheetChart | undefined {
+  if (!value?.startsWith(CHART_META)) return undefined;
+  try {
+    return readSheetCharts([JSON.parse(value.slice(CHART_META.length))])[0];
+  } catch {
+    return undefined;
+  }
+}
+
+async function workbookParts(zip: JSZip, workbookXml: string): Promise<Map<string, string>> {
+  const workbook = "xl/workbook.xml";
+  const nodes = child(parseXml(workbookXml), "sheets")?.children ?? [];
+  const links = new Map((await relationshipsFor(zip, workbook)).map((entry) => [entry.id, entry.part]));
+  const result = new Map<string, string>();
+  for (const node of nodes) {
+    const path = links.get(idAttr(node) ?? "");
+    if (path && node.attrs.name) result.set(node.attrs.name, path);
+  }
+  return result;
+}
+
+function idAttr(node: XmlNode | undefined): string | undefined {
+  return node && Object.entries(node.attrs).find(([key]) => key.endsWith(":id"))?.[1];
+}
+
+async function relationshipsFor(zip: JSZip, source: string): Promise<Array<{ id: string; part: string; type: string }>> {
+  const links = parseXml(await text(zip, relsPath(source)))?.children ?? [];
+  return links.flatMap(({ attrs }) => {
+    if (!attrs.Id || !attrs.Target || !attrs.Type || attrs.TargetMode === "External") return [];
+    const part = resolvePart(source, attrs.Target);
+    return part ? [{ id: attrs.Id, type: attrs.Type, part }] : [];
+  });
+}
+
+function resolvePart(source: string, target: string): string | undefined {
+  const path = target.startsWith("/") ? [] : source.split("/").slice(0, -1);
+  for (const piece of target.split("/")) {
+    if (piece === "..") {
+      if (path.pop() === undefined) return undefined;
+    } else if (piece && piece !== ".") {
+      path.push(piece);
+    }
+  }
+  return path.join("/");
+}
+
+function relsPath(part: string): string {
+  const slash = part.lastIndexOf("/") + 1;
+  return `${part.slice(0, slash)}_rels/${part.slice(slash)}.rels`;
+}
+
+function relationship(id: string, type: "chart" | "drawing", target: string): string {
+  return `<Relationship Id="${id}" Type="${REL}/${type}" Target="${target}"/>`;
+}
+
+function emptyRelationships(): string {
+  return `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="${PACKAGE_REL}"></Relationships>`;
+}
+
+function nextRelationshipId(used: Set<string>): string {
+  let index = 1;
+  while (used.has(`rId${index}`)) index += 1;
+  return `rId${index}`;
+}
+
+function contentType(part: string, type: string): string {
+  return `<Override PartName="/${part}" ContentType="${type}"/>`;
+}
+
+function beforeClose(xml: string, tag: string, fragment: string): string {
+  return xml.replace(`</${tag}>`, `${fragment}</${tag}>`);
+}
+
+async function text(zip: JSZip, path: string): Promise<string> {
+  return await zip.file(path)?.async("string") ?? "";
+}

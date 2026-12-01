@@ -11,6 +11,8 @@ export type Precedent =
   | { kind: "point"; sheetName?: string; ri: number; ci: number }
   | { kind: "range"; sheetName?: string; sri: number; sci: number; eri: number; eci: number };
 
+type RangePrecedent = Extract<Precedent, { kind: "range" }>;
+
 export type RangeWatch = {
   sheet: Sheet;
   sri: number;
@@ -70,6 +72,21 @@ function walkAst(ast: Ast, out: Precedent[]): void {
       walkAst(ast.right, out);
       return;
     case "call":
+      if (ast.name === "SUMIF" || ast.name === "AVERAGEIF") {
+        const [criteria, , result] = ast.args;
+        if (criteria?.kind === "range" && (result?.kind === "ref" || result?.kind === "range")) {
+          const size = rangePrecedent(criteria.start, criteria.end);
+          const anchor = result.kind === "ref" ? result.value : result.start;
+          const [sci, sri] = isColumnRef(anchor) ? [indexAt(anchor), 0] : expr2xy(anchor);
+          if (size && sci >= 0 && sri >= 0) {
+            out.push({
+              kind: "range", sheetName: result.sheet, sri, sci,
+              eri: Math.min(Number.MAX_SAFE_INTEGER, sri + (size.eri - size.sri)),
+              eci: sci + (size.eci - size.sci),
+            });
+          }
+        }
+      }
       for (const arg of ast.args) {
         walkAst(arg, out);
       }
@@ -95,6 +112,11 @@ function pushPoint(out: Precedent[], ref: string, sheetName?: string): void {
 }
 
 function pushRange(out: Precedent[], start: string, end: string, sheetName?: string): void {
+  const range = rangePrecedent(start, end, sheetName);
+  if (range) out.push(range);
+}
+
+function rangePrecedent(start: string, end: string, sheetName?: string): RangePrecedent | undefined {
   if (start === "#REF!" || end === "#REF!") {
     return;
   }
@@ -103,23 +125,22 @@ function pushRange(out: Precedent[], start: string, end: string, sheetName?: str
     const endCol = isColumnRef(end) ? indexAt(end) : expr2xy(end)[0];
     const startRow = isColumnRef(start) ? 0 : expr2xy(start)[1];
     const endRow = isColumnRef(end) ? Number.MAX_SAFE_INTEGER : expr2xy(end)[1];
-    out.push({
+    return {
       kind: "range",
       sheetName,
       sri: Math.min(startRow, endRow),
       sci: Math.min(startCol, endCol),
       eri: Math.max(startRow, endRow),
       eci: Math.max(startCol, endCol),
-    });
-    return;
+    };
   }
   const range = CellRange.valueOf(`${start}:${end}`);
-  out.push({
+  return {
     kind: "range",
     sheetName,
     sri: range.sri,
     sci: range.sci,
     eri: range.eri,
     eci: range.eci,
-  });
+  };
 }

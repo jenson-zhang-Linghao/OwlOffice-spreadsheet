@@ -9,8 +9,13 @@ const SINGLE: Record<string, TokenType> = {
   "-": "MINUS",
   "*": "MUL",
   "/": "DIV",
+  "^": "POWER",
+  "%": "PERCENT",
+  "％": "PERCENT",
   "&": "AMP",
 };
+const NUMBER = /(?:\d+(?:\.\d*)?|\.\d+)(?:E[+-]?\d+)?/iy;
+const ERROR = /#(?:DIV\/0!|VALUE!|REF!|NAME\?|NUM!|NULL!|N\/A|SPILL!|CALC!|CIRCLE!)/iy;
 
 export class Lexer {
   private i = 0;
@@ -21,7 +26,7 @@ export class Lexer {
     const tokens: Token[] = [];
     while (this.i < this.src.length) {
       const ch = this.src[this.i];
-      if (ch === " " || ch === "\t" || ch === "\n") {
+      if (/\s/.test(ch)) {
         this.i += 1;
         continue;
       }
@@ -33,6 +38,14 @@ export class Lexer {
         tokens.push(this.readQuotedSheet());
         continue;
       }
+      if (ch === "#") {
+        ERROR.lastIndex = this.i;
+        const match = ERROR.exec(this.src);
+        if (!match) throw new Error("expected Excel error");
+        tokens.push({ type: "ERROR", value: match[0].toUpperCase() });
+        this.i = ERROR.lastIndex;
+        continue;
+      }
       if (ch === "!") {
         tokens.push({ type: "BANG", value: "!" });
         this.i += 1;
@@ -42,7 +55,7 @@ export class Lexer {
         tokens.push(this.readNumber());
         continue;
       }
-      if (isLetter(ch) || ch === "$") {
+      if (isLetter(ch) || ch === "$" || ch === "_") {
         tokens.push(this.readNameOrRef());
         continue;
       }
@@ -85,31 +98,21 @@ export class Lexer {
   private readString(): Token {
     this.i += 1;
     let value = "";
-    while (this.i < this.src.length && this.src[this.i] !== '"') {
-      value += this.src[this.i];
-      this.i += 1;
+    while (this.i < this.src.length) {
+      const ch = this.src[this.i++];
+      if (ch === '"') {
+        if (this.src[this.i] !== '"') return { type: "STRING", value };
+        this.i += 1;
+      }
+      value += ch;
     }
-    if (this.src[this.i] !== '"') {
-      throw new Error("unterminated string");
-    }
-    this.i += 1;
-    return { type: "STRING", value };
+    throw new Error("unterminated string");
   }
 
   private readNumber(): Token {
-    let value = "";
-    while (isDigit(this.src[this.i] ?? "") || this.src[this.i] === ".") {
-      value += this.src[this.i];
-      this.i += 1;
-    }
-    let j = this.i;
-    while (this.src[j] === " " || this.src[j] === "\t") {
-      j += 1;
-    }
-    if (this.src[j] === "%" || this.src[j] === "％") {
-      this.i = j + 1;
-      return { type: "NUMBER", value: String(Number(value) / 100) };
-    }
+    NUMBER.lastIndex = this.i;
+    const value = NUMBER.exec(this.src)![0];
+    this.i = NUMBER.lastIndex;
     return { type: "NUMBER", value };
   }
 
@@ -117,7 +120,7 @@ export class Lexer {
     let value = "";
     while (this.i < this.src.length) {
       const ch = this.src[this.i];
-      if (isLetter(ch) || isDigit(ch) || ch === "$" || ch === "_") {
+      if (isLetter(ch) || isDigit(ch) || ch === "$" || ch === "_" || ch === ".") {
         value += ch;
         this.i += 1;
       } else {
@@ -126,7 +129,7 @@ export class Lexer {
     }
     const clean = value.replaceAll("$", "");
     if (/^[A-Z]+[0-9]+$/i.test(clean)) {
-      return { type: "REF", value: clean.toUpperCase() };
+      return { type: "REF", value: value.toUpperCase() };
     }
     return { type: "NAME", value: clean.toUpperCase() };
   }

@@ -4,7 +4,7 @@ export interface FormulaErrorValue {
 
 export type FormulaValue = string | number | boolean | null | FormulaErrorValue
 
-export type FormulaFn = (args: FormulaValue[][]) => FormulaValue
+export type FormulaFn = (args: FormulaValue[][], references: boolean[]) => FormulaValue
 
 export function isErrorValue(value: FormulaValue): value is FormulaErrorValue {
   return typeof value === "object" && value !== null && "error" in value
@@ -47,17 +47,18 @@ export function excelLogical(value: FormulaValue): boolean | FormulaErrorValue {
   return errorValue("#VALUE!")
 }
 
-function numbers(groups: FormulaValue[][]): number[] | FormulaErrorValue {
-  const list = flatten(groups)
-  const err = firstError(list)
-  if (err) return err
-  return list.map(toNumber).filter((value): value is number => value !== null)
-}
-
-function requireNumbers(groups: FormulaValue[][]): number[] | FormulaErrorValue {
-  const result = numbers(groups)
-  if (!Array.isArray(result)) return result
-  return result
+function numbers(groups: FormulaValue[][], references: boolean[]): number[] | FormulaErrorValue {
+  const found: number[] = []
+  for (const [index, group] of groups.entries()) {
+    for (const value of group) {
+      if (isErrorValue(value)) return value
+      if (value === null || (references[index] && typeof value !== "number")) continue
+      const converted = toNumber(value)
+      if (converted === null) return errorValue("#VALUE!")
+      found.push(converted)
+    }
+  }
+  return found
 }
 
 export function matchCriteria(value: FormulaValue, criteria: FormulaValue): boolean {
@@ -77,8 +78,10 @@ export function matchCriteria(value: FormulaValue, criteria: FormulaValue): bool
   }
   const text = value === null ? "" : String(value).toLowerCase()
   const pat = rest.toLowerCase()
-  if (op === "<>") return !wildcardMatch(text, pat)
-  if (op === "=") return wildcardMatch(text, pat)
+  if (op === "<>" || op === "=") {
+    const matches = (!/[*?~]/.test(pat) || typeof value === "string") && matchesWildcard(text, pat)
+    return op === "=" ? matches : !matches
+  }
   return compareOp(text, pat, op)
 }
 
@@ -91,24 +94,38 @@ function compareOp(left: number | string, right: number | string, op: string): b
   return left === right
 }
 
-function wildcardMatch(text: string, pattern: string): boolean {
-  if (!/[*?]/.test(pattern)) return text === pattern
+export function matchesWildcard(text: string, pattern: string): boolean {
+  if (!/[*?~]/.test(pattern)) return text.toLowerCase() === pattern.toLowerCase()
   let source = "^"
-  for (const ch of pattern) {
-    if (ch === "*") source += ".*"
-    else if (ch === "?") source += "."
-    else source += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i]
+    if (ch === "~" && /[*?~]/.test(pattern[i + 1] ?? "")) {
+      source += escapeRegex(pattern[++i])
+    } else if (ch === "*") {
+      if (!source.endsWith(".*")) source += ".*"
+    } else if (ch === "?") {
+      source += "."
+    } else {
+      source += escapeRegex(ch)
+    }
   }
-  return new RegExp(`${source}$`, "i").test(text)
+  return new RegExp(`${source}$`, "isu").test(text)
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
 export function compareLookup(left: FormulaValue, right: FormulaValue): number {
-  const a = toNumber(left)
-  const b = toNumber(right)
-  if (a !== null && b !== null) return a === b ? 0 : a < b ? -1 : 1
-  const as = left === null ? "" : String(left).toLowerCase()
-  const bs = right === null ? "" : String(right).toLowerCase()
-  return as === bs ? 0 : as < bs ? -1 : 1
+  const rank = (value: FormulaValue) => value === null ? 0
+    : typeof value === "number" ? 1 : typeof value === "string" ? 2 : typeof value === "boolean" ? 3 : 4
+  const order = rank(left) - rank(right)
+  if (order) return order
+  if (typeof left === "number" && typeof right === "number") return left === right ? 0 : left < right ? -1 : 1
+  if (typeof left === "boolean" && typeof right === "boolean") return Number(left) - Number(right)
+  const a = String(left).toLowerCase()
+  const b = String(right).toLowerCase()
+  return a === b ? 0 : a < b ? -1 : 1
 }
 
 const EXCEL_EPOCH = Date.UTC(1899, 11, 30)
@@ -186,31 +203,56 @@ export const FUNCTIONS: Record<string, FormulaFn> = {
   FALSE() {
     return false
   },
-  SUM(args) {
-    const list = requireNumbers(args)
+  SUM(args, refs) {
+    const list = numbers(args, refs)
     if (!Array.isArray(list)) return list
     return list.reduce((a, b) => a + b, 0)
   },
-  AVERAGE(args) {
-    const list = requireNumbers(args)
+  AVERAGE(args, refs) {
+    const list = numbers(args, refs)
     if (!Array.isArray(list)) return list
-    return list.length === 0 ? 0 : list.reduce((a, b) => a + b, 0) / list.length
+    return list.length === 0 ? errorValue("#DIV/0!") : list.reduce((a, b) => a + b, 0) / list.length
   },
-  MAX(args) {
-    const list = requireNumbers(args)
+  MAX(args, refs) {
+    const list = numbers(args, refs)
     if (!Array.isArray(list)) return list
-    return list.length === 0 ? 0 : Math.max(...list)
+    return list.length === 0 ? 0 : list.reduce((a, b) => Math.max(a, b))
   },
-  MIN(args) {
-    const list = requireNumbers(args)
+  MIN(args, refs) {
+    const list = numbers(args, refs)
     if (!Array.isArray(list)) return list
-    return list.length === 0 ? 0 : Math.min(...list)
+    return list.length === 0 ? 0 : list.reduce((a, b) => Math.min(a, b))
+  },
+  MEDIAN(args, refs) {
+    const list = numbers(args, refs)
+    if (!Array.isArray(list)) return list
+    if (!list.length) return 0
+    const sorted = list.sort((a, b) => a - b)
+    const middle = Math.floor(sorted.length / 2)
+    return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
+  },
+  PRODUCT(args, refs) {
+    const list = numbers(args, refs)
+    if (!Array.isArray(list)) return list
+    const value = list.length ? list.reduce((a, b) => a * b, 1) : 0
+    return Number.isFinite(value) ? value : errorValue("#NUM!")
   },
   CONCAT(args) {
     const list = flatten(args)
     const err = firstError(list)
     if (err) return err
-    return list.map((item) => (item === null ? "" : String(item))).join("")
+    return list.map(textOf).join("")
+  },
+  TEXTJOIN(args) {
+    const list = flatten(args)
+    const err = firstError(list)
+    if (err) return err
+    if (args.length < 3) return errorValue("#VALUE!")
+    const ignoreEmpty = excelLogical(args[1]?.[0] ?? false)
+    if (isErrorValue(ignoreEmpty)) return ignoreEmpty
+    const fields = flatten(args.slice(2)).map(textOf)
+    const result = (ignoreEmpty ? fields.filter(Boolean) : fields).join(textOf(args[0]?.[0] ?? null))
+    return result.length <= 32767 ? result : errorValue("#VALUE!")
   },
   NOT(args) {
     const value = flatten(args)[0] ?? false
@@ -233,7 +275,7 @@ export const FUNCTIONS: Record<string, FormulaFn> = {
   ISBLANK(args) {
     const value = flatten(args)[0]
     if (isErrorValue(value)) return false
-    return value === null || value === "" || value === undefined
+    return value === null || value === undefined
   },
   ISERROR(args) {
     return isErrorValue(flatten(args)[0])
@@ -250,17 +292,35 @@ export const FUNCTIONS: Record<string, FormulaFn> = {
     const value = flatten(args)[0]
     return typeof value === "string"
   },
-  COUNT(args) {
-    const list = flatten(args)
-    const err = firstError(list)
-    if (err) return err
-    return list.filter((item) => toNumber(item) !== null).length
+  COUNT(args, refs) {
+    return args.reduce((count, group, index) => count + group.filter((value) =>
+      refs[index] ? typeof value === "number" : toNumber(value) !== null).length, 0)
   },
   COUNTA(args) {
     const list = flatten(args)
-    const err = firstError(list)
-    if (err) return err
-    return list.filter((item) => item !== null && item !== "").length
+    return list.filter((item) => item !== null).length
+  },
+  POWER(args) {
+    const operands = numericArguments(args, 2, 2)
+    if (!Array.isArray(operands)) return operands
+    const [base, exponent] = operands
+    if (base === 0 && exponent < 0) return errorValue("#DIV/0!")
+    const value = base ** exponent
+    return Number.isFinite(value) ? value : errorValue("#NUM!")
+  },
+  SQRT(args) {
+    const values = numericArguments(args, 1, 1)
+    if (!Array.isArray(values)) return values
+    return values[0] < 0 ? errorValue("#NUM!") : Math.sqrt(values[0])
+  },
+  PMT(args) {
+    return cashFlow(args, "PMT")
+  },
+  PV(args) {
+    return cashFlow(args, "PV")
+  },
+  FV(args) {
+    return cashFlow(args, "FV")
   },
   ROUND(args) {
     const list = flatten(args)
@@ -340,6 +400,19 @@ export const FUNCTIONS: Record<string, FormulaFn> = {
     if (isErrorValue(value)) return value
     return textOf(value ?? "").length
   },
+  UPPER(args) {
+    const value = args[0]?.[0] ?? null
+    return isErrorValue(value) ? value : textOf(value).toUpperCase()
+  },
+  LOWER(args) {
+    const value = args[0]?.[0] ?? null
+    return isErrorValue(value) ? value : textOf(value).toLowerCase()
+  },
+  EXACT(args) {
+    if (args.length !== 2) return errorValue("#VALUE!")
+    const error = firstError(flatten(args))
+    return error ?? (textOf(args[0][0]) === textOf(args[1][0]))
+  },
   TRIM(args) {
     const value = flatten(args)[0]
     if (isErrorValue(value)) return value
@@ -394,6 +467,32 @@ export const FUNCTIONS: Record<string, FormulaFn> = {
     const now = new Date()
     return toExcelSerial(new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())))
   },
+}
+
+function numericArguments(args: FormulaValue[][], minimum: number, maximum: number): number[] | FormulaErrorValue {
+  if (args.length < minimum || args.length > maximum) return errorValue("#VALUE!")
+  const result: number[] = []
+  for (const group of args) {
+    const value = group[0] ?? 0
+    if (isErrorValue(value)) return value
+    const number = toNumber(value)
+    if (number === null) return errorValue("#VALUE!")
+    result.push(number)
+  }
+  return result
+}
+
+function cashFlow(args: FormulaValue[][], kind: "PMT" | "PV" | "FV"): FormulaValue {
+  const values = numericArguments(args, 3, 5)
+  if (!Array.isArray(values)) return values
+  const [rate, periods, amount, balance = 0, type = 0] = values
+  const growth = rate === 0 ? 1 : (1 + rate) ** periods
+  const annuity = rate === 0 ? periods : (growth - 1) * (1 + rate * type) / rate
+  if ((kind === "PMT" && annuity === 0) || (kind === "PV" && growth === 0)) return errorValue("#DIV/0!")
+  const result = kind === "PMT" ? -(amount * growth + balance) / annuity
+    : kind === "PV" ? -(balance + amount * annuity) / growth
+      : -(balance * growth + amount * annuity)
+  return Number.isFinite(result) ? result : errorValue("#NUM!")
 }
 
 function dateSerial(value: FormulaValue): number | FormulaErrorValue {

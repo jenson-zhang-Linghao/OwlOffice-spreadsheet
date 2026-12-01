@@ -1,6 +1,7 @@
 export type TokenType =
   | "NUMBER"
   | "STRING"
+  | "ERROR"
   | "REF"
   | "SHEET"
   | "BANG"
@@ -13,6 +14,8 @@ export type TokenType =
   | "MINUS"
   | "MUL"
   | "DIV"
+  | "POWER"
+  | "PERCENT"
   | "AMP"
   | "EQ"
   | "NE"

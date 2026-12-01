@@ -1,0 +1,143 @@
+.ho-sheet-chart-layer {
+  position: absolute;
+  inset: 20px 0 0 46px;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.ho-sheet-chart-card {
+  position: absolute;
+  background: #fff;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: move;
+}
+
+.ho-sheet-chart-layer.is-formula-editing .ho-sheet-chart-card { pointer-events: none; }
+.ho-sheet-chart-card canvas { display: block; pointer-events: none; }
+.ho-sheet-chart-card.is-selected { z-index: 1; }
+.ho-sheet-chart-card:focus-visible,
+.ho-sheet-chart-card.is-selected { outline: 2px solid #28765d; outline-offset: -2px; }
+
+.ho-sheet-chart-actions {
+  position: absolute;
+  bottom: 5px;
+  left: 7px;
+  display: none;
+  gap: 4px;
+}
+
+.ho-sheet-chart-card:hover .ho-sheet-chart-actions,
+.ho-sheet-chart-card:focus-within .ho-sheet-chart-actions,
+.ho-sheet-chart-card.is-selected .ho-sheet-chart-actions { display: flex; }
+
+.ho-sheet-chart-actions button {
+  padding: 3px 7px;
+  border: 1px solid #b9cfc4;
+  border-radius: 4px;
+  background: #f3f8f5;
+  color: #174c3d;
+  font: 12px system-ui;
+  cursor: pointer;
+}
+
+.ho-sheet-chart-actions button:hover { background: #e1f0e8; }
+.ho-sheet-chart-actions button:disabled { opacity: .45; cursor: default; }
+
+.ho-sheet-chart-resize {
+  display: none;
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 15px;
+  height: 15px;
+  background: linear-gradient(135deg, transparent 46%, #28765d 47%, #28765d 56%, transparent 57%);
+  cursor: nwse-resize;
+}
+
+.ho-sheet-chart-card.is-selected .ho-sheet-chart-resize { display: block; }
+
+.ho-sheet-chart-dialog {
+  width: min(720px, calc(100vw - 28px));
+  max-width: none;
+  max-height: calc(100dvh - 28px);
+  box-sizing: border-box;
+  padding: 18px;
+  overflow: auto;
+  border: 1px solid #b9cfc4;
+  border-radius: 10px;
+  background: #fff;
+  color: #193a30;
+  box-shadow: 0 14px 34px #17382b35;
+  font: 14px system-ui;
+}
+
+.ho-sheet-chart-dialog::backdrop { background: #13282159; }
+.ho-sheet-chart-dialog h2 { margin: 0 0 13px; font-size: 19px; }
+
+.ho-sheet-chart-config {
+  display: grid;
+  grid-template-columns: minmax(160px, 218px) minmax(0, 1fr);
+  align-items: start;
+  gap: 15px;
+}
+
+.ho-sheet-chart-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ho-sheet-chart-fields label:not(.ho-sheet-chart-check) {
+  display: grid;
+  grid-template-columns: 61px minmax(0, 1fr);
+  align-items: center;
+  gap: 5px;
+}
+
+.ho-sheet-chart-fields :is(select, input:not([type=checkbox])) {
+  min-width: 0;
+  height: 29px;
+  box-sizing: border-box;
+  padding: 3px 5px;
+  border: 1px solid #bfd3ca;
+  border-radius: 4px;
+  background: white;
+  color: #163c30;
+  font: inherit;
+}
+
+.ho-sheet-chart-check { display: flex; align-items: center; gap: 5px; }
+.ho-sheet-chart-check input { accent-color: #28765d; }
+
+.ho-sheet-chart-preview {
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 8px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #f3f8f5;
+}
+
+.ho-sheet-chart-preview canvas { display: block; }
+.ho-sheet-chart-feedback { min-height: 1.2em; margin: 10px 0; color: #526b62; font-size: 12px; }
+.ho-sheet-chart-dialog footer { display: flex; justify-content: flex-end; gap: 8px; }
+
+.ho-sheet-chart-dialog footer button {
+  min-height: 30px;
+  padding: 4px 13px;
+  border: 1px solid #bfd3ca;
+  border-radius: 5px;
+  background: #f3f8f5;
+  color: #174c3d;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ho-sheet-chart-dialog footer [type=submit] { background: #216752; color: #fff; }
+.ho-sheet-chart-dialog footer [type=submit]:disabled { opacity: .4; cursor: default; }
+
+@media (max-width: 560px) {
+  .ho-sheet-chart-config { grid-template-columns: minmax(0, 1fr); }
+}

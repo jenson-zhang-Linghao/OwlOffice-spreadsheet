@@ -8,6 +8,7 @@ import type { EditHost } from "./EditHost";
 import { asRanges, snapshotRanges } from "./rangeList";
 
 export class ApplyBorderCommand implements EditCommand {
+  private readonly sheet: Sheet;
   private before = new Map<string, Cell | undefined>();
   private readonly ranges: CellRange[];
 
@@ -18,10 +19,11 @@ export class ApplyBorderCommand implements EditCommand {
     private readonly color: string,
   ) {
     this.ranges = asRanges(range);
+    this.sheet = host.sheet();
   }
 
   do(): void {
-    const sheet = this.host.sheet();
+    const sheet = this.sheet;
     this.before = snapshotRanges(sheet, this.ranges);
     for (const range of this.ranges) {
       applyRangeBorders(sheet, range, this.mode, this.color);
@@ -30,7 +32,7 @@ export class ApplyBorderCommand implements EditCommand {
   }
 
   undo(): void {
-    this.host.sheet().restoreCells(this.before);
+    this.sheet.restoreCells(this.before);
     this.host.afterChange();
   }
 }

@@ -1,10 +1,16 @@
 import { parseCellControl } from "../../model/CellControl";
 import { cloneMark, parsePriorityMark, parseShapeMark, parseVerdictMark } from "../../model/CellMarks";
 import { cloneStyle, type CellStyle } from "../../model/CellStyle";
+import { readConditionalRules, readStyledTables } from "../../model/HomeStyles";
+import { readPageLayout } from "../../model/PageLayout";
 import { Sheet } from "../../model/Sheet";
+import { readSheetCharts } from "../../model/SheetChart";
 import type { SheetJson } from "../../model/SheetJson";
+import { readWorkbookProtection } from "../../model/WorkbookProtection";
 import { Workbook } from "../../model/Workbook";
 import { expr2xy } from "../../shared/alphabet";
+import { normalizeSheetZoom } from "../../shared/sheetZoom";
+import { normalizeSheetViewMode } from "../../model/SheetView";
 import { isCellMarksSheet } from "../xlsx/cellMarks";
 import { isCheckmarksSheet } from "../xlsx/checkmarks";
 import { isEditablesSheet } from "../xlsx/editables";
@@ -17,6 +23,7 @@ export class WorkbookReader {
       book.sheets.push(new Sheet("Sheet1"));
       return book;
     }
+    book.protection = readWorkbookProtection(list[0].workbookProtection);
     book.sheets = list.map((item) => this.readSheet(item));
     book.activeIndex = 0;
     return book;
@@ -27,10 +34,17 @@ export class WorkbookReader {
     sheet.table = json.table;
     sheet.filters = json.filters;
     sheet.styles = (json.styles ?? []).map((style) => cloneStyle(style as CellStyle));
+    sheet.conditionalRules = readConditionalRules(json.conditionalRules);
+    sheet.styledTables = readStyledTables(json.styledTables);
     sheet.merges.setData(json.merges);
     sheet.cols.setData(json.cols);
     sheet.rows.setData(json.rows);
     sheet.images.setData(json.uploadimages);
+    sheet.charts = readSheetCharts(json.charts);
+    sheet.pageLayout = readPageLayout(json.pageLayout);
+    sheet.viewZoom = normalizeSheetZoom(json.viewZoom);
+    sheet.viewMode = normalizeSheetViewMode(json.viewMode);
+    sheet.showFormulas = json.showFormulas === true;
     sheet.autoFilter.setData(json.autofilter);
     sheet.alignAutoFilterHeader();
     if (typeof json.freeze === "string" && json.freeze) {

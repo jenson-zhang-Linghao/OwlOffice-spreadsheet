@@ -4,11 +4,12 @@ import { cellDisplay, cellEditText, cellNoteText } from "../model/Cell";
 import { dropdownBox, isSwitchOn, switchBox } from "../model/CellControl";
 import { cellMarkBadgeReserve } from "../model/CellMarks";
 import { CellRange } from "../model/CellRange";
-import { DEFAULT_STYLE, styleFontCss, type CellStyle } from "../model/CellStyle";
+import { DEFAULT_STYLE, type CellStyle } from "../model/CellStyle";
+import { displayStyleForSheet } from "../model/HomeStyles";
+import { cellIsFormula } from "../model/InputParse";
 import type { Sheet } from "../model/Sheet";
 import type { Selection } from "../selection/Selection";
 import {
-  CELL_PAD,
   CLIPBOARD_DASH,
   GRID_COLOR,
   HEADER_ACTIVE_BG,
@@ -31,7 +32,8 @@ import { ImagePainter } from "./ImagePainter";
 import { paintCellBorders } from "./BorderStroke";
 import { paintableBorder } from "./MergeBorder";
 import { hidesHGrid, hidesVGrid } from "./MergeGrid";
-import { cellLineHeight, hasExplicitBreak, wrapLines } from "./textLayout";
+import { paintCellText } from "./paintCellText";
+import { imageCache } from "./image/ImageCache";
 
 export class SheetPainter {
   private readonly images = new ImagePainter();
@@ -55,17 +57,30 @@ export class SheetPainter {
     const viewW = w - INDEX_WIDTH;
     const viewH = h - HEADER_HEIGHT;
     const panes = paintPanes(sheet, scrollX, scrollY, viewW, viewH);
-    this.paintHeaders(draw, sheet, selection, scrollX, scrollY, w, h);
+    const layout = sheet.pageLayout;
+    if (layout.showHeadings) this.paintHeaders(draw, sheet, selection, scrollX, scrollY, w, h);
+    const image = imageCache.ensure(layout.background);
+    const background = image && draw.ctx.createPattern(image, "repeat");
+    const rowBreaks = layout.rowBreaks.map((ri) => sheet.rowTop(ri));
+    const columnBreaks = layout.columnBreaks.map((ci) => sheet.colLeft(ci));
     for (const pane of panes) {
       const origin = paneContentOrigin(pane);
+      if (background) {
+        draw.save();
+        draw.translate(pane.clipX - origin.x, pane.clipY - origin.y);
+        draw.ctx.fillStyle = background;
+        draw.ctx.fillRect(origin.x, origin.y, pane.clipW, pane.clipH);
+        draw.restore();
+      }
       const visible = sheet.visibleRange(origin.x, origin.y, pane.clipW, pane.clipH);
       const rows = sheet.visibleRowsInView(origin.y, pane.clipH);
-      this.paintGrid(draw, sheet, visible, rows, pane);
+      if (layout.showGridLines) this.paintGrid(draw, sheet, visible, rows, pane);
       this.paintCells(draw, sheet, visible, rows, pane);
       this.paintCellMarks(draw, sheet, visible, rows, pane);
       if (showEditables) {
         this.paintEditables(draw, sheet, visible, rows, pane);
       }
+      if (rowBreaks.length || columnBreaks.length) this.paintPageBreaks(draw, pane, rowBreaks, columnBreaks);
     }
     for (const pane of panes) {
       this.images.paint(draw, sheet, pane.scrollX, pane.scrollY, selectedImageId, pane);
@@ -99,6 +114,33 @@ export class SheetPainter {
     }
   }
 
+  private paintPageBreaks(draw: Draw, pane: PaintPane, rows: number[], columns: number[]): void {
+    const { ctx } = draw;
+    const { clipX, clipY, clipW, clipH } = pane;
+    const right = clipX + clipW;
+    const bottom = clipY + clipH;
+    draw.save();
+    draw.clipRect(clipX, clipY, clipW, clipH);
+    ctx.beginPath();
+    for (const top of rows) {
+      const y = HEADER_HEIGHT + top - pane.scrollY + 0.5;
+      if (y < clipY || y >= bottom) continue;
+      ctx.moveTo(clipX, y);
+      ctx.lineTo(right, y);
+    }
+    for (const left of columns) {
+      const x = INDEX_WIDTH + left - pane.scrollX + 0.5;
+      if (x < clipX || x >= right) continue;
+      ctx.moveTo(x, clipY);
+      ctx.lineTo(x, bottom);
+    }
+    ctx.strokeStyle = "#5079a8";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.stroke();
+    draw.restore();
+  }
+
   private paintGrid(
     draw: Draw,
     sheet: Sheet,
@@ -130,6 +172,8 @@ export class SheetPainter {
     draw.save();
     draw.clipRect(pane.clipX - 1, pane.clipY - 1, pane.clipW + 2, pane.clipH + 2);
     const painted = new Set<string>();
+    const displayStyle = displayStyleForSheet(sheet);
+    const cells: Array<{ ri: number; ci: number; x: number; y: number; width: number; height: number; style: CellStyle }> = [];
     for (const row of rows) {
       for (let ci = visible.sci; ci <= visible.eci; ci += 1) {
         const origin = sheet.mergeOrigin(row.ri, ci);
@@ -146,85 +190,39 @@ export class SheetPainter {
           continue;
         }
         const cell = sheet.getCell(origin.ri, origin.ci);
-        const style = sheet.getCellStyle(origin.ri, origin.ci);
-        const merge = sheet.merges.getFirstIncludes(origin.ri, origin.ci);
-        const fill = style.bgcolor && style.bgcolor !== DEFAULT_STYLE.bgcolor
-          ? style.bgcolor
-          : merge?.multiple()
-            ? "#ffffff"
-            : undefined;
+        const style = displayStyle(origin.ri, origin.ci);
+        const explicitFill = cell?.style !== undefined && sheet.styles[cell.style]?.bgcolor;
+        const fill = style.bgcolor && (explicitFill || style.bgcolor !== DEFAULT_STYLE.bgcolor) ? style.bgcolor : undefined;
         if (fill) {
-          draw.fillRect(x + 1, y + 1, Math.max(0, box.width - 2), Math.max(0, box.height - 2), fill);
+          draw.fillRect(x, y, box.width + 1, box.height + 1, fill);
+        } else if (sheet.merges.getFirstIncludes(origin.ri, origin.ci)?.multiple()) {
+          draw.fillRect(x + 1, y + 1, Math.max(0, box.width - 2), Math.max(0, box.height - 2), "#ffffff");
         }
-        paintCellBorders(draw, x, y, box.width, box.height, paintableBorder(sheet, origin.ri, origin.ci));
-        const control = sheet.getCellControl(origin.ri, origin.ci);
-        if (control?.kind === "switch") {
-          const track = switchBox(box.width, box.height);
-          draw.switchControl(x + track.x, y + track.y, track.width, track.height, isSwitchOn(cellEditText(cell, style)));
-        } else {
-          const text = cellDisplay(cell, style);
-          if (text) {
-            const markReserve = cellMarkBadgeReserve(box.width, box.height, sheet.displayCellMark(origin.ri, origin.ci));
-            const dropdownReserve = control?.kind === "dropdown" ? dropdownBox(box.width, box.height).width : 0;
-            const textWidth = Math.max(0, box.width - Math.max(markReserve, dropdownReserve));
-            this.paintText(draw, text, x, y, textWidth, box.height, style, sheet.cellAlign(origin.ri, origin.ci));
-          }
-          if (control?.kind === "dropdown") {
-            draw.cellDropdown(x, y, box.width, box.height);
-          }
-        }
-        if (cellNoteText(cell)) {
-          draw.noteMarker(x, y, box.width, box.height, NOTE_MARKER);
-        }
+        cells.push({ ...origin, x, y, width: box.width, height: box.height, style });
       }
     }
-    draw.restore();
-  }
-
-  private paintText(
-    draw: Draw,
-    text: string,
-    x: number,
-    y: number,
-    width: number,
-    height: number,
-    style: CellStyle,
-    align = style.align ?? "left",
-  ): void {
-    draw.save();
-    draw.clipRect(x + 1, y + 1, width - 2, height - 2);
-    draw.setFont(styleFontCss(style));
-    const valign = style.valign ?? "middle";
-    const tx = align === "center" ? x + width / 2 : align === "right" ? x + width - CELL_PAD : x + CELL_PAD;
-    const ty = valign === "top" ? y + CELL_PAD : valign === "bottom" ? y + height - CELL_PAD : y + height / 2;
-    const baseline: CanvasTextBaseline = valign === "top" ? "top" : valign === "bottom" ? "bottom" : "middle";
-    const color = style.color ?? DEFAULT_STYLE.color;
-    if (style.textwrap || hasExplicitBreak(text)) {
-      const lines = wrapLines(draw, text, width - CELL_PAD * 2, !!style.textwrap);
-      const lineH = cellLineHeight(style);
-      let startY = ty;
-      if (valign === "middle") {
-        startY = y + height / 2 - ((lines.length - 1) * lineH) / 2;
-      } else if (valign === "bottom") {
-        startY = y + height - CELL_PAD - (lines.length - 1) * lineH;
+    for (const { ri, ci, x, y, width, height, style } of cells) {
+      const cell = sheet.getCell(ri, ci);
+      paintCellBorders(draw, x, y, width, height, paintableBorder(sheet, ri, ci));
+      const control = sheet.getCellControl(ri, ci);
+      if (control?.kind === "switch") {
+        const track = switchBox(width, height);
+        draw.switchControl(x + track.x, y + track.y, track.width, track.height, isSwitchOn(cellEditText(cell, style)));
+      } else {
+        const showFormula = sheet.showFormulas && cellIsFormula(cell, style);
+        const text = showFormula ? cell?.text : cellDisplay(cell, style);
+        if (text) {
+          const markReserve = cellMarkBadgeReserve(width, height, sheet.displayCellMark(ri, ci));
+          const dropdownReserve = control?.kind === "dropdown" ? dropdownBox(width, height).width : 0;
+          const textWidth = Math.max(0, width - Math.max(markReserve, dropdownReserve));
+          paintCellText(draw, text, x, y, textWidth, height, style, showFormula ? "left" : sheet.cellAlign(ri, ci));
+        }
+        if (control?.kind === "dropdown") {
+          draw.cellDropdown(x, y, width, height);
+        }
       }
-      lines.forEach((line, i) => {
-        draw.fillText(line, tx, startY + i * lineH, color, align, baseline);
-      });
-    } else {
-      draw.fillText(text, tx, ty, color, align, baseline);
-    }
-    if (style.underline || style.strike) {
-      const tw = draw.measureText(text);
-      const left = align === "center" ? tx - tw / 2 : align === "right" ? tx - tw : tx;
-      if (style.underline) {
-        const uy = valign === "top" ? ty + 12 : valign === "bottom" ? ty - 2 : ty + 6;
-        draw.line(left, uy, left + tw, uy, color);
-      }
-      if (style.strike) {
-        const sy = valign === "top" ? ty + 6 : valign === "bottom" ? ty - 6 : ty;
-        draw.line(left, sy, left + tw, sy, color);
-      }
+      if (cell?.comment) draw.noteMarker(x, y, width, height, cell.comment.resolved ? "#87739b" : "#7841aa");
+      else if (cellNoteText(cell)) draw.noteMarker(x, y, width, height, NOTE_MARKER);
     }
     draw.restore();
   }

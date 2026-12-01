@@ -1,4 +1,9 @@
+import { openXlsxArchive } from "./sheetCharts";
+import { readExcelPageLayout } from "./pageLayout";
+import { normalizeSheetZoom } from "../../shared/sheetZoom";
+import { normalizeSheetViewMode } from "../../model/SheetView";
 import ExcelJS from "exceljs";
+import { storeFormulaValue } from "../../formula/Evaluator";
 import type { Cell } from "../../model/Cell";
 import { CellRange } from "../../model/CellRange";
 import { stylesEqual, type Align, type BorderStyle, type CellStyle, type VAlign } from "../../model/CellStyle";
@@ -11,7 +16,7 @@ import { excelColorToCss, type ExcelColor } from "./excelColor";
 import { applyCellMarksToWorkbook, isCellMarksSheet, readCellMarks } from "./cellMarks";
 import { applyCheckmarksToWorkbook, isCheckmarksSheet, readCheckmarks } from "./checkmarks";
 import { applyEditablesToWorkbook, hasEditablesSheet, isEditablesSheet, readEditControlEnabled, readEditables } from "./editables";
-import { excelNoteText } from "./cellNote";
+import { readHomeStyles } from "./homeStyles";
 import { readExcelImages } from "./imageAnchor";
 
 const COL_CHAR_PX = 8;
@@ -19,13 +24,15 @@ const COL_CHAR_PX = 8;
 export class XlsxReader {
   static async peekCheckmarks(buffer: ArrayBuffer): Promise<number> {
     const excel = new ExcelJS.Workbook();
-    await excel.xlsx.load(buffer);
+    const archive = await openXlsxArchive(buffer);
+    await excel.xlsx.load(archive.input);
     return readCheckmarks(excel).length;
   }
 
   async read(buffer: ArrayBuffer): Promise<Workbook> {
     const excel = new ExcelJS.Workbook();
-    await excel.xlsx.load(buffer);
+    const archive = await openXlsxArchive(buffer);
+    await excel.xlsx.load(archive.input);
     const book = new Workbook();
     book.sheets = [];
     excel.eachSheet((worksheet) => {
@@ -51,6 +58,7 @@ export class XlsxReader {
     for (const sheet of book.sheets) {
       sheet.refreshFilterView();
     }
+    await archive.readSheetParts(book);
     return book;
   }
 
@@ -58,6 +66,9 @@ export class XlsxReader {
     const rowCount = Math.max(DEFAULT_ROW_LEN, worksheet.rowCount || 0);
     const colCount = Math.max(DEFAULT_COL_LEN, worksheet.columnCount || 0);
     const sheet = new Sheet(worksheet.name || "Sheet1", rowCount, colCount);
+    sheet.pageLayout = readExcelPageLayout(excel, worksheet);
+    sheet.viewZoom = normalizeSheetZoom(worksheet.views?.[0]?.zoomScale);
+    sheet.viewMode = normalizeSheetViewMode(worksheet.views?.[0]?.style);
     const styles: CellStyle[] = [];
 
     worksheet.eachRow({ includeEmpty: true }, (row, rowNumber) => {
@@ -72,7 +83,7 @@ export class XlsxReader {
         if (style && !isEmptyStyle(style)) {
           cell.style = addStyle(styles, style);
         }
-        if (cell.text || cell.style !== undefined || cell.note) {
+        if (cell.text || cell.style !== undefined) {
           sheet.rows.setCell(ri, ci, cell);
         }
       });
@@ -82,7 +93,8 @@ export class XlsxReader {
     applyColumns(worksheet, sheet);
     applyMerges(worksheet, sheet);
     readExcelImages(excel, worksheet, sheet);
-    const filterRef = readAutoFilterRef(worksheet);
+    readHomeStyles(worksheet, sheet);
+    const filterRef = readAutoFilterRef(worksheet) ?? sheet.styledTables.find((table) => table.header)?.ref;
     if (filterRef) {
       sheet.autoFilter.setData({ ref: filterRef, filters: [], sort: null });
       sheet.alignAutoFilterHeader();
@@ -95,13 +107,17 @@ export class XlsxReader {
 
 function convertCell(excelCell: ExcelJS.Cell): Cell {
   const cell: Cell = {};
-  const note = excelNoteText(excelCell.note);
-  if (note) {
-    cell.note = note;
-  }
   const formula = excelCell.formula;
   if (formula) {
     cell.text = formula.startsWith("=") ? formula : `=${formula}`;
+    const result = excelCell.result;
+    if (typeof result === "number" || typeof result === "boolean" || typeof result === "string") {
+      storeFormulaValue(cell, result);
+    } else if (result && "error" in result && typeof result.error === "string") {
+      storeFormulaValue(cell, { error: result.error });
+    } else {
+      cell.value = valueToText(result);
+    }
     return cell;
   }
   if (typeof excelCell.value === "number" && Number.isFinite(excelCell.value)) {
@@ -179,7 +195,7 @@ function convertStyle(excelCell: ExcelJS.Cell): CellStyle | undefined {
       style.color = excelColorToCss(font.color as ExcelColor, "#0a0a0a");
     }
     if (font.underline) {
-      style.underline = true;
+      style.underline = font.underline === "double" || font.underline === "doubleAccounting" ? "double" : true;
     }
     if (font.strike) {
       style.strike = true;
@@ -188,6 +204,8 @@ function convertStyle(excelCell: ExcelJS.Cell): CellStyle | undefined {
   const align = excelCell.alignment;
   if (align) {
     style.align = mapAlign(align.horizontal);
+    style.indent = align.indent || undefined;
+    style.rotation = align.textRotation || undefined;
     style.valign = mapVAlign(align.vertical);
     if (align.wrapText) {
       style.textwrap = true;
@@ -273,7 +291,7 @@ function mapVAlign(value: ExcelJS.Alignment["vertical"] | undefined): VAlign | u
 
 function isEmptyStyle(style: CellStyle): boolean {
   return !style.font && !style.align && !style.valign && !style.bgcolor && !style.color
-    && !style.textwrap && !style.strike && !style.underline && !style.border && !style.numFmt;
+    && !style.textwrap && !style.indent && !style.rotation && !style.strike && !style.underline && !style.border && !style.numFmt;
 }
 
 function formatDate(date: Date): string {

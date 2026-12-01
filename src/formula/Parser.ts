@@ -14,13 +14,13 @@ export class Parser {
 
   private compare(): Ast {
     let left = this.concat();
-    const token = this.peek();
-    const op = compareOp(token.type);
-    if (!op) {
-      return left;
+    let op = compareOp(this.peek().type);
+    while (op) {
+      this.next();
+      left = { kind: "binary", op, left, right: this.concat() };
+      op = compareOp(this.peek().type);
     }
-    this.next();
-    return { kind: "binary", op, left, right: this.concat() };
+    return left;
   }
 
   private concat(): Ast {
@@ -42,18 +42,35 @@ export class Parser {
   }
 
   private term(): Ast {
-    let left = this.unary();
+    let left = this.power();
     while (this.peek().type === "MUL" || this.peek().type === "DIV") {
       const op = this.next().type === "MUL" ? "*" : "/";
-      left = { kind: "binary", op, left, right: this.unary() };
+      left = { kind: "binary", op, left, right: this.power() };
     }
     return left;
   }
 
-  private unary(): Ast {
-    if (this.peek().type === "MINUS") {
+  private power(): Ast {
+    let left = this.percent();
+    while (this.peek().type === "POWER") {
       this.next();
-      return { kind: "unary", op: "-", expr: this.unary() };
+      left = { kind: "binary", op: "^", left, right: this.percent() };
+    }
+    return left;
+  }
+
+  private percent(): Ast {
+    let expr = this.unary();
+    while (this.peek().type === "PERCENT") {
+      this.next();
+      expr = { kind: "unary", op: "%", expr };
+    }
+    return expr;
+  }
+
+  private unary(): Ast {
+    if (this.peek().type === "MINUS" || this.peek().type === "PLUS") {
+      return { kind: "unary", op: this.next().type === "MINUS" ? "-" : "+", expr: this.unary() };
     }
     return this.primary();
   }
@@ -67,6 +84,10 @@ export class Parser {
     if (token.type === "STRING") {
       this.next();
       return { kind: "string", value: token.value };
+    }
+    if (token.type === "ERROR") {
+      this.next();
+      return { kind: "error", value: token.value };
     }
     const sheet = this.trySheetPrefix();
     const location = this.tryRefOrColumnRange(sheet);
@@ -84,14 +105,14 @@ export class Parser {
       this.expect("LPAREN");
       const args: Ast[] = [];
       if (this.peek().type !== "RPAREN") {
-        args.push(this.compare());
+        args.push(this.argument());
         while (this.peek().type === "COMMA") {
           this.next();
-          args.push(this.compare());
+          args.push(this.argument());
         }
       }
       this.expect("RPAREN");
-      return { kind: "call", name: token.value, args };
+      return { kind: "call", name: token.value.replace(/^_XLFN\.(?:_XLWS\.)?/, ""), args };
     }
     if (token.type === "LPAREN") {
       this.next();
@@ -100,6 +121,10 @@ export class Parser {
       return inner;
     }
     throw new Error(`unexpected token ${token.type}`);
+  }
+
+  private argument(): Ast {
+    return this.peek().type === "COMMA" || this.peek().type === "RPAREN" ? { kind: "missing" } : this.compare();
   }
 
   private tryRefOrColumnRange(sheet?: string): Ast | undefined {

@@ -1,3 +1,4 @@
+import type { Sheet } from "../model/Sheet";
 import { expandFilterRange, type AutoFilterJson } from "../model/AutoFilter";
 import { cellDisplay, cellNoteText } from "../model/Cell";
 import { isEmptyMark } from "../model/CellMarks";
@@ -6,15 +7,18 @@ import type { EditCommand } from "./EditCommand";
 import type { EditHost } from "./EditHost";
 
 export class ToggleAutoFilterCommand implements EditCommand {
+  private readonly sheet: Sheet;
   private before: AutoFilterJson = {};
 
   constructor(
     private readonly host: EditHost,
     private readonly range: CellRange,
-  ) {}
+  ) {
+    this.sheet = host.sheet();
+  }
 
   do(): void {
-    const sheet = this.host.sheet();
+    const sheet = this.sheet;
     this.before = sheet.captureFilter();
     if (sheet.autoFilter.active()) {
       const was = sheet.autoFilter.range().clone();
@@ -50,7 +54,7 @@ export class ToggleAutoFilterCommand implements EditCommand {
   }
 
   undo(): void {
-    this.host.sheet().restoreFilter(this.before);
+    this.sheet.restoreFilter(this.before);
     this.host.afterChange();
   }
 }

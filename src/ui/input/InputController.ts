@@ -1,3 +1,4 @@
+import { copyText, pasteText } from "./systemClipboard";
 import { CellNavigator } from "../../selection/CellNavigator";
 import { isDirectLatinInput, isLatinKeyCode } from "./ImeGuard";
 import type { Workspace } from "../workspace/Workspace";
@@ -58,6 +59,11 @@ export class InputController {
 
   private onKey = (event: KeyboardEvent): void => {
     const ws = this.workspace;
+    if (event.defaultPrevented) return;
+    if (event.target instanceof HTMLElement && event.target.closest(".ho-sheet-chart-card")) {
+      if (["z", "y"].includes(event.key.toLowerCase())) this.handleMeta(event, event.metaKey || event.ctrlKey, event.key);
+      return;
+    }
     if (event.target === ws.editor || (isField(event.target) && event.target !== ws.capture)) {
       return;
     }
@@ -125,7 +131,7 @@ export class InputController {
     if (target.closest(".ho-sheet-find, .ho-sheet-app, .ho-sheet-workspace, .ho-sheet-ribbon, .ho-sheet-formulabar, .so-sheet-host")) {
       return true;
     }
-    if (target.closest("input, textarea, select, [contenteditable], .ant-modal")) {
+    if (target.closest("input, textarea, select, [contenteditable], dialog, .ant-modal")) {
       return false;
     }
     return this.workspace.root.contains(target) || target === document.body;
@@ -206,8 +212,11 @@ export class InputController {
     }
     if (lower === "v") {
       event.preventDefault();
+      const sheet = ws.sheet();
+      const { ri, ci } = ws.selection;
       void pasteText().then((text) => {
-        if (ws.clipboard.payload) {
+        if (ws.sheet() !== sheet || ws.selection.ri !== ri || ws.selection.ci !== ci) return;
+        if (ws.clipboard.payload && (!text || text === ws.clipboard.toTsv())) {
           ws.pasteInternal();
         } else if (text) {
           ws.pasteTsv(text);
@@ -487,21 +496,5 @@ function isField(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
     return false;
   }
-  return !!target.closest("input, select, textarea, [contenteditable], .ho-sheet-find, .ho-sheet-print");
-}
-
-async function copyText(text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    // ignore
-  }
-}
-
-async function pasteText(): Promise<string> {
-  try {
-    return await navigator.clipboard.readText();
-  } catch {
-    return "";
-  }
+  return !!target.closest("input, select, textarea, [contenteditable], dialog, .ho-sheet-ribbon button, .ho-sheet-tabs, .ho-sheet-statusbar, .ho-sheet-contextmenu, .ho-sheet-find, .ho-sheet-print");
 }

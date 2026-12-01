@@ -5,7 +5,8 @@ import type { Sheet } from "../model/Sheet";
 import type { Workbook } from "../model/Workbook";
 import { collectFormulaPrecedents, refreshLiteralValue, resolveDepSheet, type RangeWatch } from "./deps";
 import type { Ast } from "./Ast";
-import { cellEvalKey, Evaluator, FormulaError, stringifyValue } from "./Evaluator";
+import { cellEvalKey, Evaluator, FormulaError, storeFormulaValue, stringifyValue, type EvalCachePolicy } from "./Evaluator";
+import { errorValue } from "./functions";
 import { Lexer } from "./Lexer";
 import { Parser } from "./Parser";
 
@@ -34,9 +35,19 @@ export class FormulaEngine {
   }
 
   recalculate(sheet: Sheet): void {
-    this.rebuildGraph();
+    this.rebuildGraph(sheet);
     this.recalculateSheets(this.allTables(sheet), undefined);
     this.lastDirtyCount = -1;
+  }
+
+  recalculateCurrentSheet(sheet: Sheet): void {
+    this.rebuildGraph(sheet);
+    const dirty = new Set<string>();
+    for (const [key, origin] of this.formulaLocs) {
+      if (origin.sheet === sheet) dirty.add(key);
+    }
+    this.recalculateSheets(this.allTables(sheet), dirty);
+    this.lastDirtyCount = dirty.size;
   }
 
   recalculateAt(origins: RecalcOrigin[]): void {
@@ -80,11 +91,8 @@ export class FormulaEngine {
     sheet: Sheet,
     tables: Sheet[],
     visiting = new Set<string>(),
-    dirty?: Set<string>,
+    policy?: EvalCachePolicy,
   ): Evaluator {
-    const policy = dirty
-      ? { dirty, computed: new Set<string>() }
-      : undefined;
     return new Evaluator(
       sheet,
       tables,
@@ -106,18 +114,19 @@ export class FormulaEngine {
 
   private recalculateSheets(tables: Sheet[], dirty: Set<string> | undefined): void {
     const visiting = new Set<string>();
-    if (dirty) {
-      for (const key of dirty) {
+    const policy = dirty ? { dirty, computed: new Set<string>() } : undefined;
+    if (policy) {
+      for (const key of policy.dirty) {
         const loc = this.formulaLocs.get(key);
         if (!loc) {
           continue;
         }
         try {
-          this.evaluator(loc.sheet, tables, visiting, dirty).cellValue(loc.ri, loc.ci);
+          this.evaluator(loc.sheet, tables, visiting, policy).cellValue(loc.ri, loc.ci);
         } catch (error) {
           const cell = loc.sheet.getCell(loc.ri, loc.ci);
           if (cell) {
-            cell.value = error instanceof FormulaError ? error.code : "#VALUE!";
+            storeFormulaValue(cell, errorValue(error instanceof FormulaError ? error.code : "#VALUE!"));
           }
         }
       }
@@ -146,7 +155,7 @@ export class FormulaEngine {
         try {
           evaluator.cellValue(ri, Number(key));
         } catch (error) {
-          cell.value = error instanceof FormulaError ? error.code : "#VALUE!";
+          storeFormulaValue(cell, errorValue(error instanceof FormulaError ? error.code : "#VALUE!"));
         }
       }
     });
@@ -160,9 +169,9 @@ export class FormulaEngine {
     this.rangeWatchers = [];
   }
 
-  private rebuildGraph(): void {
+  private rebuildGraph(sheet: Sheet): void {
     this.invalidateGraph();
-    const sheets = this.workbook?.sheets ?? [];
+    const sheets = this.allTables(sheet);
     for (const sheet of sheets) {
       sheet.rows.each((ri, row) => {
         if (!row.cells) {
@@ -238,18 +247,19 @@ export class FormulaEngine {
 
   private markDirtyFrom(sheet: Sheet, ri: number, ci: number, dirty: Set<string>): void {
     const queue = [cellEvalKey(sheet, ri, ci)];
-    for (const watch of this.rangeWatchers) {
-      if (watch.sheet !== sheet || ri < watch.sri || ri > watch.eri || ci < watch.sci || ci > watch.eci) {
-        continue;
-      }
-      queue.push(watch.formulaKey);
-    }
     while (queue.length) {
       const key = queue.pop()!;
       if (dirty.has(key)) {
         continue;
       }
       dirty.add(key);
+      const origin = this.formulaLocs.get(key) ?? { sheet, ri, ci };
+      for (const watch of this.rangeWatchers) {
+        if (watch.sheet === origin.sheet && origin.ri >= watch.sri && origin.ri <= watch.eri &&
+          origin.ci >= watch.sci && origin.ci <= watch.eci) {
+          queue.push(watch.formulaKey);
+        }
+      }
       const next = this.dependents.get(key);
       if (!next) {
         continue;

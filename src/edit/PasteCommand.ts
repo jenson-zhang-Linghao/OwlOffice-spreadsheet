@@ -1,4 +1,5 @@
 import { cloneCell, type Cell } from "../model/Cell";
+import type { Sheet } from "../model/Sheet";
 import type { CellRange } from "../model/CellRange";
 import { parseTypedInput, writeParsedInput } from "../model/InputParse";
 import { originsFromRange } from "./ClearRangeCommand";
@@ -6,6 +7,7 @@ import type { EditCommand } from "./EditCommand";
 import type { EditHost } from "./EditHost";
 
 export class PasteCommand implements EditCommand {
+  private readonly sheet: Sheet;
   private before = new Map<string, Cell | undefined>();
 
   constructor(
@@ -14,10 +16,12 @@ export class PasteCommand implements EditCommand {
     private readonly originCi: number,
     private readonly grid: Array<Array<Cell | undefined>>,
     private readonly range: CellRange,
-  ) {}
+  ) {
+    this.sheet = host.sheet();
+  }
 
   do(): void {
-    const sheet = this.host.sheet();
+    const sheet = this.sheet;
     this.before = sheet.snapshotCells(this.range);
     for (let r = 0; r < this.grid.length; r += 1) {
       const row = this.grid[r];
@@ -29,7 +33,10 @@ export class PasteCommand implements EditCommand {
           const parsed = parseTypedInput(incoming.text, sheet.getCellStyle(ri, ci).numFmt);
           writeParsedInput(sheet, ri, ci, parsed);
         } else {
-          sheet.rows.setCell(ri, ci, cloneCell(incoming));
+          const next = cloneCell(incoming) ?? {};
+          next.comment ??= sheet.getCell(ri, ci)?.comment;
+          if (next.comment) delete next.note;
+          sheet.rows.setCell(ri, ci, next);
         }
       }
     }
@@ -39,7 +46,7 @@ export class PasteCommand implements EditCommand {
   }
 
   undo(): void {
-    const sheet = this.host.sheet();
+    const sheet = this.sheet;
     sheet.restoreCells(this.before);
     this.host.engine().recalculateAt(originsFromRange(sheet, this.range));
     this.host.afterChange();

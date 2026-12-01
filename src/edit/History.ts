@@ -14,10 +14,8 @@ export class History {
   }
 
   undo(): boolean {
-    const command = this.undoStack.pop();
-    if (!command) {
-      return false;
-    }
+    if (!this.canUndo()) return false;
+    const command = this.undoStack.pop()!;
     command.undo();
     this.redoStack.push(command);
     this.notifyPersist(command);
@@ -25,10 +23,8 @@ export class History {
   }
 
   redo(): boolean {
-    const command = this.redoStack.pop();
-    if (!command) {
-      return false;
-    }
+    if (!this.canRedo()) return false;
+    const command = this.redoStack.pop()!;
     command.do();
     this.undoStack.push(command);
     this.notifyPersist(command);
@@ -47,10 +43,10 @@ export class History {
   }
 
   canUndo(): boolean {
-    return this.undoStack.length > 0;
+    return this.undoStack.length > 0 && this.undoStack.at(-1)?.canReplay?.() !== false;
   }
 
   canRedo(): boolean {
-    return this.redoStack.length > 0;
+    return this.redoStack.length > 0 && this.redoStack.at(-1)?.canReplay?.() !== false;
   }
 }

@@ -1,4 +1,5 @@
 import { DEFAULT_ROW_HEIGHT, DEFAULT_ROW_LEN } from "../shared/constants";
+import { readCellComment } from "./CellComment";
 import { cellIsBlank, cloneCell, type Cell } from "./Cell";
 
 export interface RowData {
@@ -81,12 +82,14 @@ export class Rows {
       }
       delete cell.text;
       delete cell.value;
+      delete cell.formulaResult;
       this.setCell(ri, ci, cell);
       return;
     }
     const cell = this.getCellOrNew(ri, ci);
     cell.text = text;
     delete cell.value;
+    delete cell.formulaResult;
   }
 
   each(cb: (ri: number, row: RowData) => void): void {
@@ -204,7 +207,15 @@ export class Rows {
       if (!Number.isInteger(ri)) {
         continue;
       }
-      this.data.set(ri, cloneRow(value as RowData));
+      const row = cloneRow(value as RowData);
+      for (const cell of Object.values(row.cells ?? {})) {
+        if (cell.comment) {
+          const thread = readCellComment(cell.comment);
+          if (thread && !cell.note?.trim()) cell.comment = thread;
+          else delete cell.comment;
+        }
+      }
+      this.data.set(ri, row);
     }
   }
 

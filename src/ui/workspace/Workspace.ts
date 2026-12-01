@@ -1,7 +1,11 @@
+import { copyCellComment, sheetComments, type AnchoredComment, type CellComment } from "../../model/CellComment";
 import { AddImageCommand } from "../../edit/AddImageCommand";
 import { ApplyAutoFilterCommand } from "../../edit/ApplyAutoFilterCommand";
 import { ApplyBorderCommand } from "../../edit/ApplyBorderCommand";
+import { ReplaceCellsCommand, type CellReplacement } from "../../edit/ReplaceCellsCommand";
+import { translateFormula } from "../../edit/fillSeries";
 import { ApplyCellPatchesCommand } from "../../edit/ApplyCellPatchesCommand";
+import { ChangeChartCommand } from "../../edit/ChangeChartCommand";
 import { ClearRangeCommand } from "../../edit/ClearRangeCommand";
 import { Clipboard } from "../../edit/Clipboard";
 import { DeleteColumnCommand } from "../../edit/DeleteColumnCommand";
@@ -18,6 +22,7 @@ import { PaintFormatCommand } from "../../edit/PaintFormatCommand";
 import { PasteCommand } from "../../edit/PasteCommand";
 import { ResizeCommand } from "../../edit/ResizeCommand";
 import { SetCellMarksCommand } from "../../edit/SetCellMarksCommand";
+import { SetCellCommentCommand } from "../../edit/SetCellCommentCommand";
 import { SetCellNoteCommand } from "../../edit/SetCellNoteCommand";
 import { SetCellStyleCommand } from "../../edit/SetCellStyleCommand";
 import { SetCellTextCommand } from "../../edit/SetCellTextCommand";
@@ -34,11 +39,11 @@ import {
   type FormulaEditState,
 } from "../../formula/formulaEdit";
 import { scanFormulaRefs, type FormulaRef } from "../../formula/formulaRefs";
-import { FORMULA_ITEMS, formulaStub, guessNumberRange } from "../../formula/FormulaInsert";
+import { FORMULA_ITEMS, formulaStub } from "../../formula/FormulaInsert";
 import { FormulaEngine } from "../../formula/FormulaEngine";
 import { WorkbookReader } from "../../io/json/WorkbookReader";
 import { WorkbookWriter } from "../../io/json/WorkbookWriter";
-import { cellDisplay, cellEditText, cellNoteText } from "../../model/Cell";
+import { cellDisplay, cellEditText, cellNoteText, cloneCell, isFormula } from "../../model/Cell";
 import {
   hitDropdownControl,
   hitSwitchControl,
@@ -48,7 +53,9 @@ import {
 } from "../../model/CellControl";
 import { CellRange } from "../../model/CellRange";
 import { cloneStyle, DEFAULT_STYLE, styleFontCss, type CellStyle } from "../../model/CellStyle";
+import { cellIsFormula } from "../../model/InputParse";
 import { bumpDecimalPlaces, isNumericDisplayFormat } from "../../model/NumberFormat";
+import { readPageLayout, type PageLayout, type PageLayoutPatch } from "../../model/PageLayout";
 import { hasExplicitBreak, wrapLines } from "../../render/textLayout";
 import { CellBadges, type ReconcileBadge } from "../../model/CellBadges";
 import {
@@ -66,9 +73,11 @@ import {
   type MarkedCellRange,
 } from "../../model/CellMarks";
 import type { Sheet } from "../../model/Sheet";
+import { currentRegion } from "../../model/SheetRegion";
+import { CHART_TYPES, guessChartSource, MIN_CHART_HEIGHT, MIN_CHART_WIDTH, parseChartRange, recommendChart, resolveChartData, type ChartKind, type SheetChart } from "../../model/SheetChart";
 import type { WorkbookJson } from "../../model/SheetJson";
 import { Workbook } from "../../model/Workbook";
-import type { SheetImageOptions } from "../../model/SheetImage";
+import type { ImageRect, SheetImageOptions } from "../../model/SheetImage";
 import type { FillAxis } from "../../selection/FillHandle";
 import { Draw } from "../../render/Draw";
 import { cellScreenXY } from "../../render/FreezePane";
@@ -86,13 +95,17 @@ import {
 } from "../../shared/constants";
 import { SheetScrollbar } from "./SheetScrollbar";
 import { expr2xy, xy2expr } from "../../shared/alphabet";
+import { DEFAULT_SHEET_ZOOM, normalizeSheetZoom } from "../../shared/sheetZoom";
 import { CELL_MARKS_SHEET } from "../../io/xlsx/cellMarks";
 import { CHECKMARKS_SHEET } from "../../io/xlsx/checkmarks";
 import { PrintPreview } from "../../print/PrintPreview";
 import { FindDialog } from "../find/FindDialog";
+import { ChartEditor } from "../chart/ChartEditor";
+import { ChartLayer } from "../chart/ChartLayer";
 import { CellSelectDropdown } from "../control/CellSelectDropdown";
 import { FilterDropdown } from "../filter/FilterDropdown";
 import { NoteEditor } from "../note/NoteEditor";
+import { NoteLayer } from "../note/NoteLayer";
 import { NoteTip } from "../note/NoteTip";
 import { InputController } from "../input/InputController";
 import { PointerController } from "../pointer/PointerController";
@@ -100,10 +113,13 @@ import { editorBoxSize } from "./editorBox";
 
 const editorMeasure = document.createElement("canvas").getContext("2d")!;
 
+export type PasteMode = "all" | "values" | "formulas" | "format" | "transpose";
+
 export class Workspace implements EditHost {
   workbook = Workbook.blank();
   readonly history = new History();
   readonly selection = new Selection();
+  private sheetViews = new WeakMap<Sheet, { selection: Selection; left: number; top: number }>();
   readonly cellBadges = new CellBadges();
   readonly clipboard = new Clipboard();
   readonly engineInst = new FormulaEngine();
@@ -113,10 +129,14 @@ export class Workspace implements EditHost {
   formulaSession: FormulaEditState | null = null;
   readonly root: HTMLElement;
   readonly scroll: HTMLElement;
+  private readonly grid: HTMLElement;
   private readonly sizer: HTMLElement;
   private readonly vbar: SheetScrollbar;
   private readonly hbar: SheetScrollbar;
   private readonly canvas: HTMLCanvasElement;
+  private readonly chartLayer: ChartLayer;
+  private readonly chartEditor = new ChartEditor();
+  private chartDataRevision = 0;
   readonly editor: HTMLTextAreaElement;
   readonly capture: HTMLInputElement;
   readonly draw: Draw;
@@ -132,9 +152,15 @@ export class Workspace implements EditHost {
   readonly templateMode: boolean;
   private readonly filterMenu = new FilterDropdown();
   private readonly cellSelect = new CellSelectDropdown();
+  private commentList?: { sheet: Sheet; revision: number; entries: AnchoredComment[] };
+  onRequestComment: ((compose: boolean) => void) | null = null;
   private readonly noteEditor = new NoteEditor();
+  private readonly noteLayer: NoteLayer;
   private readonly noteTip = new NoteTip();
   private readonly printUi = new PrintPreview();
+  formulaBarVisible = true;
+  private readonly recentFunctions: string[] = [];
+  private readonly stopImageReady: () => void;
   private readonly findUi = new FindDialog(this);
   onRequestDropdownOptions: ((current: string[], apply: (options: string[]) => void) => void) | null = null;
   private resizePrev = 0;
@@ -153,11 +179,16 @@ export class Workspace implements EditHost {
     this.root = host;
     host.classList.add("ho-sheet-workspace");
     host.innerHTML = `
-      <div class="ho-sheet-scroll"></div>
-      <canvas class="ho-sheet-canvas"></canvas>
-      <textarea class="ho-sheet-editor" spellcheck="false" autocomplete="off" wrap="off"></textarea>
-      <input class="ho-sheet-capture" spellcheck="false" autocomplete="off" />
+      <div class="ho-sheet-viewport">
+        <div class="ho-sheet-grid">
+          <div class="ho-sheet-scroll"></div>
+          <canvas class="ho-sheet-canvas"></canvas>
+          <textarea class="ho-sheet-editor" spellcheck="false" autocomplete="off" wrap="off"></textarea>
+          <input class="ho-sheet-capture" spellcheck="false" autocomplete="off" />
+        </div>
+      </div>
     `;
+    this.grid = host.querySelector(".ho-sheet-grid")!;
     this.scroll = host.querySelector(".ho-sheet-scroll")!;
     this.sizer = document.createElement("div");
     this.sizer.className = "ho-sheet-sizer";
@@ -172,6 +203,23 @@ export class Workspace implements EditHost {
       }
     });
     this.draw = new Draw(this.canvas);
+    this.chartLayer = new ChartLayer(
+      this.grid,
+      () => this.canMutateStructure(),
+      (chart) => this.configureChart(chart),
+      (chart) => this.removeChart(chart),
+      (chart, bounds) => this.moveChart(chart, bounds),
+      () => {
+        if (this.selectedChart() && this.selectedImageId !== undefined) {
+          this.selectedImageId = undefined;
+          this.render();
+        }
+        this.emitUi();
+        if (!this.selectedChart()) this.focusCapture();
+      },
+    );
+    this.noteLayer = new NoteLayer(this.grid);
+    this.scroll.addEventListener("pointerdown", () => this.chartLayer.select());
     this.pointer = new PointerController(this);
     this.input = new InputController(this);
     this.pointer.attach(this.scroll);
@@ -186,18 +234,18 @@ export class Workspace implements EditHost {
     this.noteEditor.onDelete = (ri, ci) => this.setCellNote(ri, ci, "");
     this.vbar = new SheetScrollbar(true, {
       viewSize: () => this.root.clientHeight - SCROLLBAR_SIZE,
-      contentSize: () => HEADER_HEIGHT + this.sheet().contentHeight(),
-      scrollPos: () => this.scroll.scrollTop,
+      contentSize: () => this.scrollExtent("height"),
+      scrollPos: () => this.scroll.scrollTop * this.zoomFactor(),
       setScroll: (pos) => {
-        this.scroll.scrollTop = pos;
+        this.scroll.scrollTop = pos / this.zoomFactor();
       },
     });
     this.hbar = new SheetScrollbar(false, {
       viewSize: () => this.root.clientWidth - SCROLLBAR_SIZE,
-      contentSize: () => INDEX_WIDTH + this.sheet().contentWidth(),
-      scrollPos: () => this.scroll.scrollLeft,
+      contentSize: () => this.scrollExtent("width"),
+      scrollPos: () => this.scroll.scrollLeft * this.zoomFactor(),
       setScroll: (pos) => {
-        this.scroll.scrollLeft = pos;
+        this.scroll.scrollLeft = pos / this.zoomFactor();
       },
     });
     const corner = document.createElement("div");
@@ -207,7 +255,10 @@ export class Workspace implements EditHost {
     window.addEventListener("resize", this.onResize);
     this.resizeObserver = new ResizeObserver(this.onResize);
     this.resizeObserver.observe(this.root);
-    imageCache.onReady(() => this.render());
+    this.stopImageReady = imageCache.onReady(() => {
+      this.render();
+      this.printUi.refresh();
+    });
     this.history.onPersist = () => this.onHistoryPersist?.();
     this.history.onStackChange = () => this.emitUi();
     this.newBlank();
@@ -361,7 +412,7 @@ export class Workspace implements EditHost {
     const active = document.activeElement;
     return (
       active instanceof HTMLElement
-      && !!active.closest(".ho-sheet-formulabar, .ho-sheet-fx-input, .ho-sheet-addr, .ho-sheet-ribbon, .ho-sheet-tabs, .ho-sheet-statusbar, .ho-sheet-contextmenu, .ho-sheet-sort-filter, .ho-sheet-note-editor, .ho-sheet-find, .ho-sheet-print, .ant-modal")
+      && !!active.closest(".ho-sheet-formulabar, .ho-sheet-fx-input, .ho-sheet-addr, .ho-sheet-ribbon, .ho-sheet-tabs, .ho-sheet-statusbar, .ho-sheet-contextmenu, .ho-sheet-sort-filter, .ho-sheet-note-editor, .ho-sheet-comments-pane, .ho-sheet-find, .ho-sheet-print, dialog, .ho-sheet-chart-card, .ant-modal")
     );
   }
 
@@ -396,8 +447,10 @@ export class Workspace implements EditHost {
   }
 
   afterChange(): void {
+    this.chartDataRevision += 1;
     this.syncSizer();
     this.render();
+    this.printUi.refresh();
     this.emitUi();
     this.emitChange();
     this.focusCapture();
@@ -425,12 +478,17 @@ export class Workspace implements EditHost {
   }
 
   destroy(): void {
+    this.stopImageReady();
+    this.printUi.destroy();
     this.filterMenu.hide();
     this.findUi.destroy();
     this.input.detach();
     this.cellSelect.destroy();
+    this.chartEditor.close();
+    this.chartLayer.destroy();
     this.noteEditor.destroy();
     this.noteTip.destroy();
+    this.noteLayer.destroy();
     this.menu.hide();
     this.scroll.removeEventListener("scroll", this.onScroll);
     window.removeEventListener("resize", this.onResize);
@@ -484,6 +542,17 @@ export class Workspace implements EditHost {
     return !this.isFillLocked();
   }
 
+  canChangeSheetTabs(): boolean {
+    return this.canMutateStructure() && !this.workbook.structureProtected;
+  }
+
+  setWorkbookStructureProtection(enabled: boolean): void {
+    if (!this.canMutateStructure()) return;
+    this.formulaBarCommit?.();
+    this.commitEdit("none");
+    if (this.workbook.setStructureProtection(enabled)) this.afterChange();
+  }
+
   private rejectLocked(kind: "cell" | "range" | "structure" = "cell"): boolean {
     const allowed = kind === "structure"
       ? this.canMutateStructure()
@@ -498,11 +567,14 @@ export class Workspace implements EditHost {
   }
 
   newBlank(): void {
+    this.printUi.close();
+    this.chartEditor.close();
     this.filterMenu.hide();
     this.cellSelect.hide();
     this.noteEditor.hide();
     this.noteTip.hide();
     this.workbook = Workbook.blank();
+    this.sheetViews = new WeakMap();
     this.engineInst.attach(this.workbook);
     this.history.clear();
     this.selection.set(0, 0);
@@ -549,7 +621,10 @@ export class Workspace implements EditHost {
   }
 
   private replaceWorkbook(book: Workbook, caption: string): void {
+    this.printUi.close();
+    this.chartEditor.close();
     this.workbook = book;
+    this.sheetViews = new WeakMap();
     if (this.templateMode) {
       book.enforceEditLock = false;
     }
@@ -576,8 +651,9 @@ export class Workspace implements EditHost {
   }
 
   async exportXlsx(persistedCheckmarksOnly = false): Promise<ArrayBuffer> {
+    const book = this.workbook;
     const { XlsxWriter } = await import("../../io/xlsx/XlsxWriter");
-    return new XlsxWriter().write(this.workbook, persistedCheckmarksOnly);
+    return new XlsxWriter().write(book, persistedCheckmarksOnly);
   }
 
   commitCheckmarks(): void {
@@ -587,12 +663,15 @@ export class Workspace implements EditHost {
   }
 
   render(): void {
-    const width = Math.max(1, this.root.clientWidth - SCROLLBAR_SIZE);
-    const height = Math.max(1, this.root.clientHeight - SCROLLBAR_SIZE);
-    this.draw.resize(width, height);
+    const sheet = this.sheet();
+    this.applyViewportZoom();
+    const zoom = this.zoomFactor();
+    const width = Math.max(1, this.scroll.clientWidth);
+    const height = Math.max(1, this.scroll.clientHeight);
+    this.draw.resize(width, height, zoom);
     this.painter.paint(
       this.draw,
-      this.sheet(),
+      sheet,
       this.selection,
       this.scroll.scrollLeft,
       this.scroll.scrollTop,
@@ -603,10 +682,85 @@ export class Workspace implements EditHost {
       !this.editing && !this.isFormulaEditing() && this.selectedImageId === undefined,
       this.editControlEnabled() || this.workbook.enforceEditLock,
     );
+    this.chartLayer.render(this.sheet(), this.scrollX(), this.scrollY(), this.chartDataRevision, this.isFormulaEditing(), zoom);
+    const noteOrigin = this.noteCell();
+    this.noteLayer.render(sheet, this.chartDataRevision, this.scroll, noteOrigin.ri, noteOrigin.ci);
     this.placeEditor();
+    this.placeNoteEditor();
     this.placeCapture();
     this.vbar.layout();
     this.hbar.layout();
+  }
+
+  setFormulaBarVisible(show: boolean): void {
+    if (!show) this.formulaBarCommit?.();
+    this.formulaBarVisible = show;
+    this.emitUi();
+  }
+
+  zoomToSelection(): void {
+    const sheet = this.sheet();
+    const range = this.selection.ranges().reduce((bounds, item) => bounds.union(item));
+    const left = sheet.colLeft(range.sci);
+    const width = sheet.colLeft(range.eci + 1) - left;
+    let top = Infinity;
+    let bottom = 0;
+    let offset = 0;
+    for (const ri of sheet.eachViewRow()) {
+      const next = offset + sheet.rows.getHeight(ri);
+      if (ri >= range.sri && ri <= range.eri) {
+        top = Math.min(top, offset);
+        bottom = next;
+      }
+      offset = next;
+    }
+    if (!Number.isFinite(top)) return;
+    const frozenWidth = sheet.freezeTotalWidth();
+    const frozenHeight = sheet.freezeTotalHeight();
+    const headerWidth = sheet.pageLayout.showHeadings ? INDEX_WIDTH : 0;
+    const headerHeight = sheet.pageLayout.showHeadings ? HEADER_HEIGHT : 0;
+    const viewportWidth = this.root.clientWidth - SCROLLBAR_SIZE;
+    const viewportHeight = this.root.clientHeight - SCROLLBAR_SIZE;
+    this.setSheetZoom(Math.floor(DEFAULT_SHEET_ZOOM * Math.min(
+      viewportWidth / (width + headerWidth + Math.min(left, frozenWidth) + 1),
+      viewportHeight / (bottom - top + headerHeight + Math.min(top, frozenHeight) + 1),
+    )));
+    this.scroll.scrollLeft = Math.max(0, left - frozenWidth);
+    this.scroll.scrollTop = Math.max(0, top - frozenHeight);
+    this.render();
+  }
+
+  zoomFactor(): number {
+    return this.sheet().viewZoom / DEFAULT_SHEET_ZOOM;
+  }
+
+  setSheetZoom(percent: number): void {
+    const sheet = this.sheet();
+    const next = normalizeSheetZoom(percent);
+    if (next === sheet.viewZoom) return;
+    const { scrollLeft, scrollTop } = this.scroll;
+    sheet.viewZoom = next;
+    this.applyViewportZoom();
+    this.scroll.scrollLeft = scrollLeft;
+    this.scroll.scrollTop = scrollTop;
+    this.filterMenu.hide();
+    this.cellSelect.hide();
+    this.noteTip.hide();
+    this.render();
+    this.emitUi();
+    this.emitChange();
+  }
+
+  private applyViewportZoom(): void {
+    const zoom = String(this.zoomFactor());
+    if (this.grid.style.zoom !== zoom) this.grid.style.zoom = zoom;
+    this.root.classList.toggle("is-headingless", !this.sheet().pageLayout.showHeadings);
+  }
+
+  pointerInGrid(clientX: number, clientY: number): { x: number; y: number } {
+    const rect = this.scroll.getBoundingClientRect();
+    const zoom = this.zoomFactor();
+    return { x: (clientX - rect.left) / zoom, y: (clientY - rect.top) / zoom };
   }
 
   scrollX(): number {
@@ -720,6 +874,15 @@ export class Workspace implements EditHost {
     this.history.do(new SetCellStyleCommand(this, ranges, patch));
   }
 
+  applyCellStyle(style: CellStyle | "clear"): void {
+    if (this.rejectLocked("range")) return;
+    this.history.do(new SetCellStyleCommand(this, this.selection.ranges().map((range) => range.clone()), style));
+  }
+
+  requestRenameActiveSheet(): void {
+    this.onRequestRenameSheet?.(this.workbook.activeIndex, this.sheet().name);
+  }
+
   applyBorder(mode: BorderMode, color = "#000000"): void {
     if (this.rejectLocked("range")) {
       return;
@@ -727,15 +890,24 @@ export class Workspace implements EditHost {
     this.history.do(new ApplyBorderCommand(this, this.selection.ranges().map((range) => range.clone()), mode, color));
   }
 
-  mergeSelection(): void {
+  mergeSelection(mode: "normal" | "center" | "across" = "normal"): void {
     if (this.rejectLocked("structure")) {
       return;
     }
     const range = this.selection.range;
-    if (!range.multiple()) {
+    if (!range.multiple() || (mode === "across" && range.colCount() === 1)) {
       return;
     }
-    this.history.do(new MergeCommand(this, range));
+    if (this.sheet().styledTables.some((table) => CellRange.valueOf(table.ref).intersects(range))) {
+      window.alert("请在表格范围外合并单元格。");
+      return;
+    }
+    const merges = this.sheet().merges.snapshot().filter((merge) => merge.intersects(range));
+    if (merges.some((merge) => !range.contains(merge) || (mode === "across" && merge.rowCount() > 1))) {
+      window.alert("请先取消选区内已有的合并。");
+      return;
+    }
+    this.history.do(new MergeCommand(this, range, mode));
   }
 
   toggleAutoFilter(): void {
@@ -744,12 +916,60 @@ export class Workspace implements EditHost {
   }
 
   printPreview(): void {
+    this.commitFormulaBar();
     this.commitEdit("none");
     if (this.printUi.isOpen()) {
       this.printUi.print();
       return;
     }
-    this.printUi.open(this.sheet());
+    const sheet = this.sheet();
+    this.printUi.open(sheet, (patch) => {
+      if (this.sheet() === sheet) this.applyPageLayout(patch);
+    });
+  }
+
+  applyPageLayout(patch: PageLayoutPatch): void {
+    this.commitFormulaBar();
+    this.commitEdit("none");
+    const sheet = this.sheet();
+    const before = sheet.pageLayout;
+    const next = readPageLayout({ ...before, ...patch });
+    if (before.background === next.background &&
+      JSON.stringify({ ...before, background: undefined }) === JSON.stringify({ ...next, background: undefined })) {
+      this.printUi.refresh();
+      return;
+    }
+    this.history.do({
+      do: () => {
+        sheet.pageLayout = next;
+        this.afterChange();
+      },
+      undo: () => {
+        sheet.pageLayout = before;
+        this.afterChange();
+      },
+    });
+  }
+
+  pickPageBackground(): void {
+    const sheet = this.sheet();
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/png,image/jpeg,image/gif";
+    input.addEventListener("change", async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      try {
+        const url = await readFileDataUrl(file);
+        const { image } = await measureImage(url);
+        if (this.sheet() !== sheet) return;
+        imageCache.prime(url, image);
+        this.applyPageLayout({ background: url });
+      } catch {
+        window.alert("无法读取背景图片。");
+      }
+    }, { once: true });
+    input.click();
   }
 
   openFind(tab: "find" | "replace" = "find"): void {
@@ -763,12 +983,7 @@ export class Workspace implements EditHost {
 
   revealCell(sheetIndex: number, ri: number, ci: number): void {
     this.commitEdit("none");
-    if (sheetIndex !== this.workbook.activeIndex) {
-      this.cellSelect.hide();
-      this.workbook.setActive(sheetIndex);
-      this.selectedImageId = undefined;
-      this.cancelPaintFormat(false);
-    }
+    this.switchSheet(sheetIndex);
     this.selection.set(ri, ci, this.sheet());
     this.ensureVisible();
     this.render();
@@ -783,37 +998,66 @@ export class Workspace implements EditHost {
     if (!item) {
       return;
     }
-    this.commitEdit("none");
-    const sheet = this.sheet();
-    const range = this.selection.range;
-    if (item.range && range.multiple()) {
-      const ri = Math.min(range.eri + 1, sheet.rows.len - 1);
-      const ci = range.sci;
-      this.selection.set(ri, ci, sheet);
-      this.history.do(new SetCellTextCommand(this, ri, ci, formulaStub(name, range.toString())));
-      this.ensureVisible();
+    const text = formulaStub(name);
+    const session = this.formulaSession;
+    this.rememberFunction(name);
+    if (session && isFormulaText(session.text)) {
+      const insertion = text.slice(1);
+      const next = session.text.slice(0, session.cursor) + insertion + session.text.slice(session.cursor);
+      const cursor = session.cursor + insertion.indexOf("(") + 1;
+      this.formulaSession = { ...session, text: next, cursor, activeStart: undefined };
+      this.writeFormulaSession();
+      if (session.source === "cell") this.editor.focus();
+      this.render();
+      this.emitUi();
       return;
     }
-    if (item.range) {
-      const guessed = guessNumberRange(sheet, this.selection.ri, this.selection.ci);
-      if (guessed) {
-        this.history.do(new SetCellTextCommand(this, this.selection.ri, this.selection.ci, formulaStub(name, guessed)));
-        return;
-      }
-    }
-    const text = formulaStub(name);
+    this.formulaBarCommit?.();
+    this.commitEdit("none");
     this.enterEdit(text);
     const cursor = text.indexOf("(") + 1;
     this.editor.setSelectionRange(cursor, cursor);
+    this.updateFormulaEdit(text, cursor);
+  }
+
+  rememberFunction(name: string): void {
+    const previous = this.recentFunctions.indexOf(name);
+    if (previous >= 0) this.recentFunctions.splice(previous, 1);
+    this.recentFunctions.unshift(name);
+    if (this.recentFunctions.length > 8) this.recentFunctions.pop();
+  }
+
+  toggleShowFormulas(): void {
+    this.formulaBarCommit?.();
+    this.commitEdit("none");
+    this.sheet().showFormulas = !this.sheet().showFormulas;
+    this.afterChange();
+  }
+
+  calculateFormulas(currentOnly: boolean): void {
+    this.formulaBarCommit?.();
+    this.commitEdit("none");
+    if (currentOnly) this.engineInst.recalculateCurrentSheet(this.sheet());
+    else this.engineInst.recalculate(this.sheet());
+    for (const sheet of currentOnly ? [this.sheet()] : this.workbook.sheets) sheet.refreshFilterView();
+    this.afterChange();
   }
 
   toggleFreeze(): void {
-    const sheet = this.sheet();
-    if (sheet.freezeIsActive()) {
-      this.history.do(new SetFreezeCommand(this, 0, 0));
-      return;
+    if (this.sheet().freezeIsActive()) this.setFrozenPanes(0, 0);
+    else if (this.selection.ri || this.selection.ci) this.setFrozenPanes(this.selection.ri, this.selection.ci);
+    else {
+      const sheet = this.sheet();
+      const halfWidth = Math.max(0, this.scroll.clientWidth - INDEX_WIDTH) / 2;
+      const halfHeight = Math.max(0, this.scroll.clientHeight - HEADER_HEIGHT) / 2;
+      this.setFrozenPanes(sheet.findRowAt(halfHeight)?.ri ?? 0, sheet.findColAt(halfWidth)?.ci ?? 0);
     }
-    this.history.do(new SetFreezeCommand(this, this.selection.ri, this.selection.ci));
+  }
+
+  setFrozenPanes(rows: number, columns: number): void {
+    const [currentRows, currentColumns] = this.sheet().freeze;
+    if (rows === currentRows && columns === currentColumns) return;
+    this.history.do(new SetFreezeCommand(this, rows, columns));
   }
 
   openFilterMenu(ci: number): void {
@@ -832,10 +1076,10 @@ export class Workspace implements EditHost {
     this.filterMenu.set(ci, items, filter?.value, sort?.order);
     const box = sheet.filterHeaderBox(sheet.autoFilter.hrange().sri, ci);
     const screen = cellScreenXY(sheet, box.x, box.y, this.scroll.scrollLeft, this.scroll.scrollTop);
-    const rect = this.root.getBoundingClientRect();
+    const at = this.viewportPoint(screen.x, screen.y + box.height);
     this.filterMenu.show(
-      rect.left + screen.x,
-      rect.top + screen.y + box.height + 2,
+      at.x,
+      at.y + 2,
     );
   }
 
@@ -918,11 +1162,109 @@ export class Workspace implements EditHost {
   }
 
   showContextMenu(x: number, y: number): void {
+    const comment = this.commentSelection();
+    this.menu.setCommentState(comment.thread !== undefined, comment.allowCreate, comment.allowDelete);
     this.menu.show(x, y);
+  }
+
+  selectedChart(): SheetChart | undefined {
+    return this.chartLayer.selection(this.sheet());
+  }
+
+  insertChart(kind?: ChartKind): void {
+    if (this.rejectLocked("structure")) return;
+    this.commitFormulaBar();
+    this.commitEdit("none");
+    const sheet = this.sheet();
+    const selected = this.selection.range;
+    const range = selected.multiple() ? selected.clone() : currentRegion(sheet, selected);
+    const source = guessChartSource(sheet, range, kind);
+    const selectedKind = kind ?? recommendChart(resolveChartData(sheet, source));
+    const chart: SheetChart = {
+      ...source,
+      id: sheet.charts.reduce((max, item) => Math.max(max, item.id), -1) + 1,
+      kind: selectedKind,
+      title: CHART_TYPES.find((entry) => entry.id === selectedKind)!.label,
+      legend: true,
+      bounds: this.chartBounds(range),
+    };
+    this.chartEditor.open(sheet, chart, false, (value) => {
+      if (this.sheet() !== sheet || !this.canMutateStructure()) return;
+      const sourceRange = parseChartRange(value.ref) ?? range;
+      const next = { ...value, bounds: this.chartBounds(sourceRange) };
+      this.selectImage(undefined);
+      this.history.do(new ChangeChartCommand(sheet, next.id, next, () => this.afterChange()));
+      this.chartLayer.focus(next.id);
+    });
+  }
+
+  editSelectedChart(): void {
+    const chart = this.selectedChart();
+    if (chart) this.configureChart(chart);
+  }
+
+  deleteSelectedChart(): void {
+    const chart = this.selectedChart();
+    if (chart) this.removeChart(chart);
+  }
+
+  private configureChart(chart: SheetChart): void {
+    if (this.rejectLocked("structure")) return;
+    const sheet = this.sheet();
+    this.chartEditor.open(sheet, chart, true, (value) => {
+      if (this.sheet() !== sheet || !sheet.charts.includes(chart) || !this.canMutateStructure()) return;
+      this.history.do(new ChangeChartCommand(sheet, chart.id, value, () => this.afterChange()));
+      this.chartLayer.focus(chart.id);
+    });
+  }
+
+  private removeChart(chart: SheetChart): void {
+    if (this.rejectLocked("structure")) return;
+    const sheet = this.sheet();
+    this.history.do(new ChangeChartCommand(sheet, chart.id, undefined, () => this.afterChange()));
+    this.focusGrid();
+  }
+
+  private moveChart(chart: SheetChart, bounds: ImageRect): void {
+    if (this.rejectLocked("structure")) return;
+    const sheet = this.sheet();
+    if (!sheet.charts.includes(chart)) return;
+    const next = {
+      ...bounds,
+      x: Math.min(bounds.x, Math.max(0, sheet.contentWidth() - bounds.width)),
+      y: Math.min(bounds.y, Math.max(0, sheet.contentHeight() - bounds.height)),
+    };
+    if (next.x === chart.bounds.x && next.y === chart.bounds.y
+      && next.width === chart.bounds.width && next.height === chart.bounds.height) {
+      this.render();
+      return;
+    }
+    this.history.do(new ChangeChartCommand(sheet, chart.id, { ...chart, bounds: next }, () => this.afterChange()));
+  }
+
+  private chartBounds(range: CellRange): ImageRect {
+    const sheet = this.sheet();
+    const viewportWidth = this.scroll.clientWidth - INDEX_WIDTH;
+    const viewportHeight = this.scroll.clientHeight - HEADER_HEIGHT;
+    const width = Math.max(MIN_CHART_WIDTH, Math.min(470, viewportWidth - 24));
+    const height = Math.max(MIN_CHART_HEIGHT, Math.min(295, viewportHeight - 24));
+    const left = this.scrollX();
+    const top = this.scrollY();
+    const right = sheet.colLeft(range.eci + 1) + 14;
+    const bottom = sheet.rowTop(range.eri) + sheet.rows.getHeight(range.eri) + 14;
+    const fitsRight = right + width < left + viewportWidth;
+    const fitsBelow = bottom + height < top + viewportHeight;
+    const cascade = (sheet.charts.length % 5) * 14;
+    return {
+      width, height,
+      x: fitsRight ? right : left + 16 + cascade,
+      y: !fitsRight && fitsBelow ? bottom : Math.max(top + 14, sheet.rowTop(range.sri)) + cascade,
+    };
   }
 
   selectImage(id: number | undefined): void {
     this.selectedImageId = id;
+    if (id !== undefined) this.chartLayer.select();
   }
 
   pickImage(): void {
@@ -1028,16 +1370,17 @@ export class Workspace implements EditHost {
     this.history.do(new UpdateImageCommand(this, id, next, prev));
   }
 
-  clearSelection(): void {
+  clearSelection(mode: "contents" | "notes" | "formats" | "all" = "contents"): void {
     if (this.rejectLocked("range")) {
       return;
     }
-    this.history.do(new ClearRangeCommand(this, this.selection.ranges().map((range) => range.clone())));
+    this.history.do(new ClearRangeCommand(this, this.selection.ranges().map((range) => range.clone()), mode));
   }
 
   copy(mode: "copy" | "cut" = "copy"): string {
     const payload = this.clipboard.copy(this.sheet(), this.selection.ranges(), mode);
     this.render();
+    this.emitUi();
     return this.clipboard.toTsv(payload);
   }
 
@@ -1122,7 +1465,7 @@ export class Workspace implements EditHost {
       return this.copy();
     }
     const text = this.copy("cut");
-    this.history.do(new ClearRangeCommand(this, this.selection.ranges().map((range) => range.clone())));
+    this.history.do(new ClearRangeCommand(this, this.selection.ranges().map((range) => range.clone()), "cut"));
     return text;
   }
 
@@ -1162,42 +1505,115 @@ export class Workspace implements EditHost {
     this.pasteCells(this.clipboard.fromTsv(text));
   }
 
-  pasteInternal(): void {
+  pasteInternal(mode: PasteMode = "all"): void {
     const payload = this.clipboard.payload;
-    if (!payload) {
+    if (!payload) return;
+    const sheet = this.sheet();
+    const { ri, ci } = this.selection;
+    const rows = mode === "transpose" ? payload.range.colCount() : payload.range.rowCount();
+    const cols = mode === "transpose" ? payload.range.rowCount() : payload.range.colCount();
+    const dest = new CellRange(ri, ci, ri + rows - 1, ci + cols - 1);
+    if (!this.canEditRange(dest)) {
+      this.onLockedEdit?.();
       return;
     }
-    this.pasteCells(payload.cells);
-    if (payload.mode === "cut") {
-      this.clipboard.clear();
+    if (sheet.merges.intersects(dest)) {
+      window.alert("粘贴区域含合并单元格，请先取消合并。");
+      return;
     }
+    const changes: CellReplacement[] = [];
+    dest.each((row, col) => {
+      const r = mode === "transpose" ? col - ci : row - ri;
+      const c = mode === "transpose" ? row - ri : col - ci;
+      const source = payload.cells[r][c];
+      const next = mode === "all" || mode === "transpose" ? cloneCell(source) ?? {} : cloneCell(sheet.getCell(row, col)) ?? {};
+      if (next.comment && (mode === "all" || mode === "transpose")) {
+        const original = payload.sheet.getCell(payload.range.sri + r, payload.range.sci + c);
+        if (payload.mode === "copy" || original?.comment?.root.id === next.comment.root.id) {
+          next.comment = copyCellComment(next.comment);
+        }
+      }
+      if (mode === "format" || mode === "all" || mode === "transpose") {
+        const style = payload.sheet.styles[source?.style ?? -1];
+        if (style) next.style = sheet.addStyle(style);
+        else delete next.style;
+      }
+      if (mode === "values") {
+        const sourceStyle = payload.sheet.getCellStyle(payload.range.sri + r, payload.range.sci + c);
+        const value = source?.value ?? (cellIsFormula(source, sourceStyle) ? undefined : source?.text);
+        next.value = typeof value === "number" ? value : undefined;
+        next.text = value === undefined ? undefined : String(value);
+        if (typeof value === "string" && (isFormula(value) || (value.trim() && Number.isFinite(Number(value))))) {
+          next.style = sheet.addStyle({ ...sheet.rawStyle(row, col), numFmt: "@" });
+        }
+      } else if (mode !== "format") {
+        next.text = source?.text;
+        next.value = source?.value;
+        if (next.text && cellIsFormula(source, payload.sheet.styles[source?.style ?? -1]) && payload.mode !== "cut") {
+          next.text = translateFormula(next.text, row - (payload.range.sri + r), col - (payload.range.sci + c), payload.sheet.name);
+          delete next.value;
+        }
+      }
+      delete next.merge;
+      changes.push({ ri: row, ci: col, cell: next });
+    });
+    this.selection.setRange(ri, ci, dest.eri, dest.eci, sheet);
+    if (payload.mode === "cut") this.clipboard.clear();
+    this.history.do(new ReplaceCellsCommand(this, changes));
   }
 
   addSheet(): void {
-    if (this.rejectLocked("structure")) {
+    if (!this.canChangeSheetTabs()) {
       return;
     }
+    this.rememberSheetView();
     this.workbook.addSheet();
-    this.selection.set(0, 0);
-    this.cancelEdit();
-    this.afterChange();
+    this.restoreSheetView();
   }
 
   switchSheet(index: number): void {
-    if (index === this.workbook.activeIndex) {
+    if (index === this.workbook.activeIndex || !this.workbook.sheets[index]) {
       return;
     }
-    this.commitEdit("none");
-    this.cellSelect.hide();
+    this.rememberSheetView();
     this.workbook.setActive(index);
-    this.selection.set(0, 0, this.sheet());
+    this.restoreSheetView();
+  }
+
+  private rememberSheetView(): void {
+    this.formulaBarCommit?.();
+    this.commitEdit("none");
+    this.sheetViews.set(this.sheet(), {
+      selection: this.selection.clone(),
+      left: this.scroll.scrollLeft,
+      top: this.scroll.scrollTop,
+    });
+  }
+
+  private restoreSheetView(): void {
+    this.printUi.close();
+    this.cellSelect.hide();
+    this.filterMenu.hide();
+    this.noteEditor.hide();
+    this.noteTip.hide();
     this.selectedImageId = undefined;
     this.cancelPaintFormat(false);
+    const sheet = this.sheet();
+    const view = this.sheetViews.get(sheet);
+    if (view && view.selection.ranges().every(({ eri, eci }) => eri < sheet.rows.len && eci < sheet.cols.len)) {
+      Object.assign(this.selection, view.selection.clone());
+    } else {
+      this.selection.set(0, 0, sheet);
+    }
+    this.applyViewportZoom();
+    this.syncSizer();
+    this.scroll.scrollLeft = view?.left ?? 0;
+    this.scroll.scrollTop = view?.top ?? 0;
     this.afterChange();
   }
 
   renameSheet(index: number, name: string): boolean {
-    if (this.rejectLocked("structure")) {
+    if (!this.canChangeSheetTabs()) {
       return false;
     }
     const prev = this.workbook.sheets[index]?.name ?? "";
@@ -1206,6 +1622,7 @@ export class Workspace implements EditHost {
     }
     const next = this.workbook.sheets[index]?.name ?? name.trim();
     this.cellBadges.renameSheet(prev, next);
+    if (prev !== next) this.engineInst.recalculate(this.sheet());
     this.afterChange();
     return true;
   }
@@ -1338,32 +1755,85 @@ export class Workspace implements EditHost {
     });
   }
 
+  commentsOnSheet(): AnchoredComment[] {
+    const sheet = this.sheet();
+    if (this.commentList?.sheet !== sheet || this.commentList.revision !== this.chartDataRevision) {
+      this.commentList = { sheet, revision: this.chartDataRevision, entries: sheetComments(sheet) };
+    }
+    return this.commentList.entries;
+  }
+
+  commentSelection() {
+    const { ri, ci } = this.noteCell();
+    const cell = this.sheet().getCell(ri, ci);
+    const canEdit = this.canEditCell(ri, ci);
+    return {
+      ri, ci, thread: cell?.comment,
+      allowCreate: canEdit && !cell?.comment && !cellNoteText(cell),
+      allowDelete: canEdit && !!cell?.comment,
+    };
+  }
+
+  updateComment(sheet: Sheet, ri: number, ci: number, current?: CellComment, next?: CellComment): boolean {
+    if (this.sheet() !== sheet || !this.canEditCell(ri, ci)) return false;
+    const cell = sheet.getCell(ri, ci);
+    if (cell?.comment !== current || (next && cellNoteText(cell)) || current === next) return false;
+    this.history.do(new SetCellCommentCommand(this, ri, ci, next));
+    return true;
+  }
+
+  selectCommentCell(ri: number, ci: number): void {
+    this.formulaBarCommit?.();
+    this.commitEdit("none");
+    this.selection.set(ri, ci, this.sheet());
+    this.ensureVisible();
+    this.render();
+    this.emitUi();
+  }
+
+  navigateComment(direction: -1 | 1): boolean {
+    const sheet = this.sheet();
+    const entries = this.commentsOnSheet().filter(({ ri }) => !sheet.isRowHidden(ri));
+    if (!entries.length) return false;
+    if (direction < 0) entries.reverse();
+    const origin = this.noteCell();
+    const entry = entries.find(({ ri, ci }) => direction * (ri - origin.ri || ci - origin.ci) > 0) ?? entries[0];
+    this.selectCommentCell(entry.ri, entry.ci);
+    return true;
+  }
+
   noteCell(): { ri: number; ci: number } {
     const origin = this.sheet().mergeOrigin(this.selection.ri, this.selection.ci);
     return { ri: origin.ri, ci: origin.ci };
   }
 
   editNote(): void {
-    if (this.rejectLocked()) {
+    const { ri, ci } = this.noteCell();
+    if (!this.canEditCell(ri, ci)) {
+      this.onLockedEdit?.();
       return;
     }
+    if (this.sheet().getCell(ri, ci)?.comment) {
+      this.onRequestComment?.(false);
+      return;
+    }
+    this.formulaBarCommit?.();
+    this.commitEdit("none");
     this.noteTip.hide();
     this.filterMenu.hide();
     this.cellSelect.hide();
-    const { ri, ci } = this.noteCell();
     const text = cellNoteText(this.sheet().getCell(ri, ci));
-    const rect = this.root.getBoundingClientRect();
-    const screen = this.cellScreenRect();
-    this.noteEditor.show(ri, ci, text, rect.left + screen.x + screen.width + 6, rect.top + screen.y);
+    const screen = this.cellScreenRect(ri, ci);
+    const at = this.viewportPoint(screen.x + screen.width, screen.y);
+    this.noteEditor.show(ri, ci, text, at.x + 6, at.y);
   }
 
   private placeNoteEditor(): void {
-    if (!this.noteEditor.open) {
-      return;
-    }
-    const rect = this.root.getBoundingClientRect();
-    const screen = this.cellScreenRect();
-    this.noteEditor.move(rect.left + screen.x + screen.width + 6, rect.top + screen.y);
+    const anchor = this.noteEditor.anchor;
+    if (!anchor) return;
+    const screen = this.cellScreenRect(anchor.ri, anchor.ci);
+    const at = this.viewportPoint(screen.x + screen.width, screen.y);
+    this.noteEditor.move(at.x + 6, at.y);
   }
 
   deleteNote(): void {
@@ -1372,12 +1842,13 @@ export class Workspace implements EditHost {
   }
 
   setCellNote(ri: number, ci: number, text: string): void {
-    if (this.rejectLocked()) {
+    if (!this.canEditCell(ri, ci)) {
+      this.onLockedEdit?.();
       return;
     }
     const current = cellNoteText(this.sheet().getCell(ri, ci));
     const next = text.trim();
-    if (current === next) {
+    if (current === next || (next && this.sheet().getCell(ri, ci)?.comment)) {
       return;
     }
     this.history.do(new SetCellNoteCommand(this, ri, ci, next));
@@ -1390,11 +1861,59 @@ export class Workspace implements EditHost {
     }
     const origin = this.sheet().mergeOrigin(ri, ci);
     const text = cellNoteText(this.sheet().getCell(origin.ri, origin.ci));
-    if (!text) {
+    if (!text || this.noteLayer.showing(this.sheet(), origin.ri, origin.ci)) {
       this.noteTip.hide();
       return;
     }
     this.noteTip.show(text, clientX + 12, clientY + 16);
+  }
+
+  noteReviewState(): { hasNotes: boolean; showingNote: boolean; showingAllNotes: boolean; canEditNote: boolean } {
+    const sheet = this.sheet();
+    const { ri, ci } = this.noteCell();
+    return {
+      hasNotes: this.noteLayer.notes(sheet, this.chartDataRevision).some((note) => !sheet.isRowHidden(note.ri)),
+      showingNote: this.noteLayer.showing(sheet, ri, ci),
+      showingAllNotes: this.noteLayer.showingAll(sheet),
+      canEditNote: this.canEditCell(ri, ci) && !sheet.getCell(ri, ci)?.comment,
+    };
+  }
+
+  navigateNote(direction: -1 | 1): void {
+    const sheet = this.sheet();
+    const notes = this.noteLayer.notes(sheet, this.chartDataRevision).filter(({ ri }) => !sheet.isRowHidden(ri));
+    if (!notes.length) return;
+    const origin = this.noteCell();
+    const ordered = direction === 1 ? notes : notes.reverse();
+    const note = ordered.find(({ ri, ci }) => direction * (ri - origin.ri || ci - origin.ci) > 0) ?? ordered[0];
+    this.formulaBarCommit?.();
+    this.commitEdit("none");
+    this.noteEditor.hide();
+    this.noteTip.hide();
+    this.selection.set(note.ri, note.ci, sheet);
+    this.noteLayer.previewNote(sheet, note.ri, note.ci);
+    this.ensureVisible();
+    this.render();
+    this.emitUi();
+    this.focusCapture();
+  }
+
+  toggleCurrentNote(): void {
+    const { ri, ci } = this.noteCell();
+    if (!cellNoteText(this.sheet().getCell(ri, ci))) return;
+    this.noteTip.hide();
+    this.noteLayer.clearPreview();
+    this.noteLayer.toggleOne(this.sheet(), ri, ci);
+    this.render();
+    this.emitUi();
+  }
+
+  toggleAllNotes(): void {
+    this.noteTip.hide();
+    this.noteLayer.clearPreview();
+    this.noteLayer.toggleAll(this.sheet());
+    this.render();
+    this.emitUi();
   }
 
   hideNoteTip(): void {
@@ -1466,14 +1985,12 @@ export class Workspace implements EditHost {
     this.cellSelect.set(control.options, current);
     const box = sheet.cellBox(ri, ci);
     const screen = cellScreenXY(sheet, box.x, box.y, this.scroll.scrollLeft, this.scroll.scrollTop);
-    const rect = this.root.getBoundingClientRect();
-    this.cellSelect.show(rect.left + screen.x, rect.top + screen.y + box.height + 1, box.width);
+    const at = this.viewportPoint(screen.x, screen.y + box.height);
+    this.cellSelect.show(at.x, at.y + 1, box.width * this.zoomFactor());
   }
 
   controlHitAt(clientX: number, clientY: number): "dropdown" | "switch" | undefined {
-    const rect = this.scroll.getBoundingClientRect();
-    const x = clientX - rect.left;
-    const y = clientY - rect.top;
+    const { x, y } = this.pointerInGrid(clientX, clientY);
     const hit = this.hit.hit(this.sheet(), x, y, this.scrollX(), this.scrollY());
     if (hit?.kind !== "cell") {
       return undefined;
@@ -1615,18 +2132,19 @@ export class Workspace implements EditHost {
   }
 
   deleteSheet(index: number): boolean {
-    if (this.rejectLocked("structure")) {
+    if (!this.canChangeSheetTabs()) {
       return false;
     }
-    if (this.workbook.sheets.length <= 1) {
+    if (this.workbook.sheets.length <= 1 || !this.workbook.sheets[index]) {
       return false;
     }
+    this.formulaBarCommit?.();
     this.commitEdit("none");
+    const previous = this.sheet();
     this.workbook.deleteSheet(index);
-    this.selection.set(0, 0, this.sheet());
-    this.selectedImageId = undefined;
-    this.cancelPaintFormat(false);
-    this.afterChange();
+    this.engineInst.recalculate(this.sheet());
+    if (this.sheet() === previous) this.afterChange();
+    else this.restoreSheetView();
     return true;
   }
 
@@ -1635,7 +2153,7 @@ export class Workspace implements EditHost {
   }
 
   moveSheet(from: number, to: number): boolean {
-    if (this.rejectLocked("structure")) {
+    if (!this.canChangeSheetTabs()) {
       return false;
     }
     if (!this.workbook.moveSheet(from, to)) {
@@ -1650,8 +2168,13 @@ export class Workspace implements EditHost {
     const cell = this.sheet().getCell(this.selection.ri, this.selection.ci);
     const uniformMark = this.uniformSelectionMark();
     const origins = this.selectionMarkOrigins();
+    const note = this.noteCell();
     return {
       caption: this.caption,
+      pageLayout: this.sheet().pageLayout,
+      formulaBarVisible: this.formulaBarVisible,
+      recentFunctions: this.recentFunctions,
+      showFormulas: this.sheet().showFormulas,
       captionMeta: this.captionMeta,
       address: xy2expr(this.selection.ci, this.selection.ri),
       formula: this.formulaSession?.text ?? (this.editing ? this.editor.value : cellEditText(cell, style)),
@@ -1670,6 +2193,8 @@ export class Workspace implements EditHost {
       textwrap: !!style.textwrap,
       canUndo: this.history.canUndo(),
       canRedo: this.history.canRedo(),
+      hasSelectedChart: !!this.selectedChart() && this.canMutateStructure(),
+      hasClipboard: !!this.clipboard.payload,
       merged: !!this.sheet().merges.getFirstIncludes(this.selection.ri, this.selection.ci),
       sheetNames: this.workbook.sheets.map((item) => item.name),
       activeSheet: this.workbook.activeIndex,
@@ -1680,7 +2205,10 @@ export class Workspace implements EditHost {
       selectionShape: uniformMark?.shape,
       selectionVerdict: uniformMark?.verdict,
       selectionMarked: origins.some((item) => !isEmptyMark(this.sheet().getCellMark(item.ri, item.ci))),
-      selectionHasNote: !!cellNoteText(this.sheet().getCell(this.selection.ri, this.selection.ci)),
+      selectionHasNote: !!cellNoteText(this.sheet().getCell(note.ri, note.ci)),
+      canChangeSheetTabs: this.canChangeSheetTabs(),
+      structureProtected: this.workbook.structureProtected,
+      structurePasswordRequired: this.workbook.structurePasswordRequired,
       markCount: this.workbook.sheets.reduce((total, sheet) => total + sheet.listCellMarks().length, 0),
       templateLocked: this.isFillLocked(),
       templateMode: this.templateMode,
@@ -1718,9 +2246,9 @@ export class Workspace implements EditHost {
     this.scroll.scrollTop = Math.max(0, y);
   }
 
-  cellScreenRect(): { x: number; y: number; width: number; height: number } {
+  cellScreenRect(ri = this.selection.ri, ci = this.selection.ci): { x: number; y: number; width: number; height: number } {
     const sheet = this.sheet();
-    const box = sheet.cellBox(this.selection.ri, this.selection.ci);
+    const box = sheet.cellBox(ri, ci);
     const screen = cellScreenXY(sheet, box.x, box.y, this.scroll.scrollLeft, this.scroll.scrollTop);
     return {
       x: screen.x,
@@ -1728,6 +2256,12 @@ export class Workspace implements EditHost {
       width: box.width,
       height: box.height,
     };
+  }
+
+  private viewportPoint(x: number, y: number): { x: number; y: number } {
+    const rect = this.scroll.getBoundingClientRect();
+    const zoom = this.zoomFactor();
+    return { x: rect.left + x * zoom, y: rect.top + y * zoom };
   }
 
   placeCapture(): void {
@@ -1760,7 +2294,7 @@ export class Workspace implements EditHost {
     const wrapping = !!style.textwrap || hasExplicitBreak(this.editor.value);
     this.editor.classList.toggle("is-wrap", wrapping);
     this.editor.wrap = wrapping ? "soft" : "off";
-    const available = Math.max(rect.width, this.root.clientWidth - rect.x - 8);
+    const available = Math.max(rect.width, this.scroll.clientWidth - rect.x - 8);
     const textWidth = this.measureEditorTextWidth(this.editor.value);
     const lineHeight = Number.parseFloat(getComputedStyle(this.editor).lineHeight) || 16;
     const sized = {
@@ -1795,19 +2329,29 @@ export class Workspace implements EditHost {
     return max;
   }
 
-  private syncSizer(): void {
+  private contentExtent(axis: "height" | "width"): number {
     const sheet = this.sheet();
-    this.sizer.style.width = `${INDEX_WIDTH + sheet.contentWidth()}px`;
-    this.sizer.style.height = `${HEADER_HEIGHT + sheet.contentHeight()}px`;
+    const horizontal = axis === "width";
+    const gridSize = horizontal ? sheet.contentWidth() : sheet.contentHeight();
+    const farthest = sheet.charts.reduce((extent, { bounds }) =>
+      Math.max(extent, (horizontal ? bounds.x : bounds.y) + bounds[axis]), gridSize);
+    return farthest + (horizontal ? INDEX_WIDTH : HEADER_HEIGHT);
+  }
+
+  private scrollExtent(axis: "height" | "width"): number {
+    const clippedHeader = this.sheet().pageLayout.showHeadings ? 0 : axis === "width" ? INDEX_WIDTH : HEADER_HEIGHT;
+    return (this.contentExtent(axis) - clippedHeader) * this.zoomFactor();
+  }
+
+  private syncSizer(): void {
+    this.sizer.style.width = `${this.contentExtent("width")}px`;
+    this.sizer.style.height = `${this.contentExtent("height")}px`;
   }
 
   private onScroll = (): void => {
     this.filterMenu.hide();
     this.cellSelect.hide();
     this.noteTip.hide();
-    if (this.noteEditor.open) {
-      this.placeNoteEditor();
-    }
     if (this.editing) {
       this.placeEditor();
     }
@@ -1877,6 +2421,12 @@ export class Workspace implements EditHost {
       this.unmarkSelection();
     } else if (action === "unmark-sheet") {
       this.clearSheetMarks();
+    } else if (action === "cell-comment") {
+      const selected = this.commentSelection();
+      this.onRequestComment?.(selected.allowCreate);
+    } else if (action === "delete-cell-comment") {
+      const { ri, ci, thread } = this.commentSelection();
+      if (thread) this.updateComment(this.sheet(), ri, ci, thread);
     } else if (action === "edit-note") {
       this.editNote();
     } else if (action === "delete-note") {
@@ -1895,6 +2445,10 @@ export class Workspace implements EditHost {
 
 export interface FormatState {
   caption: string;
+  pageLayout?: PageLayout;
+  formulaBarVisible?: boolean;
+  recentFunctions?: readonly string[];
+  showFormulas?: boolean;
   captionMeta: Array<{ label: string; value: string }>;
   address: string;
   formula: string;
@@ -1913,6 +2467,8 @@ export interface FormatState {
   textwrap: boolean;
   canUndo: boolean;
   canRedo: boolean;
+  hasSelectedChart: boolean;
+  hasClipboard: boolean;
   merged: boolean;
   sheetNames: string[];
   activeSheet: number;
@@ -1924,6 +2480,9 @@ export interface FormatState {
   selectionVerdict?: CellVerdictMark;
   selectionMarked: boolean;
   selectionHasNote: boolean;
+  canChangeSheetTabs: boolean;
+  structureProtected: boolean;
+  structurePasswordRequired: boolean;
   markCount: number;
   templateLocked: boolean;
   templateMode: boolean;
@@ -1961,6 +2520,15 @@ function formatToPatch(action: FormatAction, current: CellStyle): CellStyle {
   if (action.type === "underline") {
     return { underline: !current.underline };
   }
+  if (action.type === "setUnderline") {
+    return { underline: action.value };
+  }
+  if (action.type === "indent") {
+    return { indent: Math.max(0, Math.min(15, (current.indent ?? 0) + action.value)) };
+  }
+  if (action.type === "rotation") {
+    return { rotation: action.value };
+  }
   if (action.type === "strike") {
     return { strike: !current.strike };
   }
@@ -1977,7 +2545,7 @@ function formatToPatch(action: FormatAction, current: CellStyle): CellStyle {
     return { color: action.value };
   }
   if (action.type === "bgcolor") {
-    return { bgcolor: action.value === "none" ? "#ffffff" : action.value };
+    return { bgcolor: action.value === "none" ? undefined : action.value };
   }
   if (action.type === "fontFamily") {
     return { font: { name: action.value } };

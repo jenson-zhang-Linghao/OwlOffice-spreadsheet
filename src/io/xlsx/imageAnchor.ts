@@ -109,7 +109,7 @@ function offsetToIndex(sizeAt: (index: number) => number, len: number, offset: n
   return { index: Math.max(0, len - 1), frac: 1 };
 }
 
-function imageToDataUrl(image: ExcelJS.Image | undefined): string | undefined {
+export function imageToDataUrl(image: ExcelJS.Image | undefined): string | undefined {
   if (!image) {
     return undefined;
   }
@@ -137,7 +137,7 @@ function bufferToBase64(data: Buffer | ArrayBuffer | Uint8Array): string {
   return btoa(binary);
 }
 
-function extensionFromUrl(url: string): "png" | "jpeg" | "gif" {
+export function extensionFromUrl(url: string): "png" | "jpeg" | "gif" {
   if (/image\/jpe?g/i.test(url)) {
     return "jpeg";
   }

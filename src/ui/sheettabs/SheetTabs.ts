@@ -1,5 +1,7 @@
 import { placeContextMenu } from "../contextmenu/placeMenu";
+import { ribbonOutline } from "../ribbon/RibbonIcons";
 import type { Workspace } from "../workspace/Workspace";
+import { SheetPicker } from "./SheetPicker";
 
 export function dropSheetIndex(from: number, over: number, after: boolean): number {
   let to = after ? over + 1 : over;
@@ -16,6 +18,10 @@ export class SheetTabs {
   private readonly prevBtn: HTMLButtonElement;
   private readonly nextBtn: HTMLButtonElement;
   private readonly addBtn: HTMLButtonElement;
+  private readonly picker: SheetPicker;
+  private names: string[] = [];
+  private activeIndex = -1;
+  private editable = false;
   private menuIndex = -1;
   private dragFrom = -1;
 
@@ -26,32 +32,48 @@ export class SheetTabs {
     nav.className = "ho-sheet-tab-nav";
     this.prevBtn = createTabArrow("scroll-left", "向左滚动页签", true);
     this.nextBtn = createTabArrow("scroll-right", "向右滚动页签", false);
-    nav.append(this.prevBtn, this.nextBtn);
+    const pickerButton = document.createElement("button");
+    pickerButton.type = "button";
+    pickerButton.className = "ho-sheet-tab-arrow ho-sheet-picker-toggle";
+    pickerButton.dataset.act = "list";
+    pickerButton.title = "查找和切换工作表";
+    pickerButton.setAttribute("aria-label", pickerButton.title);
+    pickerButton.setAttribute("aria-expanded", "false");
+    pickerButton.innerHTML = ribbonOutline('<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h8"/>');
+    nav.append(this.prevBtn, this.nextBtn, pickerButton);
     this.list = document.createElement("div");
     this.list.className = "ho-sheet-tab-list";
+    this.list.setAttribute("role", "tablist");
+    this.list.setAttribute("aria-label", "工作表");
     this.addBtn = document.createElement("button");
     this.addBtn.type = "button";
     this.addBtn.className = "ho-sheet-tab-add";
     this.addBtn.dataset.act = "add";
     this.addBtn.title = "新增工作表";
-    this.addBtn.textContent = "+";
+    this.addBtn.setAttribute("aria-label", this.addBtn.title);
+    this.addBtn.innerHTML = ribbonOutline('<path d="M12 5v14M5 12h14"/>');
     host.replaceChildren(nav, this.list, this.addBtn);
+    this.picker = new SheetPicker(pickerButton, () => this.workspace.workbook, (index) => this.activateTab(index));
 
     this.menu = document.createElement("div");
-    this.menu.className = "ho-sheet-contextmenu";
+    this.menu.className = "ho-sheet-contextmenu ho-sheet-tab-menu";
+    this.menu.setAttribute("role", "menu");
     this.menu.hidden = true;
     this.menu.innerHTML = `
-      <button type="button" data-act="rename">重命名</button>
-      <button type="button" data-act="move-left">左移</button>
-      <button type="button" data-act="move-right">右移</button>
-      <div class="ho-sheet-contextmenu-split"></div>
-      <button type="button" data-act="delete">删除</button>
+      <div class="ho-sheet-tab-menu-name" role="presentation" aria-hidden="true"></div>
+      ${menuButton("new-sheet", "新增工作表", '<path d="M13 4H5v16h9m2-12v8m-4-4h8M8 8h2m-2 4h1"/>')}
+      ${menuButton("rename", "重命名", '<path d="m5 16 11-11 3 3L8 19H5zm9-9 3 3"/>', "F2")}
+      <div class="ho-sheet-contextmenu-split" role="separator"></div>
+      ${menuButton("move-left", "向左移动", '<path d="M6 12h13m-9-4-4 4 4 4M3 6v12"/>')}
+      ${menuButton("move-right", "向右移动", '<path d="M5 12h13m-4-4 4 4-4 4m7-10v12"/>')}
+      <div class="ho-sheet-contextmenu-split" role="separator"></div>
+      ${menuButton("delete", "删除工作表", '<path d="M4 7h16M7 7l1 13h8l1-13M9 7V4h6v3m-5 3v7m4-7v7"/>')}
     `;
-    this.menu.addEventListener("mousedown", (event) => event.preventDefault());
     this.menu.addEventListener("click", this.onMenuClick);
     host.addEventListener("click", this.onClick);
     host.addEventListener("dblclick", this.onDbl);
     host.addEventListener("contextmenu", this.onContextMenu);
+    host.addEventListener("keydown", this.onTabKey);
     this.list.addEventListener("dragstart", this.onDragStart);
     this.list.addEventListener("dragover", this.onDragOver);
     this.list.addEventListener("dragleave", this.onDragLeave);
@@ -65,14 +87,23 @@ export class SheetTabs {
   }
 
   sync(): void {
+    const book = this.workspace.workbook;
+    const names = book.sheets.map(({ name }) => name);
+    const editable = this.workspace.canChangeSheetTabs();
+    if (book.activeIndex === this.activeIndex && editable === this.editable &&
+      names.length === this.names.length && names.every((name, index) => name === this.names[index])) return;
     this.hideMenu();
-    const state = this.workspace.formatState();
-    this.renderTabs(state.sheetNames, state.activeSheet);
+    this.names = names;
+    this.activeIndex = book.activeIndex;
+    this.editable = editable;
+    this.addBtn.disabled = !editable;
+    this.renderTabs(names, this.activeIndex);
+    this.picker.sync();
   }
 
   private renderTabs(names: string[], activeSheet: number): void {
     const buttons = Array.from(this.list.querySelectorAll<HTMLButtonElement>(":scope > .ho-sheet-tab"));
-    const canDrag = names.length > 1;
+    const canDrag = this.editable && names.length > 1;
     names.forEach((name, i) => {
       const btn = buttons[i] ?? this.createTabButton();
       if (!buttons[i]) {
@@ -82,6 +113,8 @@ export class SheetTabs {
       btn.draggable = canDrag;
       btn.title = name;
       btn.classList.toggle("is-on", i === activeSheet);
+      btn.setAttribute("aria-selected", String(i === activeSheet));
+      btn.tabIndex = i === activeSheet ? 0 : -1;
       if (btn.textContent !== name) {
         btn.textContent = name;
       }
@@ -99,6 +132,7 @@ export class SheetTabs {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "ho-sheet-tab";
+    btn.setAttribute("role", "tab");
     return btn;
   }
 
@@ -111,6 +145,10 @@ export class SheetTabs {
       this.workspace.addSheet();
       return;
     }
+    if (target.dataset.act === "list") {
+      this.picker.toggle();
+      return;
+    }
     if (target.dataset.act === "scroll-left") {
       this.scrollTabs(-1);
       return;
@@ -121,12 +159,16 @@ export class SheetTabs {
     }
     if (target.dataset.sheet) {
       this.workspace.switchSheet(Number(target.dataset.sheet));
+      if (event.detail > 0) {
+        target.blur();
+        this.workspace.focusCapture();
+      }
     }
   };
 
   private onDbl = (event: MouseEvent): void => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-sheet]");
-    if (!button) {
+    if (!button || !this.editable) {
       return;
     }
     event.preventDefault();
@@ -140,9 +182,33 @@ export class SheetTabs {
     }
     event.preventDefault();
     const index = Number(button.dataset.sheet);
-    this.workspace.switchSheet(index);
-    this.showMenu(index, event.clientX, event.clientY);
+    this.showMenu(index, event.clientX, button.getBoundingClientRect().top - 4);
   };
+
+  private onTabKey = (event: KeyboardEvent): void => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-sheet]");
+    if (!button || event.altKey || event.ctrlKey || event.metaKey) return;
+    const index = Number(button.dataset.sheet);
+    let next = index;
+    if (event.key === "ArrowLeft") next = Math.max(0, index - 1);
+    else if (event.key === "ArrowRight") next = Math.min(this.names.length - 1, index + 1);
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = this.names.length - 1;
+    else if (event.key === "F2" && !event.shiftKey) {
+      if (this.editable) this.requestRename(index);
+    } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+      const rect = button.getBoundingClientRect();
+      this.showMenu(index, rect.left, rect.top - 4);
+    } else return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (next !== index) this.activateTab(next);
+  };
+
+  private activateTab(index: number): void {
+    this.workspace.switchSheet(index);
+    this.list.querySelector<HTMLButtonElement>(`[data-sheet="${index}"]`)?.focus({ preventScroll: true });
+  }
 
   private onMenuClick = (event: MouseEvent): void => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-act]");
@@ -152,6 +218,10 @@ export class SheetTabs {
     const index = this.menuIndex;
     this.hideMenu();
     if (index < 0) {
+      return;
+    }
+    if (button.dataset.act === "new-sheet") {
+      this.workspace.addSheet();
       return;
     }
     if (button.dataset.act === "rename") {
@@ -179,7 +249,7 @@ export class SheetTabs {
 
   private onDragStart = (event: DragEvent): void => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-sheet]");
-    if (!button || this.workspace.workbook.sheets.length <= 1) {
+    if (!button?.draggable) {
       event.preventDefault();
       return;
     }
@@ -190,7 +260,6 @@ export class SheetTabs {
     if (event.dataTransfer) {
       event.dataTransfer.effectAllowed = "move";
     }
-    this.workspace.switchSheet(index);
   };
 
   private onDragOver = (event: DragEvent): void => {
@@ -292,28 +361,55 @@ export class SheetTabs {
   }
 
   private showMenu(index: number, x: number, y: number): void {
+    if (this.workspace.isFillLocked()) return;
     this.menuIndex = index;
+    const name = this.names[index];
+    this.menu.setAttribute("aria-label", `工作表 ${name}`);
+    this.menu.querySelector(".ho-sheet-tab-menu-name")!.textContent = name;
     const count = this.workspace.workbook.sheets.length;
-    const deleteBtn = this.menu.querySelector<HTMLButtonElement>('[data-act="delete"]');
-    const leftBtn = this.menu.querySelector<HTMLButtonElement>('[data-act="move-left"]');
-    const rightBtn = this.menu.querySelector<HTMLButtonElement>('[data-act="move-right"]');
-    if (deleteBtn) {
-      deleteBtn.disabled = count <= 1;
-    }
-    if (leftBtn) {
-      leftBtn.disabled = index <= 0;
-    }
-    if (rightBtn) {
-      rightBtn.disabled = index < 0 || index >= count - 1;
-    }
+    const disabled = !this.editable;
+    const setDisabled = (action: string, value: boolean) => {
+      this.menu.querySelector<HTMLButtonElement>(`[data-act="${action}"]`)!.disabled = value;
+    };
+    setDisabled("new-sheet", disabled);
+    setDisabled("rename", disabled);
+    setDisabled("delete", disabled || count <= 1);
+    setDisabled("move-left", disabled || index <= 0);
+    setDisabled("move-right", disabled || index >= count - 1);
     placeContextMenu(this.menu, x, y);
+    this.menu.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+    document.addEventListener("keydown", this.onMenuKey, true);
   }
 
   private hideMenu(): void {
     this.menuIndex = -1;
     this.menu.hidden = true;
     this.menu.remove();
+    document.removeEventListener("keydown", this.onMenuKey, true);
   }
+
+  private onMenuKey = (event: KeyboardEvent): void => {
+    if (event.key === "Escape" || event.key === "Tab") {
+      const index = this.menuIndex;
+      this.hideMenu();
+      this.list.querySelector<HTMLButtonElement>(`[data-sheet="${index}"]`)?.focus({ preventScroll: true });
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const items = [...this.menu.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+    if (!items.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const focused = items.indexOf(document.activeElement as HTMLButtonElement);
+    const step = event.key === "ArrowUp" ? -1 : 1;
+    const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+      : (focused + step + items.length) % items.length;
+    items[next].focus({ preventScroll: true });
+  };
 
   private requestRename(index: number): void {
     const current = this.workspace.workbook.sheets[index]?.name ?? "";
@@ -332,6 +428,12 @@ export class SheetTabs {
     }
     this.workspace.deleteSheet(index);
   }
+}
+
+function menuButton(action: string, label: string, icon: string, shortcut?: string): string {
+  return `<button type="button" role="menuitem" tabindex="-1" data-act="${action}">
+    ${ribbonOutline(icon)}<span>${label}</span>${shortcut ? `<kbd>${shortcut}</kbd>` : ""}
+  </button>`;
 }
 
 function createTabArrow(act: "scroll-left" | "scroll-right", title: string, left: boolean): HTMLButtonElement {

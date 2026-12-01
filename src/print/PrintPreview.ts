@@ -1,17 +1,19 @@
+import type { PageLayoutPatch } from "../model/PageLayout";
 import type { Sheet } from "../model/Sheet";
 import { Draw } from "../render/Draw";
 import { paginateSheet } from "./PrintPaginator";
 import { PrintPainter } from "./PrintPainter";
-import { PAPER_NAMES, PRINT_SCALES, type Orientation, type PaperName, PrintSetup } from "./PrintSetup";
+import { MAX_PRINT_PAGES, PAPER_NAMES, type Orientation, type PaperName, PrintSetup } from "./PrintSetup";
 
 export class PrintPreview {
   readonly el: HTMLElement;
-  readonly setup = new PrintSetup();
+  private setup = new PrintSetup();
   private readonly painter = new PrintPainter();
   private readonly pagesEl: HTMLElement;
   private readonly countEl: HTMLElement;
   private canvases: HTMLCanvasElement[] = [];
   private sheet: Sheet | undefined;
+  private onSetupChange?: (patch: PageLayoutPatch) => void;
 
   constructor() {
     this.el = document.createElement("div");
@@ -38,15 +40,18 @@ export class PrintPreview {
               <option value="portrait">纵向</option>
             </select>
           </label>
-          <label>上下边距
-            <input data-print-field="marginY" type="number" min="0" max="200" step="1" />
+          <label>缩放百分比
+            <input data-print-field="scale" type="number" min="10" max="400" step="1" />
           </label>
-          <label>左右边距
-            <input data-print-field="marginX" type="number" min="0" max="200" step="1" />
+          <label>适合页宽（0 为自动）
+            <input data-print-field="fitWidth" type="number" min="0" max="99" step="1" />
           </label>
-          <label>缩放
-            <select data-print-field="scale">${PRINT_SCALES.map((scale) => `<option value="${scale}">${Math.round(scale * 100)}%</option>`).join("")}</select>
+          <label>适合页高（0 为自动）
+            <input data-print-field="fitHeight" type="number" min="0" max="99" step="1" />
           </label>
+          <label class="ho-sheet-print-check"><input data-print-field="printGridLines" type="checkbox" /> 打印网格线</label>
+          <label class="ho-sheet-print-check"><input data-print-field="printHeadings" type="checkbox" /> 打印行号和列标</label>
+          <p data-print-area></p>
         </form>
       </div>
     `;
@@ -62,16 +67,31 @@ export class PrintPreview {
     return !this.el.hidden;
   }
 
-  open(sheet: Sheet): void {
+  open(sheet: Sheet, onSetupChange?: (patch: PageLayoutPatch) => void): void {
     this.sheet = sheet;
+    this.onSetupChange = onSetupChange;
     this.el.hidden = false;
     document.body.append(this.el);
+    this.refresh();
+  }
+
+  refresh(): void {
+    if (!this.sheet || !this.isOpen()) return;
+    this.setup = new PrintSetup(this.sheet.pageLayout);
+    this.syncForm();
     this.render();
+  }
+
+  destroy(): void {
+    this.close();
+    window.removeEventListener("keydown", this.onKey);
   }
 
   close(): void {
     this.el.hidden = true;
     this.el.remove();
+    this.sheet = undefined;
+    this.onSetupChange = undefined;
     this.canvases = [];
     this.pagesEl.replaceChildren();
   }
@@ -98,7 +118,7 @@ export class PrintPreview {
     }
     doc.title = "打印";
     doc.head.innerHTML = `<style>
-      @page { size: ${setup.name} ${setup.orientation}; margin: 0; }
+      @page { size: ${setup.cssWidth}px ${setup.cssHeight}px; margin: 0; }
       html, body { margin: 0; }
       img { display: block; width: ${setup.cssWidth}px; height: ${setup.cssHeight}px; page-break-after: always; }
       img:last-child { page-break-after: auto; }
@@ -111,12 +131,7 @@ export class PrintPreview {
       doc.body.append(img);
       return img;
     });
-    const last = images[images.length - 1];
-    if (!last) {
-      win.print();
-      return;
-    }
-    last.onload = () => win.print();
+    void Promise.allSettled(images.map((image) => image.decode())).then(() => win.print());
   }
 
   private render(): void {
@@ -124,7 +139,8 @@ export class PrintPreview {
       return;
     }
     const pages = paginateSheet(this.sheet, this.setup);
-    this.countEl.textContent = `共 ${pages.length} 页`;
+    const scale = Math.round((pages[0]?.scale ?? this.setup.scale) * 100);
+    this.countEl.textContent = `${pages.length === MAX_PRINT_PAGES ? "最多 " : "共 "}${pages.length} 页 · ${scale}%`;
     this.pagesEl.replaceChildren();
     this.canvases = [];
     for (const page of pages) {
@@ -143,9 +159,16 @@ export class PrintPreview {
   private syncForm(): void {
     this.field<HTMLSelectElement>("name").value = this.setup.name;
     this.field<HTMLSelectElement>("orientation").value = this.setup.orientation;
-    this.field<HTMLInputElement>("marginX").value = String(this.setup.marginX);
-    this.field<HTMLInputElement>("marginY").value = String(this.setup.marginY);
-    this.field<HTMLSelectElement>("scale").value = String(this.setup.scale);
+    const { layout } = this.setup;
+    const scale = this.field<HTMLInputElement>("scale");
+    scale.value = String(Math.round(layout.scale * 100));
+    scale.disabled = layout.fitWidth > 0 || layout.fitHeight > 0;
+    this.field<HTMLInputElement>("fitWidth").value = String(layout.fitWidth);
+    this.field<HTMLInputElement>("fitHeight").value = String(layout.fitHeight);
+    this.field<HTMLInputElement>("printGridLines").checked = layout.printGridLines;
+    this.field<HTMLInputElement>("printHeadings").checked = layout.printHeadings;
+    this.el.querySelector("[data-print-area]")!.textContent =
+      layout.printAreas.length ? `打印区域 ${layout.printAreas.join("、")}` : "打印区域 使用范围";
   }
 
   private field<T extends HTMLElement>(name: string): T {
@@ -175,17 +198,25 @@ export class PrintPreview {
       return;
     }
     const key = field.dataset.printField;
+    let patch: PageLayoutPatch;
     if (key === "name") {
-      this.setup.name = field.value as PaperName;
+      patch = { paper: field.value as PaperName };
     } else if (key === "orientation") {
-      this.setup.orientation = field.value as Orientation;
-    } else if (key === "marginX") {
-      this.setup.marginX = Math.max(0, Number(field.value) || 0);
-    } else if (key === "marginY") {
-      this.setup.marginY = Math.max(0, Number(field.value) || 0);
+      patch = { orientation: field.value as Orientation };
     } else if (key === "scale") {
-      this.setup.scale = Number(field.value) || 1;
+      patch = { scale: (Number(field.value) || 100) / 100, fitWidth: 0, fitHeight: 0 };
+    } else if (key === "fitWidth" || key === "fitHeight") {
+      patch = { [key]: Number(field.value) || 0 };
+    } else if (key === "printGridLines" || key === "printHeadings") {
+      patch = { [key]: (field as HTMLInputElement).checked };
+    } else {
+      return;
     }
-    this.render();
+    if (this.onSetupChange) this.onSetupChange(patch);
+    else if (this.sheet) {
+      this.setup = new PrintSetup({ ...this.setup.layout, ...patch });
+      this.syncForm();
+      this.render();
+    }
   };
 }

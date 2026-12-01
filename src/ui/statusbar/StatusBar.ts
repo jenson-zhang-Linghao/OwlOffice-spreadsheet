@@ -1,11 +1,25 @@
+import { xy2expr } from "../../shared/alphabet";
+import { MAX_SHEET_ZOOM, MIN_SHEET_ZOOM } from "../../shared/sheetZoom";
+import { placeContextMenu } from "../contextmenu/placeMenu";
+import { ribbonOutline } from "../ribbon/RibbonIcons";
 import type { Workspace } from "../workspace/Workspace";
-import { formatSelectionStats, selectionStatsForRanges } from "./selectionStats";
+import { openZoomDialog } from "../workspace/ZoomDialog";
+import { formatStatNumber, SELECTION_METRICS, selectionStatsForRanges } from "./selectionStats";
 
 export class StatusBar {
   readonly el: HTMLElement;
   private readonly modeEl: HTMLElement;
   private readonly rangeEl: HTMLElement;
-  private readonly statsEl: HTMLElement;
+  private readonly saveEl: HTMLElement;
+  private readonly feedbackEl: HTMLElement;
+  private readonly settings: HTMLButtonElement;
+  private readonly menu: HTMLElement;
+  private readonly metrics: HTMLButtonElement[];
+  private readonly zoomSlider: HTMLInputElement;
+  private readonly zoomOut: HTMLButtonElement;
+  private readonly zoomIn: HTMLButtonElement;
+  private readonly zoomLevel: HTMLButtonElement;
+  private feedbackTimer = 0;
 
   constructor(host: HTMLElement, private readonly workspace: Workspace) {
     this.el = host;
@@ -13,93 +27,154 @@ export class StatusBar {
     host.innerHTML = `
       <div class="ho-sheet-statusbar-left">
         <span data-status-mode>就绪</span>
-        <span class="ho-sheet-save-status" data-save-status></span>
         <span data-status-range></span>
+        <span class="ho-sheet-save-status" data-save-status role="status"></span>
+        <span class="ho-sheet-status-feedback" role="status"></span>
       </div>
-      <div class="ho-sheet-statusbar-right" data-status-stats></div>
+      <div class="ho-sheet-statusbar-right">
+        <div class="ho-sheet-statusbar-stats" data-status-stats>
+          ${SELECTION_METRICS.map(({ id }) => `<button type="button" class="ho-sheet-statusbar-stat" data-stat="${id}" hidden></button>`).join("")}
+        </div>
+        <button type="button" class="ho-sheet-status-settings" title="状态栏统计设置" aria-label="状态栏统计设置" aria-expanded="false">
+          ${ribbonOutline('<path d="M4.5 7h15m-15 5h15m-15 5h15M8 5v4m8 1v4m-6 1v4"/>')}
+        </button>
+        <div class="ho-sheet-status-zoom" role="group" aria-label="工作表缩放">
+          <button type="button" data-zoom-out title="缩小工作表" aria-label="缩小工作表">
+            ${ribbonOutline('<path d="M5 12h14"/>')}
+          </button>
+          <input type="range" min="${MIN_SHEET_ZOOM}" max="${MAX_SHEET_ZOOM}" step="1" aria-label="工作表缩放比例" data-zoom-slider>
+          <button type="button" data-zoom-in title="放大工作表" aria-label="放大工作表">
+            ${ribbonOutline('<path d="M5 12h14m-7-7v14"/>')}
+          </button>
+          <button type="button" data-zoom-level title="打开缩放对话框"></button>
+        </div>
+      </div>
     `;
     this.modeEl = host.querySelector("[data-status-mode]")!;
     this.rangeEl = host.querySelector("[data-status-range]")!;
-    this.statsEl = host.querySelector("[data-status-stats]")!;
+    this.saveEl = host.querySelector("[data-save-status]")!;
+    this.feedbackEl = host.querySelector(".ho-sheet-status-feedback")!;
+    this.settings = host.querySelector(".ho-sheet-status-settings")!;
+    this.metrics = [...host.querySelectorAll<HTMLButtonElement>("[data-stat]")];
+    this.zoomSlider = host.querySelector("[data-zoom-slider]")!;
+    this.zoomOut = host.querySelector("[data-zoom-out]")!;
+    this.zoomIn = host.querySelector("[data-zoom-in]")!;
+    this.zoomLevel = host.querySelector("[data-zoom-level]")!;
+    this.menu = document.createElement("section");
+    this.menu.className = "ho-sheet-contextmenu ho-sheet-status-options";
+    this.menu.setAttribute("aria-label", "状态栏统计设置");
+    this.menu.innerHTML = SELECTION_METRICS.map(({ label, visible }) =>
+      `<label><input type="checkbox"${visible ? " checked" : ""}> ${label}</label>`).join("");
+    this.menu.addEventListener("change", () => this.sync());
+    this.settings.addEventListener("click", this.toggleSettings);
+    host.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      this.openSettings(event.clientX, event.clientY);
+    });
+    for (const button of this.metrics) button.addEventListener("click", () => void this.copyValue(button));
+    this.zoomSlider.addEventListener("input", () => workspace.setSheetZoom(this.zoomSlider.valueAsNumber));
+    this.zoomOut.addEventListener("click", () => workspace.setSheetZoom(workspace.sheet().viewZoom - 10));
+    this.zoomIn.addEventListener("click", () => workspace.setSheetZoom(workspace.sheet().viewZoom + 10));
+    this.zoomLevel.addEventListener("click", () => openZoomDialog(workspace));
     this.sync();
   }
 
+  setSaveStatus(message: string, failed = false): void {
+    this.saveEl.textContent = message;
+    this.saveEl.classList.toggle("is-dirty", failed);
+  }
+
   sync(): void {
-    const locked = this.workspace.isFillLocked() && !this.workspace.canEditCell();
-    const fillEditable = this.workspace.isFillLocked() && this.workspace.canEditCell();
-    this.modeEl.textContent = statusMode(this.workspace);
+    const ws = this.workspace;
+    const sheet = ws.sheet();
+    const zoom = sheet.viewZoom;
+    this.zoomSlider.value = String(zoom);
+    this.zoomSlider.setAttribute("aria-valuetext", `${zoom}%`);
+    this.zoomLevel.textContent = `${zoom}%`;
+    this.zoomLevel.setAttribute("aria-label", `${zoom}%，打开缩放对话框`);
+    this.zoomOut.disabled = zoom <= MIN_SHEET_ZOOM;
+    this.zoomIn.disabled = zoom >= MAX_SHEET_ZOOM;
+    const { ri, ci } = ws.selection;
+    const fillLocked = ws.isFillLocked();
+    const locked = fillLocked && !ws.canEditCell();
+    const editable = (fillLocked || ws.editControlEnabled()) && sheet.hasEditable(ri, ci);
+    const control = editable ? sheet.getCellControl(ri, ci)?.kind : undefined;
+    this.modeEl.textContent = ws.formulaSession?.mode === "point" ? "输入"
+      : ws.editing || ws.formulaSession ? "编辑"
+        : locked ? "模版锁定"
+          : control === "dropdown" ? "下拉"
+            : control === "switch" ? "开关" : editable ? "可编辑" : "就绪";
     this.modeEl.classList.toggle("is-locked", locked);
-    this.modeEl.classList.toggle("is-editable", fillEditable);
-    this.modeEl.title = locked
-      ? "此格由模版锁定，不可修改"
-      : fillEditable
-        ? controlHint(this.workspace)
-        : "";
-    const ranges = this.workspace.selection.ranges();
-    this.rangeEl.textContent = ranges.length > 1 || ranges[0]?.multiple()
-      ? ranges.map((range) => range.toString()).join(",")
-      : "";
-    const parts = formatSelectionStats(selectionStatsForRanges(this.workspace.sheet(), ranges));
-    this.statsEl.replaceChildren(
-      ...parts.map((text, index) => {
-        const item = document.createElement("span");
-        item.className = "ho-sheet-statusbar-stat";
-        item.textContent = text;
-        if (index > 0) {
-          item.classList.add("is-split");
-        }
-        return item;
-      }),
-    );
+    this.modeEl.classList.toggle("is-editable", editable);
+    this.modeEl.title = locked ? "此格由模版锁定，不可修改" : "";
+    const ranges = ws.selection.ranges();
+    const first = ranges[0];
+    const address = first.multiple() ? first.toString() : xy2expr(ci, ri);
+    this.rangeEl.textContent = ranges.length > 1 ? `${address} · ${ranges.length} 个区域` : address;
+    this.rangeEl.title = ranges.map((range) => range.toString()).join("、");
+    const stats = selectionStatsForRanges(sheet, ranges);
+    const fields = this.menu.querySelectorAll<HTMLInputElement>("input");
+    SELECTION_METRICS.forEach(({ label, value }, index) => {
+      const button = this.metrics[index];
+      const numeric = value(stats);
+      button.hidden = !fields[index].checked || numeric === undefined || !Number.isFinite(numeric);
+      if (button.hidden || numeric === undefined) return;
+      const formatted = formatStatNumber(numeric);
+      const text = `${label} ${formatted}`;
+      if (button.textContent !== text) button.textContent = text;
+      button.dataset.value = String(numeric);
+      button.title = `复制${label} ${formatted}`;
+    });
   }
-}
 
-function statusMode(workspace: Workspace): string {
-  if (workspace.formulaSession?.mode === "point") {
-    return "输入";
-  }
-  if (workspace.editing || workspace.formulaSession) {
-    return "编辑";
-  }
-  if (workspace.editControlEnabled()) {
-    const control = workspace.formatState().cellControl;
-    if (control === "dropdown") {
-      return "下拉";
+  private toggleSettings = (): void => {
+    if (this.menu.isConnected) {
+      this.closeSettings();
+      return;
     }
-    if (control === "switch") {
-      return "开关";
-    }
-    if (workspace.sheet().hasEditable(workspace.selection.ri, workspace.selection.ci)) {
-      return "可编辑";
-    }
-    return "就绪";
-  }
-  if (workspace.templateMode) {
-    return "就绪";
-  }
-  if (workspace.isFillLocked()) {
-    if (!workspace.canEditCell()) {
-      return "模版锁定，不可编辑";
-    }
-    const control = workspace.formatState().cellControl;
-    if (control === "dropdown") {
-      return "下拉";
-    }
-    if (control === "switch") {
-      return "开关";
-    }
-    return "可编辑";
-  }
-  return "就绪";
-}
+    const rect = this.settings.getBoundingClientRect();
+    this.openSettings(rect.right, rect.top - 4);
+  };
 
-function controlHint(workspace: Workspace): string {
-  const control = workspace.formatState().cellControl;
-  if (control === "dropdown") {
-    return "此格为下拉列表，点右侧箭头选择";
+  private openSettings(x: number, y: number): void {
+    this.settings.setAttribute("aria-expanded", "true");
+    placeContextMenu(this.menu, x, y);
+    this.menu.querySelector("input")?.focus({ preventScroll: true });
+    document.addEventListener("pointerdown", this.onPointerDown);
+    document.addEventListener("keydown", this.onKeyDown, true);
   }
-  if (control === "switch") {
-    return "此格为开关，点击切换";
+
+  private closeSettings(): void {
+    this.menu.remove();
+    this.settings.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", this.onPointerDown);
+    document.removeEventListener("keydown", this.onKeyDown, true);
   }
-  return "此格已标记为可编辑";
+
+  private onPointerDown = (event: PointerEvent): void => {
+    if (event.target instanceof Node && !this.menu.contains(event.target) && !this.settings.contains(event.target)) {
+      this.closeSettings();
+    }
+  };
+
+  private onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.closeSettings();
+    this.settings.focus({ preventScroll: true });
+  };
+
+  private async copyValue(button: HTMLButtonElement): Promise<void> {
+    const value = button.dataset.value;
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      this.feedbackEl.textContent = "已复制";
+    } catch {
+      this.feedbackEl.textContent = "复制失败";
+    }
+    window.clearTimeout(this.feedbackTimer);
+    this.feedbackTimer = window.setTimeout(() => { this.feedbackEl.textContent = ""; }, 1800);
+  }
 }

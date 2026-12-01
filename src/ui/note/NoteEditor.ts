@@ -12,8 +12,8 @@ export class NoteEditor {
     this.el.className = "ho-sheet-note-editor";
     this.el.hidden = true;
     this.el.innerHTML = `
-      <div class="ho-sheet-note-editor-title">单元格备注</div>
-      <textarea class="ho-sheet-note-editor-text" rows="5" spellcheck="false" placeholder="输入备注"></textarea>
+      <div class="ho-sheet-note-editor-title">单元格注释</div>
+      <textarea class="ho-sheet-note-editor-text" rows="5" spellcheck="false" placeholder="输入注释"></textarea>
       <div class="ho-sheet-note-editor-actions">
         <button type="button" data-act="delete">删除</button>
         <span class="ho-sheet-note-editor-spacer"></span>
@@ -32,13 +32,18 @@ export class NoteEditor {
     return !this.el.hidden;
   }
 
+  get anchor(): { ri: number; ci: number } | undefined {
+    return this.open ? { ri: this.ri, ci: this.ci } : undefined;
+  }
+
   show(ri: number, ci: number, text: string, left: number, top: number): void {
     this.ri = ri;
     this.ci = ci;
     this.textarea.value = text;
-    this.move(left, top);
+    this.el.querySelector<HTMLButtonElement>("[data-act=delete]")!.hidden = !text;
     this.el.hidden = false;
     document.body.append(this.el);
+    this.move(left, top);
     this.ignoreOutside = true;
     window.setTimeout(() => {
       this.ignoreOutside = false;
@@ -48,8 +53,8 @@ export class NoteEditor {
   }
 
   move(left: number, top: number): void {
-    this.el.style.left = `${left}px`;
-    this.el.style.top = `${top}px`;
+    this.el.style.left = `${Math.max(4, Math.min(left, window.innerWidth - this.el.offsetWidth - 4))}px`;
+    this.el.style.top = `${Math.max(4, Math.min(top, window.innerHeight - this.el.offsetHeight - 4))}px`;
   }
 
   hide(): void {

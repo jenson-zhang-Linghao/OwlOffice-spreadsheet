@@ -67,9 +67,10 @@ export function writeParsedInput(sheet: Sheet, ri: number, ci: number, parsed: P
       cell.style = sheet.addStyle({ ...raw, textwrap: true });
     }
     sheet.growRowsToFit(CellRange.cell(ri, ci));
-  } else if (sheet.getCellStyle(ri, ci).textwrap) {
-    sheet.growRowsToFit(CellRange.cell(ri, ci));
+    return;
   }
+  const style = sheet.getCellStyle(ri, ci);
+  if (style.textwrap || style.rotation) sheet.growRowsToFit(CellRange.cell(ri, ci));
 }
 
 export function syncLiteralValue(cell: Cell, numFmt?: string): void {

@@ -1,14 +1,23 @@
 import { FormulaBar } from "./ui/formulabar/FormulaBar";
+import { CommentsPane } from "./ui/review/CommentsPane";
+import { openWorkbookStatistics, protectWorkbookStructure } from "./ui/review/ReviewDialogs";
 import { Ribbon } from "./ui/ribbon/Ribbon";
 import { SheetTabs } from "./ui/sheettabs/SheetTabs";
 import { StatusBar } from "./ui/statusbar/StatusBar";
+import { PageLayoutCommands } from "./ui/layout/PageLayoutCommands";
+import { openFunctionDialog } from "./ui/workspace/FunctionDialog";
+import { HomeCommands } from "./ui/workspace/HomeCommands";
 import { Workspace } from "./ui/workspace/Workspace";
+import { openZoomDialog } from "./ui/workspace/ZoomDialog";
 import { validateSheetName } from "./model/Workbook";
+import { DEFAULT_SHEET_ZOOM } from "./shared/sheetZoom";
 import "./styles/workspace.css";
 import "./styles/ribbon.css";
+import "./styles/chart.css";
 import "./styles/contextmenu.css";
 import "./styles/filter.css";
 import "./styles/note.css";
+import "./styles/comments.css";
 import "./styles/control.css";
 import "./styles/print.css";
 import "./styles/find.css";
@@ -24,33 +33,97 @@ app.className = "ho-sheet-app";
 app.innerHTML = `
   <div id="ribbon"></div>
   <div id="formulabar"></div>
-  <input id="file-json" type="file" accept=".json,.els" hidden />
   <input id="file-xlsx" type="file" accept=".xlsx" hidden />
-  <div id="workspace"></div>
+  <div class="ho-sheet-body">
+    <div id="workspace"></div>
+    <aside id="comments-pane" hidden></aside>
+  </div>
   <div id="tabs"></div>
   <div id="statusbar"></div>
 `;
 
 const ribbonHost = app.querySelector<HTMLElement>("#ribbon");
 const barHost = app.querySelector<HTMLElement>("#formulabar");
-const jsonInput = app.querySelector<HTMLInputElement>("#file-json");
 const xlsxInput = app.querySelector<HTMLInputElement>("#file-xlsx");
 const workspaceHost = app.querySelector<HTMLElement>("#workspace");
+const commentsHost = app.querySelector<HTMLElement>("#comments-pane");
 const tabsHost = app.querySelector<HTMLElement>("#tabs");
 const statusHost = app.querySelector<HTMLElement>("#statusbar");
-if (!ribbonHost || !barHost || !jsonInput || !xlsxInput || !workspaceHost || !tabsHost || !statusHost) {
+if (!ribbonHost || !barHost || !xlsxInput || !workspaceHost || !commentsHost || !tabsHost || !statusHost) {
   throw new Error("app chrome missing");
 }
 
 const workspace = new Workspace(workspaceHost);
+const commentsPane = new CommentsPane(commentsHost, workspace);
+workspace.onRequestComment = (compose) => commentsPane.open(compose);
 workspace.onRequestAppendRows = () => askAppendRows();
 workspace.onRequestRenameSheet = (index, currentName) => renameSheet(index, currentName);
 workspace.onRequestDropdownOptions = (current, apply) => askDropdownOptions(current, apply);
 const formulaBar = new FormulaBar(barHost, workspace);
 const tabs = new SheetTabs(tabsHost, workspace);
 const statusBar = new StatusBar(statusHost, workspace);
+let saveRequest = 0;
 
+const home = new HomeCommands(workspace);
+const pageLayout = new PageLayoutCommands(workspace);
 const ribbon = new Ribbon(ribbonHost, {
+  homeCommand: (command) => home.run(command),
+  formulaCommand: (command) => {
+    switch (command) {
+      case "insert": openFunctionDialog(workspace); break;
+      case "show": workspace.toggleShowFormulas(); break;
+      case "calculate-now": workspace.calculateFormulas(false); break;
+      case "calculate-sheet": workspace.calculateFormulas(true); break;
+    }
+  },
+  pageLayoutCommand: (command) => pageLayout.run(command),
+  pageLayoutField: (field, value) => pageLayout.change(field, value),
+  reviewNotes: () => workspace.noteReviewState(),
+  reviewComments: () => {
+    const cell = workspace.commentSelection();
+    const sheet = workspace.sheet();
+    return { canCreate: cell.allowCreate, canDelete: cell.allowDelete, paneOpen: commentsPane.visible,
+      hasComments: workspace.commentsOnSheet().some(({ ri }) => !sheet.isRowHidden(ri)) };
+  },
+  reviewCommand: (command) => {
+    switch (command) {
+      case "statistics": openWorkbookStatistics(workspace); break;
+      case "comment-new": commentsPane.open(true); break;
+      case "comment-delete": {
+        const { ri, ci, thread } = workspace.commentSelection();
+        if (thread) workspace.updateComment(workspace.sheet(), ri, ci, thread);
+        break;
+      }
+      case "comment-prev":
+      case "comment-next":
+        if (workspace.navigateComment(command === "comment-prev" ? -1 : 1)) commentsPane.open();
+        break;
+      case "comments-show": commentsPane.toggle(); break;
+      case "note-edit": workspace.editNote(); break;
+      case "note-delete": workspace.deleteNote(); break;
+      case "note-prev": workspace.navigateNote(-1); break;
+      case "note-next": workspace.navigateNote(1); break;
+      case "note-show": workspace.toggleCurrentNote(); break;
+      case "notes-all": workspace.toggleAllNotes(); break;
+      case "protect-book": protectWorkbookStructure(workspace); break;
+    }
+  },
+  viewCommand: (command) => {
+    switch (command) {
+      case "zoom": openZoomDialog(workspace); break;
+      case "zoom-reset": workspace.setSheetZoom(DEFAULT_SHEET_ZOOM); break;
+      case "zoom-selection": workspace.zoomToSelection(); break;
+      case "freeze-panes": workspace.toggleFreeze(); break;
+      case "freeze-top": workspace.setFrozenPanes(1, 0); break;
+      case "freeze-first": workspace.setFrozenPanes(0, 1); break;
+    }
+  },
+  viewField: (field, value) => {
+    if (field === "formulaBar" && typeof value === "boolean") workspace.setFormulaBarVisible(value);
+  },
+  insertChart: (kind) => workspace.insertChart(kind),
+  editChart: () => workspace.editSelectedChart(),
+  deleteChart: () => workspace.deleteSelectedChart(),
   applyFormat: (action) => workspace.applyFormat(action),
   applyBorder: (mode) => workspace.applyBorder(mode),
   undo: () => {
@@ -61,13 +134,13 @@ const ribbon = new Ribbon(ribbonHost, {
     workspace.history.redo();
     workspace.emitUi();
   },
-  newBlank: () => workspace.newBlank(),
-  openFile: () => jsonInput.click(),
-  saveFile: () => downloadJson(),
-  importFile: () => xlsxInput.click(),
-  exportFile: () => {
-    void downloadXlsx();
+  newBlank: () => {
+    workspace.newBlank();
+    saveRequest += 1;
+    statusBar.setSaveStatus("");
   },
+  openFile: () => xlsxInput.click(),
+  saveFile: () => void saveWorkbook(),
   print: () => workspace.printPreview(),
   find: () => workspace.openFind("find"),
   openReplace: () => workspace.openFind("replace"),
@@ -99,6 +172,8 @@ const ribbon = new Ribbon(ribbonHost, {
 
 workspace.onUi(() => {
   ribbon.sync();
+  commentsPane.sync();
+  barHost.hidden = !workspace.formulaBarVisible;
   formulaBar.sync();
   tabs.sync();
   statusBar.sync();
@@ -106,33 +181,35 @@ workspace.onUi(() => {
 
 window.addEventListener("resize", () => workspace.render());
 window.addEventListener("keydown", (event) => {
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+  if (!event.defaultPrevented && !event.isComposing &&
+    (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
     event.preventDefault();
-    downloadJson();
+    if (!event.repeat) void saveWorkbook();
   }
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "p") {
+}, true);
+window.addEventListener("keydown", (event) => {
+  if (!event.defaultPrevented && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "p") {
     event.preventDefault();
     workspace.printPreview();
   }
 });
 
-bindFileInput(jsonInput, "打开文件失败");
-bindFileInput(xlsxInput, "导入 Excel 失败");
-
-function bindFileInput(input: HTMLInputElement, failText: string): void {
-  input.addEventListener("change", async () => {
-    const file = input.files?.[0];
-    if (!file) {
-      return;
-    }
-    try {
-      await workspace.loadFile(file);
-    } catch (error) {
-      window.alert(error instanceof Error ? error.message : failText);
-    }
-    input.value = "";
-  });
-}
+xlsxInput.addEventListener("change", async () => {
+  const file = xlsxInput.files?.[0];
+  xlsxInput.value = "";
+  if (!file) return;
+  if (!/\.xlsx$/i.test(file.name)) {
+    window.alert("请选择 .xlsx 工作簿。");
+    return;
+  }
+  try {
+    await workspace.loadXlsx(await file.arrayBuffer(), file.name);
+    saveRequest += 1;
+    statusBar.setSaveStatus("");
+  } catch (error) {
+    window.alert(error instanceof Error ? error.message : "打开工作簿失败。");
+  }
+});
 
 function askAppendRows(): void {
   const raw = window.prompt("在选区下方追加的行数", "1");
@@ -148,16 +225,50 @@ function askAppendRows(): void {
 }
 
 function renameSheet(index: number, currentName: string): void {
-  const name = window.prompt("工作表名称", currentName);
-  if (name == null) {
-    return;
-  }
-  const error = validateSheetName(name, workspace.workbook.sheets, index);
-  if (error) {
-    window.alert(error);
-    return;
-  }
-  workspace.renameSheet(index, name);
+  const sheet = workspace.workbook.sheets[index];
+  if (!sheet || !workspace.canChangeSheetTabs()) return;
+  formulaBar.commitIfEditing();
+  workspace.commitEdit("none");
+  const dialog = document.createElement("dialog");
+  dialog.className = "ho-sheet-page-dialog ho-sheet-rename-dialog";
+  dialog.setAttribute("aria-label", "重命名工作表");
+  dialog.innerHTML = `
+    <form>
+      <h2>重命名工作表</h2>
+      <label>工作表名称 <input type="text" autocomplete="off"></label>
+      <p class="ho-sheet-page-error" role="status"></p>
+      <footer><button type="button" data-cancel>取消</button><button type="submit">确定</button></footer>
+    </form>
+  `;
+  const input = dialog.querySelector("input")!;
+  const feedback = dialog.querySelector(".ho-sheet-page-error")!;
+  input.value = currentName;
+  input.addEventListener("input", () => {
+    feedback.textContent = "";
+    input.removeAttribute("aria-invalid");
+  });
+  dialog.querySelector("form")!.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const currentIndex = workspace.workbook.sheets.indexOf(sheet);
+    if (currentIndex < 0) {
+      dialog.close();
+      return;
+    }
+    const error = validateSheetName(input.value, workspace.workbook.sheets, currentIndex);
+    if (error) {
+      feedback.textContent = error;
+      input.setAttribute("aria-invalid", "true");
+      input.focus();
+      return;
+    }
+    if (workspace.renameSheet(currentIndex, input.value)) dialog.close();
+  });
+  dialog.querySelector("[data-cancel]")!.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+  input.focus();
+  input.select();
 }
 
 function askDropdownOptions(current: string[], apply: (options: string[]) => void): void {
@@ -173,22 +284,27 @@ function askDropdownOptions(current: string[], apply: (options: string[]) => voi
   apply(options);
 }
 
-function downloadJson(): void {
-  const data = JSON.stringify(workspace.exportJson(), null, 2);
-  downloadBlob(new Blob([data], { type: "application/json" }), withExt(workspace.caption, ".json"));
-}
-
-async function downloadXlsx(): Promise<void> {
-  const data = await workspace.exportXlsx();
-  downloadBlob(
-    new Blob([data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
-    withExt(workspace.caption, ".xlsx"),
-  );
-}
-
-function withExt(caption: string, ext: string): string {
-  const base = caption.replace(/\.(json|xlsx|els)$/i, "");
-  return `${base}${ext}`;
+async function saveWorkbook(): Promise<void> {
+  formulaBar.commitIfEditing();
+  workspace.commitEdit("none");
+  const name = workspace.caption.replace(/\.xlsx$/i, "") + ".xlsx";
+  const request = ++saveRequest;
+  statusBar.setSaveStatus("正在生成 Excel…");
+  try {
+    const data = await workspace.exportXlsx();
+    downloadBlob(new Blob([data], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    }), name);
+    if (request === saveRequest) {
+      statusBar.setSaveStatus("已开始下载");
+      window.setTimeout(() => {
+        if (request === saveRequest) statusBar.setSaveStatus("");
+      }, 4000);
+    }
+  } catch (error) {
+    if (request === saveRequest) statusBar.setSaveStatus("保存失败", true);
+    window.alert(error instanceof Error ? error.message : "保存工作簿失败。");
+  }
 }
 
 function downloadBlob(blob: Blob, name: string): void {

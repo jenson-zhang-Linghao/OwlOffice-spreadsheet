@@ -1,3 +1,9 @@
+export interface PrintAxisItem {
+  index: number;
+  offset: number;
+  size: number;
+}
+
 export interface PrintPage {
   sri: number;
   sci: number;
@@ -5,4 +11,9 @@ export interface PrintPage {
   eci: number;
   scrollX: number;
   scrollY: number;
+  scale: number;
+  rows: PrintAxisItem[];
+  columns: PrintAxisItem[];
+  titleRows: PrintAxisItem[];
+  titleColumns: PrintAxisItem[];
 }

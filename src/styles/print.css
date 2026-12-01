@@ -103,3 +103,99 @@
   background: #fff;
   font-size: 12px;
 }
+
+.ho-sheet-print-sider .ho-sheet-print-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.ho-sheet-print-sider .ho-sheet-print-check input {
+  width: 15px;
+  height: 15px;
+  accent-color: #217346;
+}
+
+.ho-sheet-print-sider [data-print-area] {
+  color: #526b62;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.ho-sheet-page-dialog {
+  width: min(680px, calc(100vw - 28px));
+  max-height: calc(100dvh - 28px);
+  box-sizing: border-box;
+  padding: 18px;
+  overflow: auto;
+  border: 1px solid #b9cfc4;
+  border-radius: 10px;
+  color: #193a30;
+  background: #fff;
+  box-shadow: 0 14px 34px #17382b35;
+  font: 14px system-ui;
+}
+
+.ho-sheet-page-dialog::backdrop { background: #13282159; }
+.ho-sheet-page-dialog h2 { margin: 0 0 13px; font-size: 18px; }
+
+.ho-sheet-page-setup-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 10px;
+}
+
+.ho-sheet-page-setup-fields fieldset {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+  padding: 10px;
+  border: 1px solid #d3e1da;
+  border-radius: 6px;
+}
+
+.ho-sheet-page-setup-fields legend { padding: 0 4px; font-weight: 600; }
+
+.ho-sheet-page-setup-fields label {
+  display: grid;
+  grid-template-columns: minmax(52px, max-content) minmax(0, 1fr);
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.ho-sheet-page-setup-fields :is(select, input:not([type=checkbox])) {
+  min-width: 0;
+  height: 28px;
+  padding: 3px 5px;
+  box-sizing: border-box;
+  border: 1px solid #bfd3ca;
+  border-radius: 4px;
+  color: #163c30;
+  background: #fff;
+  font: inherit;
+}
+
+.ho-sheet-page-setup-fields p { margin: 0; font-size: 11px; color: #526b62; }
+.ho-sheet-page-setup-fields .ho-sheet-page-check { display: flex; gap: 5px; }
+.ho-sheet-page-setup-fields input[type=checkbox] { accent-color: #28765d; }
+.ho-sheet-page-error { min-height: 1.2em; margin: 10px 0; font-size: 12px; color: #9c293d; }
+.ho-sheet-page-dialog footer { display: flex; justify-content: flex-end; gap: 8px; }
+
+.ho-sheet-page-dialog footer button {
+  min-height: 30px;
+  padding: 4px 13px;
+  border: 1px solid #bfd3ca;
+  border-radius: 5px;
+  background: #f3f8f5;
+  color: #174c3d;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ho-sheet-page-dialog footer [type=submit] { background: #216752; color: #fff; }
+
+@media (max-width: 560px) {
+  .ho-sheet-page-setup-fields { grid-template-columns: minmax(0, 1fr); }
+}

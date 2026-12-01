@@ -18,12 +18,12 @@ export class Draw {
     return globalThis.devicePixelRatio || 1;
   }
 
-  resize(cssWidth: number, cssHeight: number): void {
+  resize(cssWidth: number, cssHeight: number, zoom = 1): void {
     const width = Math.max(1, cssWidth);
     const height = Math.max(1, cssHeight);
     this.cssWidth = width;
     this.cssHeight = height;
-    const dpr = this.dpr();
+    const dpr = this.dpr() * zoom;
     this.el.style.width = `${width}px`;
     this.el.style.height = `${height}px`;
     this.el.width = Math.max(1, Math.round(width * dpr));
@@ -48,6 +48,10 @@ export class Draw {
 
   translate(x: number, y: number): void {
     this.ctx.translate(x, y);
+  }
+
+  rotate(radians: number): void {
+    this.ctx.rotate(radians);
   }
 
   scale(x: number, y: number): void {

@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 import { FormulaEngine } from "../../src/formula/FormulaEngine";
 import { XlsxReader } from "../../src/io/xlsx/XlsxReader";
 import { XlsxWriter } from "../../src/io/xlsx/XlsxWriter";
+import { type CellComment } from "../../src/model/CellComment";
 import { CellRange } from "../../src/model/CellRange";
+import { displayStyleForSheet } from "../../src/model/HomeStyles";
+import { CHART_TYPES, type SheetChart } from "../../src/model/SheetChart";
 import { Workbook } from "../../src/model/Workbook";
 
 describe("xlsx import", () => {
@@ -66,6 +70,107 @@ describe("xlsx import", () => {
     expect(loaded.sheets[0].merges.getFirstIncludes(1, 1)?.toString()).toBe("A2:B2");
   });
 
+  it("preserves formula result types and the worksheet's native show-formulas setting", async () => {
+    const book = Workbook.blank("公式");
+    const sheet = book.active();
+    sheet.showFormulas = true;
+    sheet.rows.setCellText(0, 0, "8");
+    sheet.rows.setCellText(0, 1, '=XLOOKUP(8,A1:A1,A1:A1)');
+    sheet.rows.setCellText(0, 2, "=1/0");
+    sheet.rows.setCellText(0, 3, "=TRUE()");
+    sheet.rows.setCellText(0, 4, '="008"');
+    sheet.rows.setCellText(0, 5, '=TEXTJOIN("",TRUE,"CONCAT(")');
+    new FormulaEngine().recalculate(sheet);
+
+    const buffer = await new XlsxWriter().write(book);
+    const zip = await JSZip.loadAsync(buffer);
+    const xml = await zip.file("xl/worksheets/sheet1.xml")!.async("string");
+    expect(xml).toMatch(/<sheetView\b[^>]*showFormulas="1"/);
+    expect(xml).toContain("_xlfn.XLOOKUP(");
+    expect(xml).not.toContain("_xlfn.CONCAT(");
+    const loaded = (await new XlsxReader().read(buffer)).active();
+    expect(loaded.showFormulas).toBe(true);
+    expect(loaded.getCell(0, 1)?.value).toBe(8);
+    expect(loaded.getCell(0, 2)).toMatchObject({ value: "#DIV/0!", formulaResult: "error" });
+    expect(loaded.getCell(0, 3)).toMatchObject({ value: "TRUE", formulaResult: "boolean" });
+    expect(loaded.getCell(0, 4)).toMatchObject({ value: "008", formulaResult: "text" });
+  });
+
+  it("preserves native workbook structure protection and imported password metadata", async () => {
+    const book = Workbook.blank("审阅");
+    book.addSheet("数据");
+    expect(book.setStructureProtection(true)).toBe(true);
+    const xlsx = await new XlsxWriter().write(book);
+    const zip = await JSZip.loadAsync(xlsx);
+    const workbookXml = await zip.file("xl/workbook.xml")!.async("string");
+    expect(workbookXml).toContain('<workbookProtection lockStructure="1"/>');
+    const reader = new XlsxReader();
+    const unprotected = await reader.read(xlsx);
+    expect(unprotected.structureProtected).toBe(true);
+    expect(unprotected.setStructureProtection(false)).toBe(true);
+    expect((await reader.read(await new XlsxWriter().write(unprotected))).structureProtected).toBe(false);
+
+    zip.file("xl/workbook.xml", workbookXml.replace('lockStructure="1"', 'lockStructure="true" workbookPassword="DAA7" lockWindows="1"'));
+    const fromExcel = await reader.read(await zip.generateAsync({ type: "arraybuffer" }));
+    expect(fromExcel.structurePasswordRequired).toBe(true);
+    expect(fromExcel.setStructureProtection(false)).toBe(false);
+    const reopened = await reader.read(await new XlsxWriter().write(fromExcel));
+    expect(reopened.protection).toEqual({ lockStructure: "true", lockWindows: "1", workbookPassword: "DAA7" });
+  });
+
+  it("loads notes from package relationships even when their cells are absent from sheet data", async () => {
+    const book = Workbook.blank("带注释");
+    book.active().rows.getCellOrNew(6, 4).note = "仅注释";
+    const zip = await JSZip.loadAsync(await new XlsxWriter().write(book));
+    const comments = await zip.file("xl/comments1.xml")!.async("string");
+    zip.remove("xl/comments1.xml");
+    zip.file("xl/comments/comment1.xml", comments);
+    const rels = "xl/worksheets/_rels/sheet1.xml.rels";
+    zip.file(rels, (await zip.file(rels)!.async("string")).replace("../comments1.xml", "/xl/comments/comment1.xml"));
+    const worksheet = "xl/worksheets/sheet1.xml";
+    zip.file(worksheet, (await zip.file(worksheet)!.async("string")).replace(/<sheetData>.*?<\/sheetData>/s, "<sheetData/>"));
+
+    const sheet = (await new XlsxReader().read(await zip.generateAsync({ type: "arraybuffer" }))).active();
+    expect(sheet.getCell(6, 4)).toEqual({ note: "仅注释" });
+  });
+
+  it("saves comment threads, authors, and matching legacy placeholders beside ordinary notes", async () => {
+    const book = Workbook.blank("批注");
+    const sheet = book.active();
+    const author = { id: "{00000000-0000-4000-8000-000000000001}", name: "李 & 张", providerId: "None", userId: "李 & 张" };
+    const other = { id: "{00000000-0000-4000-8000-000000000002}", name: "王" };
+    const rootId = "{00000000-0000-4000-8000-000000000003}";
+    const replyId = "{00000000-0000-4000-8000-000000000004}";
+    const thread: CellComment = {
+      root: { id: rootId, author, text: "@王\n请核对 <¥10> _x000D_", date: "2026-01-01T00:00:01Z",
+        mentions: [{ id: "{00000000-0000-4000-8000-000000000005}", person: other, start: 0, length: 2 }] },
+      replies: [{ id: replyId, parentId: rootId, author: other, text: "已检查", date: "2026-01-01T00:02:00Z" }],
+      resolved: true,
+    };
+    sheet.rows.setCell(2, 2, { comment: thread });
+    sheet.rows.setCell(0, 0, { note: "既有注释" });
+
+    const bytes = await new XlsxWriter().write(book);
+    const zip = await JSZip.loadAsync(bytes);
+    const threads = await zip.file("xl/threadedComments/threadedComment1.xml")!.async("string");
+    const legacy = await zip.file("xl/comments1.xml")!.async("string");
+    expect(threads).toContain(`parentId="${rootId}"`);
+    expect(threads).toContain('done="1"');
+    expect(threads).toContain("_x005F_x000D_");
+    expect(legacy).toContain(`<author>tc=${rootId}</author>`);
+    expect(legacy).toContain(`ref="C3" authorId="1" uid="${rootId}"`);
+
+    const reader = new XlsxReader();
+    const reopened = (await reader.read(bytes)).active();
+    expect(reopened.getCell(2, 2)).toEqual({ comment: thread });
+    expect(reopened.getCell(0, 0)).toEqual({ note: "既有注释" });
+
+    zip.file("xl/comments1.xml", legacy.replace('ref="C3"', 'ref="D4"'));
+    const moved = (await reader.read(await zip.generateAsync({ type: "arraybuffer" }))).active();
+    expect(moved.getCell(3, 3)?.comment).toEqual(thread);
+    expect(moved.getCell(2, 2)?.comment).toBeUndefined();
+  });
+
   it("roundtrips autofilter range", async () => {
     const book = Workbook.blank("筛");
     const sheet = book.active();
@@ -79,12 +184,142 @@ describe("xlsx import", () => {
     expect(loaded.sheets[0].autoFilter.ref).toBe("A1:A2");
   });
 
+  it("roundtrips Home alignment, conditional formatting and native tables", async () => {
+    const book = Workbook.blank("销售");
+    const sheet = book.active();
+    sheet.rows.setCellText(0, 0, "城市");
+    sheet.rows.setCellText(0, 1, "销量");
+    sheet.rows.setCellText(1, 0, "北京");
+    sheet.rows.setCellText(1, 1, "=4+8");
+    sheet.rows.setCellText(2, 0, "北京");
+    sheet.rows.setCellText(2, 1, "2");
+    sheet.styledTables = [{ ref: "A1:B3", name: "Table1", theme: "TableStyleMedium2", header: true, striped: true }];
+    sheet.conditionalRules = [
+      { ref: "B2:B3", kind: "greaterThan", first: 10, fill: "#fccccc" },
+      { ref: "A3", kind: "duplicate", scope: "A2:A3" },
+      { ref: "A2", kind: "text", first: "北" },
+    ];
+    sheet.applyStylePatch(CellRange.valueOf("B2"), { indent: 2, rotation: -45, underline: "double" });
+    new FormulaEngine().recalculate(sheet);
+
+    const xlsx = await new XlsxWriter().write(book);
+    const loaded = (await new XlsxReader().read(xlsx)).active();
+    expect(loaded.getCell(1, 1)?.text).toBe("=4+8");
+    expect(loaded.getCellStyle(1, 1)).toMatchObject({ indent: 2, rotation: -45, underline: "double" });
+    expect(loaded.styledTables).toEqual(sheet.styledTables);
+    expect(loaded.autoFilter.ref).toBe("A1:B3");
+    expect(loaded.conditionalRules).toMatchObject(sheet.conditionalRules);
+    const renderStyle = displayStyleForSheet(loaded);
+    expect(renderStyle(0, 0).bgcolor).toBe("#245980");
+    expect(renderStyle(1, 1).bgcolor).toBe("#fccccc");
+    expect(renderStyle(2, 0).bgcolor).toBe("#fce0e4");
+    expect(renderStyle(2, 1).bgcolor).toBe("#ffffff");
+    expect(loaded.getCellStyle(1, 1).bgcolor).toBe("#ffffff");
+  });
+
   it("roundtrips frozen panes", async () => {
     const book = Workbook.blank("冻");
     book.active().setFreeze(1, 1);
+    book.active().viewZoom = 150;
+    book.active().viewMode = "pageBreakPreview";
+    const second = book.addSheet("第二页");
+    second.viewZoom = 75;
+    second.viewMode = "pageLayout";
     const buffer = await new XlsxWriter().write(book);
     const loaded = await new XlsxReader().read(buffer);
     expect(loaded.sheets[0].freeze).toEqual([1, 1]);
+    expect(loaded.sheets.map(({ viewZoom }) => viewZoom)).toEqual([150, 75]);
+    expect(loaded.sheets.map(({ viewMode }) => viewMode)).toEqual(["pageBreakPreview", "pageLayout"]);
+  });
+
+  it("roundtrips an explicit white fill separately from no fill", async () => {
+    const book = Workbook.blank();
+    const sheet = book.active();
+    sheet.rows.setCellText(0, 0, "白色填充");
+    sheet.rows.setCellText(0, 1, "无填充");
+    sheet.applyStylePatch(CellRange.cell(0, 0), { bgcolor: "#ffffff" });
+    sheet.applyStylePatch(CellRange.cell(0, 1), { bgcolor: "#ffdddd" });
+    sheet.applyStylePatch(CellRange.cell(0, 1), { bgcolor: undefined });
+    const loaded = (await new XlsxReader().read(await new XlsxWriter().write(book))).active();
+    expect(loaded.rawStyle(0, 0).bgcolor).toBe("#ffffff");
+    expect(loaded.rawStyle(0, 1).bgcolor).toBeUndefined();
+  });
+
+  it("roundtrips page layout as native Excel settings", async () => {
+    const book = Workbook.blank("销售'日报");
+    const sheet = book.active();
+    const other = book.addSheet("第二张表");
+    sheet.setFreeze(1, 2);
+    sheet.rows.setCellText(0, 0, "销售");
+    const background = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA1sAAAAASUVORK5CYII=";
+    Object.assign(sheet.pageLayout, {
+      paper: "A5", orientation: "portrait", margins: { left: 61, right: 23, top: 31, bottom: 44 },
+      scale: 0.85, fitWidth: 2, fitHeight: 0, printAreas: ["A1:F30", "H2"],
+      repeatRows: [0, 1], repeatColumns: [0, 2], rowBreaks: [6, 12], columnBreaks: [4],
+      showGridLines: false, showHeadings: false, printGridLines: true, printHeadings: true,
+      background,
+    });
+    other.pageLayout.printAreas = ["C2:D8"];
+    const buffer = await new XlsxWriter().write(book);
+    const zip = await JSZip.loadAsync(buffer);
+    const workbook = await zip.file("xl/workbook.xml")!.async("string");
+    expect(workbook).toContain('name="_xlnm.Print_Area" localSheetId="0"');
+    expect(workbook).toContain("&apos;销售&apos;&apos;日报&apos;!$A$1:$F$30,&apos;销售&apos;&apos;日报&apos;!$H$2:$H$2");
+    const xml = await zip.file("xl/worksheets/sheet1.xml")!.async("string");
+    expect(xml).toContain('<pageSetUpPr fitToPage="1"');
+    expect(xml).toContain('<colBreaks count="1" manualBreakCount="1"><brk id="4" min="0" max="1048575" man="1"/>');
+    expect(xml.indexOf("<rowBreaks")).toBeLessThan(xml.indexOf("<colBreaks"));
+    expect(xml.indexOf("<colBreaks")).toBeLessThan(xml.indexOf("<picture"));
+    const loaded = await new XlsxReader().read(buffer);
+    expect(loaded.sheets[0].freeze).toEqual([1, 2]);
+    expect(loaded.sheets[0].pageLayout).toEqual(sheet.pageLayout);
+    expect(loaded.sheets[1].pageLayout.printAreas).toEqual(["C2:D8"]);
+  });
+
+  it("writes editable chart parts alongside existing images and reloads chart settings", async () => {
+    const book = Workbook.blank("产量'日报");
+    const sheet = book.active();
+    const other = book.addSheet("第二张表");
+    const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA1sAAAAASUVORK5CYII=";
+    sheet.images.add({ id: 0, url: png, options: { left: 85, top: 35, width: 25, height: 20 } });
+    for (const active of [sheet, other]) {
+      [["月份", "数量"], ["一月", "5"], ["二月", "12"]].forEach((row, ri) => {
+        row.forEach((value, ci) => active.rows.setCellText(ri, ci, value));
+      });
+      new FormulaEngine().recalculate(active);
+    }
+    const base: SheetChart = {
+      id: 0, kind: "column", legend: true, title: "销量 < 预期", ref: "A1:B3", direction: "columns",
+      categories: true, headers: true, bounds: { x: 190, y: 58, width: 380, height: 225 },
+    };
+    sheet.charts = CHART_TYPES.map(({ id: kind }, id) => ({ ...base, id, kind }));
+    other.charts = [{ ...base, kind: "line", legend: false }];
+    other.rows.getCellOrNew(1, 0).note = "与图表共存的备注";
+
+    const buffer = await new XlsxWriter().write(book);
+    const zip = await JSZip.loadAsync(buffer);
+    const chart = await zip.file("xl/charts/humpChart1.xml")!.async("string");
+    expect(chart).toContain("产量&apos;&apos;日报&apos;!$B$2:$B$3");
+    expect(chart).toContain("销量 &lt; 预期");
+    const drawing = await zip.file("xl/drawings/drawing1.xml")!.async("string");
+    expect(drawing).toContain("<xdr:pic>");
+    expect(drawing.match(/<xdr:graphicFrame\b/g)).toHaveLength(7);
+    const second = await zip.file("xl/worksheets/sheet2.xml")!.async("string");
+    expect(second).toContain("<drawing ");
+    const reopened = await new XlsxReader().read(buffer);
+    expect(reopened.sheets[0].images.size()).toBe(1);
+    expect(reopened.sheets[0].charts).toEqual(sheet.charts);
+    expect(reopened.sheets[1].charts).toEqual(other.charts);
+    expect(reopened.sheets[1].getCell(1, 0)?.note).toBe("与图表共存的备注");
+
+    // Other spreadsheet writers may declare the drawing namespace as the default.
+    const thirdPartyDrawing = "xl/drawings/humpCharts2.xml";
+    const unprefixed = (await zip.file(thirdPartyDrawing)!.async("string"))
+      .replaceAll("<xdr:", "<").replaceAll("</xdr:", "</").replace("xmlns:xdr=", "xmlns=")
+      .replace(/ descr="[^"]*"/g, "");
+    zip.file(thirdPartyDrawing, unprefixed);
+    const thirdParty = await new XlsxReader().read(await zip.generateAsync({ type: "arraybuffer" }));
+    expect(thirdParty.sheets[1].charts).toEqual(other.charts);
   });
 
   it("roundtrips a floating image", async () => {

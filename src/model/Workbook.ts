@@ -1,4 +1,7 @@
+import type { WorkbookProtection } from "./WorkbookProtection";
 import { Sheet } from "./Sheet";
+import { renameFormulaSheet } from "../formula/formulaRefs";
+import { cellIsFormula } from "./InputParse";
 
 const INVALID_SHEET_CHARS = /[:\\/?*[\]]/;
 const CHECKMARKS_NAME = "__xld_checkmarks";
@@ -34,6 +37,23 @@ export function validateSheetName(name: string, sheets: Sheet[], index: number):
 export class Workbook {
   sheets: Sheet[] = [];
   activeIndex = 0;
+  protection: WorkbookProtection = {};
+
+  get structureProtected(): boolean {
+    return this.protection.lockStructure === "1" || this.protection.lockStructure === "true";
+  }
+
+  get structurePasswordRequired(): boolean {
+    return !!(this.protection.workbookPassword || this.protection.workbookHashValue);
+  }
+
+  setStructureProtection(enabled: boolean): boolean {
+    if (this.structurePasswordRequired || enabled === this.structureProtected) return false;
+    if (enabled) this.protection.lockStructure = "1";
+    else delete this.protection.lockStructure;
+    return true;
+  }
+
   /** 模版开启「编辑控制」后，使用该模版的表格会锁定未标记格。 */
   keepEditables = false;
   /** 文件里写过编辑控制隐藏页（含 enabled=off）。用来区分「从未配置」和「明确关闭」。 */
@@ -59,10 +79,11 @@ export class Workbook {
   }
 
   deleteSheet(index: number): void {
-    if (this.sheets.length <= 1) {
+    if (this.sheets.length <= 1 || !Number.isInteger(index) || !this.sheets[index]) {
       return;
     }
     this.sheets.splice(index, 1);
+    if (index < this.activeIndex) this.activeIndex -= 1;
     this.activeIndex = Math.min(this.activeIndex, this.sheets.length - 1);
   }
 
@@ -98,7 +119,18 @@ export class Workbook {
     if (!sheet || validateSheetName(next, this.sheets, index)) {
       return false;
     }
+    const previous = sheet.name;
+    if (previous === next) return true;
     sheet.name = next;
+    for (const entry of this.sheets) {
+      entry.rows.each((ri, row) => {
+        for (const [column, cell] of Object.entries(row.cells ?? {})) {
+          if (cell.text?.startsWith("=") && cellIsFormula(cell, entry.rawStyle(ri, Number(column)))) {
+            cell.text = renameFormulaSheet(cell.text, previous, next);
+          }
+        }
+      });
+    }
     return true;
   }
 
