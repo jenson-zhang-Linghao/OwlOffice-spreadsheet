@@ -1,3 +1,4 @@
+import { ResizeCommand, captureDimensionSizes } from "../../edit/ResizeCommand";
 import { ReplaceCellsCommand, type CellReplacement } from "../../edit/ReplaceCellsCommand";
 import { translateFormula } from "../../edit/fillSeries";
 import { formulaStub, guessNumberRange } from "../../formula/FormulaInsert";
@@ -89,6 +90,8 @@ export class HomeCommands {
       case "sort-asc": this.sort("asc"); break;
       case "sort-desc": this.sort("desc"); break;
       case "filter-clear": this.clearFilter(); break;
+      case "filter-value": this.filterActiveColumn(false); break;
+      case "filter-clear-column": this.filterActiveColumn(true); break;
       case "filter-reapply": ws.sheet().refreshFilterView(); ws.afterChange(); break;
       case "go-to": this.goTo(); break;
       case "select-formulas": this.select("formulas"); break;
@@ -108,21 +111,24 @@ export class HomeCommands {
   }
 
   private async paste(mode: PasteMode): Promise<void> {
-    if (this.workspace.clipboard.payload) {
-      this.workspace.pasteInternal(mode);
+    const ws = this.workspace;
+    if (mode !== "all" && ws.clipboard.payload) {
+      ws.pasteInternal(mode);
     } else if (mode === "all" || mode === "values") {
       await this.pasteFromSystem(false);
     }
   }
 
-  private async pasteFromSystem(reportEmpty: boolean): Promise<void> {
+  private async pasteFromSystem(textOnly: boolean): Promise<void> {
     const ws = this.workspace;
     const sheet = ws.sheet();
     const { ri, ci } = ws.selection;
     const text = await pasteText();
     if (ws.sheet() !== sheet || ws.selection.ri !== ri || ws.selection.ci !== ci) return;
-    if (text) ws.pasteTsv(text);
-    else if (reportEmpty) window.alert("没有读取到剪贴板文本，可使用系统粘贴快捷键。");
+    if (!textOnly && ws.clipboard.payload && (!text || text === ws.clipboard.toTsv())) ws.pasteInternal();
+    else if (text) ws.pasteTsv(text);
+    else if (textOnly && ws.clipboard.payload) ws.pasteTsv(ws.clipboard.toTsv());
+    else window.alert("未读取到可粘贴的内容。可使用系统粘贴快捷键重试。");
   }
 
   private fill(direction: FillDirection): void {
@@ -298,30 +304,20 @@ export class HomeCommands {
       return;
     }
     const sheet = ws.sheet();
-    const selected = ws.selection.ranges();
     const rowAxis = axis === "row";
-    const indexes = new Set<number>();
-    for (const range of selected) {
-      const start = rowAxis ? range.sri : range.sci;
-      const end = rowAxis ? range.eri : range.eci;
-      for (let index = start; index <= end; index += 1) indexes.add(index);
-    }
+    const indexes = ws.selection.dimensionIndexes(axis);
     const currentSize = (index: number) => rowAxis ? sheet.rows.getHeight(index) : sheet.cols.getWidth(index);
     const initial = currentSize(indexes.values().next().value ?? 0);
     const size = automatic ? undefined : askNumber(rowAxis ? "输入行高（像素）" : "输入列宽（像素）", String(initial));
     if (!automatic && (size === undefined || size <= 0)) return;
-    const before = Array.from(indexes, (index) => [index, currentSize(index)] as const);
+    const before = captureDimensionSizes(sheet, axis, indexes);
     const auto = automatic ? fitSizes(sheet, axis, indexes) : new Map<number, number>();
     const minimum = rowAxis ? MIN_ROW_HEIGHT : MIN_COL_WIDTH;
     const fallback = rowAxis ? sheet.rows.height : sheet.cols.width;
-    const after = before.map(([index]) => [index, Math.max(minimum, Math.min(2000, Math.round(size ?? auto.get(index) ?? fallback)))] as const);
-    const apply = (sizes: Array<readonly [number, number]>) => {
-      for (const [index, value] of sizes) {
-        if (rowAxis) sheet.rows.setHeight(index, value);
-        else sheet.cols.setWidth(index, value);
-      }
-    };
-    this.change(() => apply(after), () => apply(before));
+    const after = new Map(Array.from(indexes, (index) => [
+      index, Math.max(minimum, Math.min(2000, Math.round(size ?? auto.get(index) ?? fallback))),
+    ]));
+    ws.history.do(new ResizeCommand(ws, axis, before, after));
   }
 
   private sort(order: "asc" | "desc"): void {
@@ -329,16 +325,11 @@ export class HomeCommands {
     const sheet = ws.sheet();
     const selected = ws.selection.range;
     const filter = sheet.autoFilter;
-    if (filter.active() && filter.range().contains(selected)) {
-      const before = sheet.captureFilter();
-      const after = { ...before, sort: { ci: ws.selection.ci, order } };
-      this.change(() => sheet.restoreFilter(after), () => sheet.restoreFilter(before));
-      return;
-    }
+    const filterBounds = filter.active() && filter.range().contains(selected) ? filter.range() : undefined;
     const table = sheet.styledTables.find((item) => CellRange.valueOf(item.ref).contains(selected));
     const tableBounds = table ? CellRange.valueOf(table.ref) : undefined;
-    const range = selected.multiple() ? selected.clone() : (tableBounds ?? currentRegion(sheet, selected));
-    if (table?.header && range.sri === tableBounds?.sri) range.sri += 1;
+    const range = filterBounds ?? (selected.multiple() ? selected.clone() : (tableBounds ?? currentRegion(sheet, selected)));
+    if (filterBounds || (table?.header && range.sri === tableBounds?.sri)) range.sri += 1;
     if (range.rowCount() < 2 || !this.canEdit(range)) return;
     if (sheet.merges.intersects(range)) {
       window.alert("排序区域含合并单元格，请先取消合并。");
@@ -357,7 +348,35 @@ export class HomeCommands {
       const srcRi = rows[ri - range.sri].ri;
       if (srcRi !== ri) changes.push({ ri, ci, cell: copyMovedCell(sheet, srcRi, ci, ri, ci) });
     });
-    this.replace(changes);
+    if (filterBounds && filter.sort) {
+      const before = sheet.captureFilter();
+      const after = { ...before, sort: null };
+      const replace = new ReplaceCellsCommand(ws, changes);
+      ws.history.do({
+        do: () => { sheet.restoreFilter(after); replace.do(); },
+        undo: () => { sheet.restoreFilter(before); replace.undo(); },
+      });
+    } else {
+      this.replace(changes);
+    }
+  }
+
+  private filterActiveColumn(clear: boolean): void {
+    const ws = this.workspace;
+    if (!ws.canMutateStructure()) return;
+    const sheet = ws.sheet();
+    const { ri, ci } = ws.selection;
+    const filter = sheet.autoFilter;
+    const range = filter.range();
+    if (!filter.active() || !range.includes(ri, ci) || (!clear && ri === range.sri)) return;
+    const before = sheet.captureFilter();
+    const filters = (before.filters ?? []).filter((item) => item.ci !== ci);
+    if (!clear) {
+      const value = cellDisplay(sheet.getCell(ri, ci), sheet.getCellStyle(ri, ci));
+      filters.push({ ci, operator: "value-in", value: [value] });
+    }
+    const after = { ...before, filters };
+    this.change(() => sheet.restoreFilter(after), () => sheet.restoreFilter(before));
   }
 
   private clearFilter(): void {

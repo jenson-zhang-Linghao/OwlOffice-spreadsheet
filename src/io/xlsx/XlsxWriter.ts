@@ -39,8 +39,10 @@ export class XlsxWriter {
     const layout = sheet.pageLayout;
     writePageLayout(excel, worksheet, layout);
     sheet.rows.each((ri, row) => {
-      if (row.height !== undefined) {
-        worksheet.getRow(ri + 1).height = row.height / PT_TO_PX;
+      if (row.height !== undefined || row.hidden) {
+        const excelRow = worksheet.getRow(ri + 1);
+        excelRow.height = sheet.rows.getHeight(ri) / PT_TO_PX;
+        if (row.hidden) excelRow.hidden = true;
       }
       if (!row.cells) {
         return;
@@ -68,7 +70,9 @@ export class XlsxWriter {
         style: style === "pageBreakPreview" ? style : undefined }]
       : [{ ...flags, state: "normal", style }];
     for (const ri of sheet.autoFilter.hiddenRows) {
-      worksheet.getRow(ri + 1).hidden = true;
+      const row = worksheet.getRow(ri + 1);
+      row.hidden = true;
+      if (row.height === undefined && !row.hasValues) row.height = sheet.rows.getHeight(ri) / PT_TO_PX;
     }
   }
 }
@@ -184,10 +188,10 @@ function writeColumns(worksheet: ExcelJS.Worksheet, sheet: Sheet): void {
     if (key === "len" || !value || typeof value !== "object") {
       continue;
     }
-    const width = (value as { width?: number }).width;
-    if (width === undefined || width === DEFAULT_COL_WIDTH) {
-      continue;
-    }
-    worksheet.getColumn(Number(key) + 1).width = width / COL_CHAR_PX;
+    const { width, hidden } = value as { width?: number; hidden?: boolean };
+    if (!hidden && (width === undefined || width === DEFAULT_COL_WIDTH)) continue;
+    const column = worksheet.getColumn(Number(key) + 1);
+    column.width = (width ?? DEFAULT_COL_WIDTH) / COL_CHAR_PX;
+    if (hidden) column.hidden = true;
   }
 }

@@ -17,12 +17,6 @@
   color: #fff;
 }
 
-.ho-sheet-brand {
-  flex: none;
-  font-size: 13px;
-  font-weight: 600;
-}
-
 .ho-sheet-tabs-label {
   display: flex;
   flex: none;
@@ -545,6 +539,14 @@
   color: #174c3d;
 }
 
+.ho-sheet-title-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
 .ho-sheet-quick-access {
   display: flex;
   flex: none;
@@ -552,7 +554,6 @@
 }
 
 .ho-sheet-file-actions {
-  margin-left: auto;
   border-left: 1px solid #ffffff38;
   padding-left: 6px;
 }
@@ -575,14 +576,6 @@
 .ho-sheet-quick-access button:disabled { opacity: .35; cursor: default; }
 .ho-sheet-quick-access .ho-sheet-icon { width: 18px; height: 18px; flex: none; color: inherit; }
 .ho-sheet-history-actions button { background: #ffffff17; }
-
-.ho-sheet-ribbon-tools {
-  display: none;
-  min-height: 90px;
-  padding: 5px 8px 3px;
-}
-
-.ho-sheet-ribbon-tools.is-on { display: flex; }
 
 @media (max-width: 620px) {
   .ho-sheet-ribbon-title {

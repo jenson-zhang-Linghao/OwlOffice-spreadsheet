@@ -93,7 +93,7 @@ export class NoteLayer {
       for (const { ri, ci, text } of notes) {
         const previewing = this.preview?.ri === ri && this.preview.ci === ci;
         if (!previewing && !this.showing(sheet, ri, ci)) continue;
-        if (!visible.some((range) => range.includes(ri, ci)) || sheet.isRowHidden(ri)) continue;
+        if (!visible.some((range) => range.includes(ri, ci)) || sheet.isRowHidden(ri) || sheet.cols.isHidden(ci)) continue;
         const box = sheet.cellBox(ri, ci);
         const { x, y } = cellScreenXY(sheet, box.x, box.y, scroll.scrollLeft, scroll.scrollTop);
         const clipX = minX + (ci >= sheet.freeze[1] ? frozenWidth : 0);

@@ -84,6 +84,16 @@ export class InputController {
     }
     const meta = event.metaKey || event.ctrlKey;
     const key = event.key;
+    if (key === "ContextMenu" || (event.shiftKey && key === "F10")) {
+      event.preventDefault();
+      ws.showKeyboardContextMenu();
+      return;
+    }
+    if (meta && key === "1" && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      ws.openCellFormat();
+      return;
+    }
     if (this.handleFind(event, meta, key)) {
       return;
     }
@@ -95,7 +105,7 @@ export class InputController {
     }
     if (key === "Escape") {
       event.preventDefault();
-      ws.clearClipboard();
+      if (!ws.cancelResize()) ws.clearClipboard();
       return;
     }
     if (this.handleNavigation(event, meta, key)) {
@@ -169,6 +179,13 @@ export class InputController {
     }
     const ws = this.workspace;
     const lower = key.toLowerCase();
+    const hideRow = event.code === "Digit9" || key === "9" || key === "(";
+    const hideColumn = event.code === "Digit0" || key === "0" || key === ")";
+    if (!event.altKey && (hideRow || hideColumn)) {
+      event.preventDefault();
+      ws.setDimensionsHidden(hideRow ? "row" : "column", !event.shiftKey);
+      return true;
+    }
     if (lower === "z") {
       event.preventDefault();
       if (event.shiftKey) {
@@ -350,8 +367,8 @@ export class InputController {
   private goHome(shift: boolean, meta: boolean): void {
     const ws = this.workspace;
     const sheet = ws.sheet();
-    const ri = meta ? 0 : ws.selection.ri;
-    const ci = 0;
+    const ri = meta ? sheet.visibleDimension("row", 0, 1) ?? 0 : ws.selection.ri;
+    const ci = sheet.visibleDimension("column", 0, 1) ?? 0;
     if (shift) {
       ws.selection.extendTo(ri, ci, sheet);
     } else {

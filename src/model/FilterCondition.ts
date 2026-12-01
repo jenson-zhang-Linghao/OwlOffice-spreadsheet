@@ -20,7 +20,7 @@ export class FilterCondition {
     if (this.operator === "all") {
       return true;
     }
-    if (this.operator === "in") {
+    if (this.operator === "in" || this.operator === "value-in") {
       return this.value.includes(text);
     }
     return false;

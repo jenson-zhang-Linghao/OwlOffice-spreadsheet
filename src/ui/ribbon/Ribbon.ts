@@ -8,7 +8,7 @@ import { ensureFontOption } from "./Fonts";
 import { RibbonIcons, ribbonButton } from "./RibbonIcons";
 
 import { formulaRibbonMarkup, syncFormulaRibbon } from "./FormulaRibbon";
-import { homeRibbonMarkup, toolsRibbonMarkup } from "./HomeRibbon";
+import { homeRibbonMarkup } from "./HomeRibbon";
 import { insertRibbonMarkup } from "./InsertRibbon";
 import { layoutRibbonMarkup, syncLayoutRibbon } from "./LayoutRibbon";
 import type { PagePalette } from "../../model/PageLayout";
@@ -43,20 +43,10 @@ export interface RibbonActions {
   merge(): void;
   unmerge(): void;
   insertImage(): void;
-  deleteImage(): void;
   toggleAutoFilter(): void;
   toggleFreeze(): void;
   insertFunction(name: string): void;
   togglePaintFormat(): void;
-  setSelectionPriority(priority: number): void;
-  setSelectionShape(shape: string): void;
-  setSelectionVerdict(verdict: string): void;
-  clearSelectionPriority(): void;
-  clearSelectionShape(): void;
-  unmarkSelection(): void;
-  clearSheetMarks(): void;
-  editNote(): void;
-  deleteNote(): void;
   appendRowsBelow(): void;
   formatState(): FormatState;
   setEditControlEnabled?(on: boolean): void;
@@ -121,13 +111,6 @@ export class Ribbon {
     this.toggle("autofilter", state.autoFilter);
     this.toggle("freeze", state.freeze);
     this.toggle("paintformat", state.paintFormat);
-    this.el.querySelector("[data-mark-toggle=note-mark]")?.classList.toggle("is-on", !!(state.selectionPriority || state.selectionShape || state.selectionVerdict || state.selectionHasNote));
-    this.setDisabled("unmark", state.markCount === 0);
-    this.setDisabled("unmark-sheet", state.markCount === 0);
-    this.setDisabled("delete-note", !state.selectionHasNote);
-    this.markSelectedChip("priority", state.selectionPriority ? String(state.selectionPriority) : "");
-    this.markSelectedChip("shape", state.selectionShape ?? "");
-    this.markSelectedChip("verdict", state.selectionVerdict ?? "");
     this.setDisabled("insert-sheet", !state.canChangeSheetTabs);
     this.setDisabled("delete-sheet", !state.canChangeSheetTabs || state.sheetNames.length < 2);
     this.setDisabled("undo", !state.canUndo);
@@ -218,7 +201,7 @@ export class Ribbon {
       this.openMoreColor(more.dataset.moreColor as "color" | "fill");
       return;
     }
-    const chip = el.closest<HTMLElement>("[data-color], [data-fill], [data-border], [data-priority], [data-shape], [data-verdict], [data-clear-priority], [data-clear-shape]");
+    const chip = el.closest<HTMLElement>("[data-color], [data-fill], [data-border]");
     if (chip?.dataset.color) {
       this.actions.applyFormat({ type: "color", value: chip.dataset.color });
       this.closeDrops();
@@ -233,36 +216,6 @@ export class Ribbon {
     }
     if (chip?.dataset.border) {
       this.actions.applyBorder(chip.dataset.border as BorderMode);
-      this.closeDrops();
-      this.sync();
-      return;
-    }
-    if (chip?.dataset.priority) {
-      this.actions.setSelectionPriority(Number(chip.dataset.priority));
-      this.closeDrops();
-      this.sync();
-      return;
-    }
-    if (chip?.dataset.shape) {
-      this.actions.setSelectionShape(chip.dataset.shape);
-      this.closeDrops();
-      this.sync();
-      return;
-    }
-    if (chip?.dataset.verdict) {
-      this.actions.setSelectionVerdict(chip.dataset.verdict);
-      this.closeDrops();
-      this.sync();
-      return;
-    }
-    if (chip?.hasAttribute("data-clear-priority")) {
-      this.actions.clearSelectionPriority();
-      this.closeDrops();
-      this.sync();
-      return;
-    }
-    if (chip?.hasAttribute("data-clear-shape")) {
-      this.actions.clearSelectionShape();
       this.closeDrops();
       this.sync();
       return;
@@ -352,22 +305,12 @@ export class Ribbon {
       this.actions.deleteChart?.();
     } else if (act === "show-formula-tab") {
       this.switchTab("formula");
-    } else if (act === "delete-image") {
-      this.actions.deleteImage();
     } else if (act === "autofilter") {
       this.actions.toggleAutoFilter();
     } else if (act === "freeze") {
       this.actions.toggleFreeze();
     } else if (act === "paintformat") {
       this.actions.togglePaintFormat();
-    } else if (act === "unmark") {
-      this.actions.unmarkSelection();
-    } else if (act === "unmark-sheet") {
-      this.actions.clearSheetMarks();
-    } else if (act === "note" || act === "edit-note") {
-      this.actions.editNote();
-    } else if (act === "delete-note") {
-      this.actions.deleteNote();
     } else if (act === "append-row") {
       this.actions.appendRowsBelow();
     } else if (act === "bold" || act === "italic" || act === "underline" || act === "strike" || act === "clear" || act === "textwrap") {
@@ -447,7 +390,7 @@ export class Ribbon {
     this.el.querySelectorAll("[data-ribbon-tab]").forEach((button) => {
       button.classList.toggle("is-on", button.getAttribute("data-ribbon-tab") === name);
     });
-    for (const panel of ["home", "insert", "layout", "tools", "formula", "review", "view", "options"]) {
+    for (const panel of ["home", "insert", "layout", "formula", "review", "view", "options"]) {
       this.el.querySelector(`.ho-sheet-ribbon-${panel}`)?.classList.toggle("is-on", name === panel);
     }
   }
@@ -498,13 +441,6 @@ export class Ribbon {
     });
   }
 
-  private markSelectedChip(kind: "priority" | "shape" | "verdict", value: string): void {
-    const attr = kind === "priority" ? "data-priority" : kind === "shape" ? "data-shape" : "data-verdict";
-    this.el.querySelectorAll<HTMLElement>(`[${attr}]`).forEach((button) => {
-      button.classList.toggle("is-selected", (button.getAttribute(attr) ?? "") === value);
-    });
-  }
-
   private toggle(act: string, on: boolean): void {
     this.el.querySelector(`[data-act="${act}"]`)?.classList.toggle("is-on", on);
   }
@@ -519,7 +455,6 @@ export class Ribbon {
   private markup(): string {
     return `
       <div class="ho-sheet-ribbon-title">
-        <div class="ho-sheet-brand">表格</div>
         <div class="ho-sheet-tabs-label">
           <button type="button" data-ribbon-tab="home" class="is-on">开始</button>
           <button type="button" data-ribbon-tab="insert">插入</button>
@@ -527,22 +462,23 @@ export class Ribbon {
           <button type="button" data-ribbon-tab="formula">公式</button>
           <button type="button" data-ribbon-tab="review">审阅</button>
           <button type="button" data-ribbon-tab="view">视图</button>
-          <button type="button" data-ribbon-tab="tools">工具</button>
           ${this.templateMode ? `<button type="button" data-ribbon-tab="options">选项</button>` : ""}
-        </div>
-        <div class="ho-sheet-quick-access ho-sheet-history-actions" role="group" aria-label="编辑历史">
-          ${ribbonButton("undo", "撤销", RibbonIcons.undo)}
-          ${ribbonButton("redo", "重做", RibbonIcons.redo)}
         </div>
         <div class="ho-sheet-meta" data-meta></div>
         <div class="ho-sheet-save-status" data-save-status></div>
         <div class="ho-sheet-caption" data-caption tabindex="0" title="点击选中后可复制">未命名工作簿</div>
-        <div class="ho-sheet-quick-access ho-sheet-file-actions" role="group" aria-label="文件操作">
-          ${ribbonButton("new", "新建工作簿", RibbonIcons.fileNew)}
-          ${ribbonButton("open", "打开 Excel 工作簿", RibbonIcons.fileOpen)}
-          ${ribbonButton("save", "保存 Excel 工作簿", RibbonIcons.fileSave)}
-          ${this.actions.loadTemplate ? ribbonButton("load-template", "加载模版", RibbonIcons.fileTemplate) : ""}
-          ${ribbonButton("print", "打印预览", RibbonIcons.print)}
+        <div class="ho-sheet-title-actions">
+          <div class="ho-sheet-quick-access ho-sheet-history-actions" role="group" aria-label="编辑历史">
+            ${ribbonButton("undo", "撤销", RibbonIcons.undo)}
+            ${ribbonButton("redo", "重做", RibbonIcons.redo)}
+          </div>
+          <div class="ho-sheet-quick-access ho-sheet-file-actions" role="group" aria-label="文件操作">
+            ${ribbonButton("new", "新建工作簿", RibbonIcons.fileNew)}
+            ${ribbonButton("open", "打开 Excel 工作簿", RibbonIcons.fileOpen)}
+            ${ribbonButton("save", "保存 Excel 工作簿", RibbonIcons.fileSave)}
+            ${this.actions.loadTemplate ? ribbonButton("load-template", "加载模版", RibbonIcons.fileTemplate) : ""}
+            ${ribbonButton("print", "打印预览", RibbonIcons.print)}
+          </div>
         </div>
       </div>
       ${homeRibbonMarkup()}
@@ -550,7 +486,6 @@ export class Ribbon {
       ${layoutRibbonMarkup()}
       ${reviewRibbonMarkup()}
       ${viewRibbonMarkup()}
-      ${toolsRibbonMarkup()}
       ${formulaRibbonMarkup()}
       ${this.templateMode ? `
       <div class="ho-sheet-ribbon-options">

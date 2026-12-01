@@ -70,6 +70,38 @@ describe("xlsx import", () => {
     expect(loaded.sheets[0].merges.getFirstIncludes(1, 1)?.toString()).toBe("A2:B2");
   });
 
+  it("preserves native hidden rows and columns, their sizes, and an overlapping filter", async () => {
+    const book = Workbook.blank("隐藏");
+    const sheet = book.active();
+    ["区域", "华南", "华北", "东北"].forEach((value, ri) => sheet.rows.setCellText(ri, 0, value));
+    sheet.rows.setHeight(1, 31);
+    sheet.rows.setHidden(1, true);
+    sheet.rows.setHidden(8, true);
+    sheet.cols.setWidth(2, 92);
+    sheet.cols.setHidden(2, true);
+    sheet.restoreFilter({ ref: "A1:A4", filters: [{ ci: 0, operator: "value-in", value: ["华北"] }] });
+
+    const bytes = await new XlsxWriter().write(book);
+    const zip = await JSZip.loadAsync(bytes);
+    const xml = await zip.file("xl/worksheets/sheet1.xml")!.async("string");
+    expect(xml).toMatch(/<row r="2"[^>]*hidden="1"/);
+    expect(xml).toMatch(/<row r="9"[^>]*hidden="1"/);
+    expect(xml).toMatch(/<col min="3" max="3"[^>]*hidden="1"/);
+
+    const loaded = (await new XlsxReader().read(bytes)).active();
+    expect(loaded.isRowHidden(3)).toBe(true);
+    loaded.restoreFilter({ ref: "A1:A4", filters: [] });
+    expect([...loaded.rows.hiddenIndexes()]).toEqual([1, 8]);
+    expect(loaded.isRowHidden(3)).toBe(false);
+    expect(loaded.cols.isHidden(2)).toBe(true);
+    expect(loaded.cols.visibleWidth(2)).toBe(0);
+    loaded.rows.setHidden(1, false);
+    loaded.cols.setHidden(2, false);
+    expect(loaded.visibleRowHeight(1)).toBe(31);
+    expect(loaded.cols.visibleWidth(2)).toBe(92);
+    expect(loaded.getCell(1, 0)?.text).toBe("华南");
+  });
+
   it("preserves formula result types and the worksheet's native show-formulas setting", async () => {
     const book = Workbook.blank("公式");
     const sheet = book.active();
@@ -169,6 +201,28 @@ describe("xlsx import", () => {
     const moved = (await reader.read(await zip.generateAsync({ type: "arraybuffer" }))).active();
     expect(moved.getCell(3, 3)?.comment).toEqual(thread);
     expect(moved.getCell(2, 2)?.comment).toBeUndefined();
+  });
+
+  it.each([false, true])("roundtrips value filters in a range or table (table=%s)", async (table) => {
+    const book = Workbook.blank("筛选");
+    const sheet = book.active();
+    sheet.rows.setCellText(1, 1, "商品");
+    sheet.rows.setCellText(1, 2, "地区");
+    sheet.rows.setCellText(2, 1, "甲");
+    sheet.rows.setCellText(2, 2, "华北 & 东北");
+    sheet.rows.setCellText(3, 1, "乙");
+    sheet.rows.setCellText(3, 2, "华东");
+    sheet.rows.setCellText(4, 1, "丙");
+    if (table) sheet.styledTables = [{ ref: "B2:C5", name: "Table1", header: true, striped: true, theme: "TableStyleMedium2" }];
+    sheet.restoreFilter({ ref: "B2:C5", filters: [{ ci: 2, operator: "value-in", value: ["华北 & 东北", ""] }] });
+    const bytes = await new XlsxWriter().write(book);
+    const zip = await JSZip.loadAsync(bytes);
+    const xml = await zip.file(table ? "xl/tables/table1.xml" : "xl/worksheets/sheet1.xml")!.async("string");
+    expect(xml).toContain('<filterColumn colId="1"><filters blank="1"><filter val="华北 &amp; 东北"/></filters></filterColumn>');
+
+    const loaded = (await new XlsxReader().read(bytes)).active();
+    expect(loaded.captureFilter().filters).toEqual([{ ci: 2, operator: "value-in", value: ["华北 & 东北", ""] }]);
+    expect([...loaded.autoFilter.hiddenRows]).toEqual([3]);
   });
 
   it("roundtrips autofilter range", async () => {

@@ -11,7 +11,7 @@ import { formatPlainNumber, isGeneralFormat, isTextFormat } from "../../model/Nu
 import { Sheet } from "../../model/Sheet";
 import { Workbook } from "../../model/Workbook";
 import { xy2expr } from "../../shared/alphabet";
-import { DEFAULT_COL_LEN, DEFAULT_COL_WIDTH, DEFAULT_ROW_LEN, PT_TO_PX } from "../../shared/constants";
+import { DEFAULT_COL_LEN, DEFAULT_ROW_LEN, PT_TO_PX } from "../../shared/constants";
 import { excelColorToCss, type ExcelColor } from "./excelColor";
 import { applyCellMarksToWorkbook, isCellMarksSheet, readCellMarks } from "./cellMarks";
 import { applyCheckmarksToWorkbook, isCheckmarksSheet, readCheckmarks } from "./checkmarks";
@@ -64,7 +64,7 @@ export class XlsxReader {
 
   private readSheet(excel: ExcelJS.Workbook, worksheet: ExcelJS.Worksheet): Sheet {
     const rowCount = Math.max(DEFAULT_ROW_LEN, worksheet.rowCount || 0);
-    const colCount = Math.max(DEFAULT_COL_LEN, worksheet.columnCount || 0);
+    const colCount = Math.max(DEFAULT_COL_LEN, worksheet.columnCount || 0, worksheet.columns?.length ?? 0);
     const sheet = new Sheet(worksheet.name || "Sheet1", rowCount, colCount);
     sheet.pageLayout = readExcelPageLayout(excel, worksheet);
     sheet.viewZoom = normalizeSheetZoom(worksheet.views?.[0]?.zoomScale);
@@ -73,6 +73,7 @@ export class XlsxReader {
 
     worksheet.eachRow({ includeEmpty: true }, (row, rowNumber) => {
       const ri = rowNumber - 1;
+      if (row.hidden) sheet.rows.setHidden(ri, true);
       if (row.height) {
         sheet.rows.setHeight(ri, Math.round(row.height * PT_TO_PX));
       }
@@ -249,9 +250,11 @@ function convertBorder(border: Partial<ExcelJS.Borders> | undefined): BorderStyl
 function applyColumns(worksheet: ExcelJS.Worksheet, sheet: Sheet): void {
   const count = Math.max(worksheet.columnCount || 0, worksheet.columns?.length || 0);
   for (let i = 1; i <= count; i += 1) {
-    const width = worksheet.getColumn(i).width;
+    const column = worksheet.getColumn(i);
+    if (column.hidden) sheet.cols.setHidden(i - 1, true);
+    const width = column.width;
     if (width) {
-      sheet.cols.setWidth(i - 1, Math.max(DEFAULT_COL_WIDTH / 2, Math.round(width * COL_CHAR_PX)));
+      sheet.cols.setWidth(i - 1, Math.max(1, Math.round(width * COL_CHAR_PX)));
     }
   }
 }

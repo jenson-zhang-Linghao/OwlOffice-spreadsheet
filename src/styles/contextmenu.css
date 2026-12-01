@@ -134,3 +134,39 @@
   border-color: #2f7bf6;
   box-shadow: 0 0 0 2px #2f7bf6;
 }
+
+.ho-sheet-grid-menu,
+.ho-sheet-grid-menu .ho-sheet-submenu-panel {
+  width: max-content;
+  min-width: min(178px, calc(100vw - 8px));
+  max-width: calc(100vw - 8px);
+  max-height: calc(100dvh - 8px);
+  overflow: auto;
+  scrollbar-width: thin;
+  outline: none;
+}
+
+.ho-sheet-grid-menu > button,
+.ho-sheet-grid-menu .ho-sheet-submenu-trigger,
+.ho-sheet-grid-menu .ho-sheet-submenu-panel > button {
+  position: relative;
+  height: 26px;
+  gap: 8px;
+  padding-left: 30px;
+  white-space: nowrap;
+}
+
+.ho-sheet-grid-menu .ho-sheet-icon {
+  position: absolute;
+  left: 8px;
+  width: 16px;
+  height: 16px;
+  color: #28765d;
+}
+
+.ho-sheet-grid-menu button:disabled .ho-sheet-icon { color: inherit; }
+.ho-sheet-grid-menu button kbd { margin-left: auto; color: #62786e; font: inherit; font-size: 10px; }
+.ho-sheet-grid-menu .ho-sheet-submenu-trigger { justify-content: flex-start; }
+.ho-sheet-grid-menu .ho-sheet-submenu-arrow { margin-left: auto; }
+.ho-sheet-grid-menu .ho-sheet-submenu-panel { position: fixed; }
+.ho-sheet-grid-menu .ho-sheet-mark-menu { min-width: min(220px, calc(100vw - 16px)); }

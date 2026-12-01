@@ -131,24 +131,24 @@ function paintHGrid(
   edge: "top" | "bottom",
 ): void {
   let start: number | undefined;
+  let end = 0;
   const flush = (end: number): void => {
     if (start !== undefined && end > start) {
       draw.line(start, y, end, y, GRID_COLOR);
     }
     start = undefined;
   };
-  for (let ci = visible.sci; ci <= visible.eci; ci += 1) {
+  for (const ci of sheet.eachViewColumn(visible.sci, visible.eci)) {
     const x = sheet.colLeft(ci) - scrollX;
-    const width = sheet.cols.getWidth(ci);
+    const width = sheet.cols.visibleWidth(ci);
     if (hidesHGrid(sheet, ri, ci, edge)) {
       flush(x);
     } else if (start === undefined) {
       start = x;
     }
-    if (ci === visible.eci) {
-      flush(hidesHGrid(sheet, ri, ci, edge) ? x : x + width);
-    }
+    end = x + width;
   }
+  flush(end);
 }
 
 function paintVGrid(
@@ -190,7 +190,7 @@ function paintCells(
 ): void {
   const painted = new Set<string>();
   for (const row of rows) {
-    for (let ci = visible.sci; ci <= visible.eci; ci += 1) {
+    for (const ci of sheet.eachViewColumn(visible.sci, visible.eci)) {
       const origin = sheet.mergeOrigin(row.ri, ci);
       const key = `${origin.ri},${origin.ci}`;
       if (painted.has(key)) {

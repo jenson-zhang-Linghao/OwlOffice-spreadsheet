@@ -6,7 +6,6 @@ import { SheetTabs } from "./ui/sheettabs/SheetTabs";
 import { StatusBar } from "./ui/statusbar/StatusBar";
 import { PageLayoutCommands } from "./ui/layout/PageLayoutCommands";
 import { openFunctionDialog } from "./ui/workspace/FunctionDialog";
-import { HomeCommands } from "./ui/workspace/HomeCommands";
 import { Workspace } from "./ui/workspace/Workspace";
 import { openZoomDialog } from "./ui/workspace/ZoomDialog";
 import { validateSheetName } from "./model/Workbook";
@@ -64,10 +63,9 @@ const tabs = new SheetTabs(tabsHost, workspace);
 const statusBar = new StatusBar(statusHost, workspace);
 let saveRequest = 0;
 
-const home = new HomeCommands(workspace);
 const pageLayout = new PageLayoutCommands(workspace);
 const ribbon = new Ribbon(ribbonHost, {
-  homeCommand: (command) => home.run(command),
+  homeCommand: (command) => workspace.homeCommands.run(command),
   formulaCommand: (command) => {
     switch (command) {
       case "insert": openFunctionDialog(workspace); break;
@@ -147,20 +145,10 @@ const ribbon = new Ribbon(ribbonHost, {
   merge: () => workspace.mergeSelection(),
   unmerge: () => workspace.unmergeSelection(),
   insertImage: () => workspace.pickImage(),
-  deleteImage: () => workspace.deleteSelectedImage(),
   toggleAutoFilter: () => workspace.toggleAutoFilter(),
   toggleFreeze: () => workspace.toggleFreeze(),
   insertFunction: (name) => workspace.insertFunction(name),
   togglePaintFormat: () => workspace.togglePaintFormat(),
-  setSelectionPriority: (priority) => workspace.setSelectionPriority(priority),
-  setSelectionShape: (shape) => workspace.setSelectionShape(shape),
-  setSelectionVerdict: (verdict) => workspace.setSelectionVerdict(verdict),
-  clearSelectionPriority: () => workspace.clearSelectionPriority(),
-  clearSelectionShape: () => workspace.clearSelectionShape(),
-  unmarkSelection: () => workspace.unmarkSelection(),
-  clearSheetMarks: () => workspace.clearSheetMarks(),
-  editNote: () => workspace.editNote(),
-  deleteNote: () => workspace.deleteNote(),
   appendRowsBelow: () => askAppendRows(),
   formatState: () => workspace.formatState(),
   setEditControlEnabled: (on) => workspace.setEditControlEnabled(on),

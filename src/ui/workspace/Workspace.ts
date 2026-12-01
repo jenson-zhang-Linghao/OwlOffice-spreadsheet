@@ -20,7 +20,7 @@ import { InsertRowCommand } from "../../edit/InsertRowCommand";
 import { MergeCommand } from "../../edit/MergeCommand";
 import { PaintFormatCommand } from "../../edit/PaintFormatCommand";
 import { PasteCommand } from "../../edit/PasteCommand";
-import { ResizeCommand } from "../../edit/ResizeCommand";
+import { ResizeCommand, captureDimensionSizes, setDimensionSizes, type DimensionAxis, type DimensionSizes } from "../../edit/ResizeCommand";
 import { SetCellMarksCommand } from "../../edit/SetCellMarksCommand";
 import { SetCellCommentCommand } from "../../edit/SetCellCommentCommand";
 import { SetCellNoteCommand } from "../../edit/SetCellNoteCommand";
@@ -30,7 +30,9 @@ import { SetFreezeCommand } from "../../edit/SetFreezeCommand";
 import { ToggleAutoFilterCommand } from "../../edit/ToggleAutoFilterCommand";
 import { UnmergeCommand } from "../../edit/UnmergeCommand";
 import { UpdateImageCommand } from "../../edit/UpdateImageCommand";
-import { ContextMenu, type MenuAction } from "../contextmenu/ContextMenu";
+import { ContextMenu, type ContextMenuKind, type MenuAction } from "../contextmenu/ContextMenu";
+import { HomeCommands } from "./HomeCommands";
+import { openCellFormatDialog } from "./CellFormatDialog";
 import {
   applyPointRef,
   isFormulaText,
@@ -123,6 +125,7 @@ export class Workspace implements EditHost {
   readonly cellBadges = new CellBadges();
   readonly clipboard = new Clipboard();
   readonly engineInst = new FormulaEngine();
+  readonly homeCommands = new HomeCommands(this);
   editing = false;
   formulaBarCommit: (() => void) | null = null;
   formulaBarApply: ((text: string, cursor: number) => void) | null = null;
@@ -163,7 +166,7 @@ export class Workspace implements EditHost {
   private readonly stopImageReady: () => void;
   private readonly findUi = new FindDialog(this);
   onRequestDropdownOptions: ((current: string[], apply: (options: string[]) => void) => void) | null = null;
-  private resizePrev = 0;
+  private resizeDrag?: { sheet: Sheet; axis: DimensionAxis; initial: number; before: DimensionSizes; size?: number };
   private focusTimer = 0;
   private readonly resizeObserver: ResizeObserver;
   selectedImageId: number | undefined;
@@ -175,7 +178,7 @@ export class Workspace implements EditHost {
 
   constructor(host: HTMLElement, options?: { templateMode?: boolean }) {
     this.templateMode = options?.templateMode === true;
-    this.menu = new ContextMenu((action, value) => this.onMenu(action, value), { templateMode: this.templateMode });
+    this.menu = new ContextMenu((action, value) => this.onMenu(action, value));
     this.root = host;
     host.classList.add("ho-sheet-workspace");
     host.innerHTML = `
@@ -465,7 +468,6 @@ export class Workspace implements EditHost {
   }
 
   emitUi(): void {
-    this.menu.setEditControl(this.editControlEnabled());
     for (const listener of this.uiListeners) {
       listener();
     }
@@ -478,7 +480,9 @@ export class Workspace implements EditHost {
   }
 
   destroy(): void {
+    this.cancelResize();
     this.stopImageReady();
+    this.menu.destroy();
     this.printUi.destroy();
     this.filterMenu.hide();
     this.findUi.destroy();
@@ -567,6 +571,8 @@ export class Workspace implements EditHost {
   }
 
   newBlank(): void {
+    this.cancelResize();
+    this.menu.hide();
     this.printUi.close();
     this.chartEditor.close();
     this.filterMenu.hide();
@@ -623,6 +629,8 @@ export class Workspace implements EditHost {
   private replaceWorkbook(book: Workbook, caption: string): void {
     this.printUi.close();
     this.chartEditor.close();
+    this.cancelResize();
+    this.menu.hide();
     this.workbook = book;
     this.sheetViews = new WeakMap();
     if (this.templateMode) {
@@ -630,8 +638,10 @@ export class Workspace implements EditHost {
     }
     this.engineInst.attach(book);
     this.engineInst.recalculate(book.active());
+    for (const sheet of book.sheets) sheet.refreshFilterView();
     this.history.clear();
-    this.selection.set(0, 0, this.sheet());
+    const active = this.sheet();
+    this.selection.set(active.visibleDimension("row", 0, 1) ?? 0, active.visibleDimension("column", 0, 1) ?? 0, active);
     this.selectedImageId = undefined;
     this.clipboard.clear();
     this.cancelPaintFormat(false);
@@ -1137,34 +1147,161 @@ export class Workspace implements EditHost {
     this.afterChange();
   }
 
-  beginResize(type: "row" | "column", index: number): void {
-    this.resizePrev = type === "row" ? this.sheet().rows.getHeight(index) : this.sheet().cols.getWidth(index);
+  beginResize(axis: DimensionAxis, index: number): boolean {
+    if (this.rejectLocked("structure")) return false;
+    this.cancelResize();
+    const sheet = this.sheet();
+    const selected = axis === "row" ? this.selection.coversRow(index) : this.selection.coversCol(index);
+    const indexes = selected && this.selection.selectsWholeDimensions(axis, sheet)
+      ? this.selection.dimensionIndexes(axis) : [index];
+    this.resizeDrag = {
+      sheet, axis, before: captureDimensionSizes(sheet, axis, indexes),
+      initial: axis === "row" ? sheet.rows.getHeight(index) : sheet.cols.getWidth(index),
+    };
+    return true;
   }
 
-  syncPreview(): void {
+  previewResize(delta: number): void {
+    const drag = this.resizeDrag;
+    if (!drag || drag.sheet !== this.sheet()) return;
+    const size = Math.max(drag.axis === "row" ? MIN_ROW_HEIGHT : MIN_COL_WIDTH, Math.round(drag.initial + delta));
+    if (size === (drag.size ?? drag.initial)) return;
+    drag.size = size;
+    setDimensionSizes(drag.sheet, drag.axis, new Map(Array.from(drag.before.keys(), (index) => [index, size])));
     this.syncSizer();
     this.render();
   }
 
-  finishResize(type: "row" | "column", index: number): void {
-    const next = type === "row" ? this.sheet().rows.getHeight(index) : this.sheet().cols.getWidth(index);
-    const prev = this.resizePrev;
-    if (next === prev) {
-      this.afterChange();
-      return;
-    }
-    if (type === "row") {
-      this.sheet().rows.setHeight(index, prev);
+  finishResize(): void {
+    const drag = this.resizeDrag;
+    if (!drag) return;
+    this.resizeDrag = undefined;
+    if (drag.size === undefined) return;
+    setDimensionSizes(drag.sheet, drag.axis, drag.before);
+    if (drag.sheet === this.sheet() && this.canMutateStructure() && drag.size !== drag.initial) {
+      const after = new Map(Array.from(drag.before.keys(), (index) => [index, drag.size]));
+      this.history.do(new ResizeCommand(this, drag.axis, drag.before, after));
     } else {
-      this.sheet().cols.setWidth(index, prev);
+      this.syncSizer();
+      this.render();
     }
-    this.history.do(new ResizeCommand(this, type, index, Math.max(type === "row" ? MIN_ROW_HEIGHT : MIN_COL_WIDTH, next), prev));
   }
 
-  showContextMenu(x: number, y: number): void {
+  cancelResize(): boolean {
+    const drag = this.resizeDrag;
+    if (!drag) return false;
+    this.resizeDrag = undefined;
+    if (drag.size !== undefined) {
+      setDimensionSizes(drag.sheet, drag.axis, drag.before);
+      if (drag.sheet === this.sheet()) {
+        this.syncSizer();
+        this.render();
+      }
+    }
+    return true;
+  }
+
+  setDimensionsHidden(axis: DimensionAxis, hidden: boolean, all = false): void {
+    if (this.rejectLocked("structure")) return;
+    this.cancelResize();
+    const sheet = this.sheet();
+    const indexes = this.visibilityTargets(axis, hidden, all);
+    if (!indexes.length) return;
+    const dimensions = axis === "row" ? sheet.rows : sheet.cols;
+    const apply = (hide: boolean) => {
+      for (const index of indexes) dimensions.setHidden(index, hide);
+      if (sheet === this.sheet()) {
+        const { ri, ci } = this.selection;
+        const active = axis === "row" ? ri : ci;
+        if (dimensions.isHidden(active)) {
+          const next = sheet.visibleDimension(axis, active, 1) ?? sheet.visibleDimension(axis, active, -1);
+          if (next !== undefined) {
+            this.selection.set(axis === "row" ? next : ri, axis === "column" ? next : ci, sheet);
+            this.ensureVisible();
+          }
+        }
+      }
+      this.afterChange();
+    };
+    this.history.do({ do: () => apply(hidden), undo: () => apply(!hidden) });
+  }
+
+  private visibilityTargets(axis: DimensionAxis, hidden: boolean, all = false): number[] {
+    const sheet = this.sheet();
+    const dimensions = axis === "row" ? sheet.rows : sheet.cols;
+    if (all) return [...dimensions.hiddenIndexes()];
+    const selected = [...this.selection.dimensionIndexes(axis)];
+    const affected = selected.filter((index) => index >= 0 && index < dimensions.len && dimensions.isHidden(index) !== hidden);
+    if (hidden) {
+      const visible = dimensions.len - [...dimensions.hiddenIndexes()].length;
+      return affected.length < visible ? affected : [];
+    }
+    if (affected.length || selected.length !== 1) return affected;
+
+    // A visible header directly after a hidden block can reveal that block.
+    const anchor = selected[0];
+    for (let index = anchor - 1; index >= 0 && dimensions.isHidden(index); index -= 1) affected.push(index);
+    if (!affected.length && sheet.visibleDimension(axis, anchor + 1, 1) === undefined) {
+      for (let index = anchor + 1; index < dimensions.len && dimensions.isHidden(index); index += 1) affected.push(index);
+    }
+    return affected;
+  }
+
+  showContextMenu(x: number, y: number, kind: ContextMenuKind = "cell", keyboard = false): void {
+    this.cancelCaptureFocus();
+    this.filterMenu.hide();
+    this.cellSelect.hide();
+    this.hideNoteTip();
+    const sheet = this.sheet();
+    const range = this.selection.range;
     const comment = this.commentSelection();
-    this.menu.setCommentState(comment.thread !== undefined, comment.allowCreate, comment.allowDelete);
-    this.menu.show(x, y);
+    const cell = sheet.getCell(comment.ri, comment.ci);
+    const editable = this.canEditSelection();
+    const structureEditable = this.canMutateStructure();
+    const singleArea = this.selection.extras.length === 0;
+    const filter = sheet.autoFilter;
+    const filterRange = filter.range();
+    const inFilter = filter.active() && filterRange.includes(comment.ri, comment.ci);
+    const merge = sheet.merges.getFirstIncludes(range.sri, range.sci);
+    this.menu.show({
+      kind, editable, activeCellEditable: this.canEditCell(comment.ri, comment.ci), structureEditable,
+      canFormat: editable, canCopy: singleArea, singleArea,
+      canMerge: structureEditable && singleArea && range.multiple() && !merge?.equals(range),
+      canUnmerge: structureEditable && singleArea && sheet.merges.intersects(range),
+      internalCopy: this.clipboard.payload?.mode === "copy",
+      deleteRows: range.rowCount() < sheet.rows.len,
+      deleteColumns: range.colCount() < sheet.cols.len,
+      hideRows: kind === "row" && structureEditable && this.visibilityTargets("row", true).length > 0,
+      hideColumns: kind === "column" && structureEditable && this.visibilityTargets("column", true).length > 0,
+      unhideRows: (kind === "row" || kind === "sheet") && structureEditable && this.visibilityTargets("row", false, kind === "sheet").length > 0,
+      unhideColumns: (kind === "column" || kind === "sheet") && structureEditable && this.visibilityTargets("column", false, kind === "sheet").length > 0,
+      hasComment: !!comment.thread, hasNote: !!cellNoteText(cell),
+      noteShown: this.noteLayer.showing(sheet, comment.ri, comment.ci),
+      templateControls: this.templateMode && this.editControlEnabled(),
+      canSort: singleArea && editable && structureEditable,
+      hasFilter: inFilter, canFilterValue: inFilter && structureEditable && comment.ri > filterRange.sri,
+      hasColumnFilter: inFilter && structureEditable && !!filter.getFilter(comment.ci)?.value.length,
+      filterActive: filter.active(), frozen: sheet.freezeIsActive(),
+    }, x, y, keyboard);
+  }
+
+  showKeyboardContextMenu(): void {
+    const sheet = this.sheet();
+    const range = this.selection.range;
+    const wholeRows = range.sci === 0 && range.eci === sheet.cols.len - 1;
+    const wholeColumns = range.sri === 0 && range.eri === sheet.rows.len - 1;
+    const kind = this.selectedImageId !== undefined ? "image" :
+      wholeRows && wholeColumns ? "sheet" : wholeRows ? "row" : wholeColumns ? "column" : "cell";
+    const box = this.cellScreenRect();
+    const at = this.viewportPoint(box.x, box.y + box.height);
+    const viewport = this.root.getBoundingClientRect();
+    this.showContextMenu(Math.min(viewport.right, Math.max(viewport.left, at.x)),
+      Math.min(viewport.bottom, Math.max(viewport.top, at.y)), kind, true);
+  }
+
+  openCellFormat(): void {
+    if (this.rejectLocked("range")) return;
+    openCellFormatDialog(this);
   }
 
   selectedChart(): SheetChart | undefined {
@@ -1581,6 +1718,7 @@ export class Workspace implements EditHost {
   }
 
   private rememberSheetView(): void {
+    this.cancelResize();
     this.formulaBarCommit?.();
     this.commitEdit("none");
     this.sheetViews.set(this.sheet(), {
@@ -1591,6 +1729,7 @@ export class Workspace implements EditHost {
   }
 
   private restoreSheetView(): void {
+    this.menu.hide();
     this.printUi.close();
     this.cellSelect.hide();
     this.filterMenu.hide();
@@ -1603,7 +1742,7 @@ export class Workspace implements EditHost {
     if (view && view.selection.ranges().every(({ eri, eci }) => eri < sheet.rows.len && eci < sheet.cols.len)) {
       Object.assign(this.selection, view.selection.clone());
     } else {
-      this.selection.set(0, 0, sheet);
+      this.selection.set(sheet.visibleDimension("row", 0, 1) ?? 0, sheet.visibleDimension("column", 0, 1) ?? 0, sheet);
     }
     this.applyViewportZoom();
     this.syncSizer();
@@ -1793,7 +1932,7 @@ export class Workspace implements EditHost {
 
   navigateComment(direction: -1 | 1): boolean {
     const sheet = this.sheet();
-    const entries = this.commentsOnSheet().filter(({ ri }) => !sheet.isRowHidden(ri));
+    const entries = this.commentsOnSheet().filter(({ ri, ci }) => !sheet.isRowHidden(ri) && !sheet.cols.isHidden(ci));
     if (!entries.length) return false;
     if (direction < 0) entries.reverse();
     const origin = this.noteCell();
@@ -1881,7 +2020,8 @@ export class Workspace implements EditHost {
 
   navigateNote(direction: -1 | 1): void {
     const sheet = this.sheet();
-    const notes = this.noteLayer.notes(sheet, this.chartDataRevision).filter(({ ri }) => !sheet.isRowHidden(ri));
+    const notes = this.noteLayer.notes(sheet, this.chartDataRevision)
+      .filter(({ ri, ci }) => !sheet.isRowHidden(ri) && !sheet.cols.isHidden(ci));
     if (!notes.length) return;
     const origin = this.noteCell();
     const ordered = direction === 1 ? notes : notes.reverse();
@@ -2349,6 +2489,7 @@ export class Workspace implements EditHost {
   }
 
   private onScroll = (): void => {
+    this.menu.hide(true);
     this.filterMenu.hide();
     this.cellSelect.hide();
     this.noteTip.hide();
@@ -2363,84 +2504,62 @@ export class Workspace implements EditHost {
   };
 
   private onMenu(action: MenuAction, value?: string): void {
-    if (action === "copy") {
-      void navigator.clipboard.writeText(this.copy());
-    } else if (action === "cut") {
-      void navigator.clipboard.writeText(this.cut());
-    } else if (action === "paste") {
-      this.pasteInternal();
-    } else if (action === "clear") {
-      this.clearSelection();
-    } else if (action === "find") {
-      this.openFind("find");
-    } else if (action === "insert-row") {
-      this.insertRow();
-    } else if (action === "append-row") {
-      if (this.rejectLocked("structure")) {
-        return;
+    switch (action) {
+      case "edit-cell": this.enterEdit(); break;
+      case "format-cells": this.openCellFormat(); break;
+      case "find": this.openFind("find"); break;
+      case "append-row":
+        if (this.rejectLocked("structure")) break;
+        if (this.onRequestAppendRows) this.onRequestAppendRows();
+        else this.appendRowsBelow(1);
+        break;
+      case "hide-rows": this.setDimensionsHidden("row", true); break;
+      case "hide-columns": this.setDimensionsHidden("column", true); break;
+      case "unhide-rows": this.setDimensionsHidden("row", false); break;
+      case "unhide-columns": this.setDimensionsHidden("column", false); break;
+      case "unhide-all-rows": this.setDimensionsHidden("row", false, true); break;
+      case "unhide-all-columns": this.setDimensionsHidden("column", false, true); break;
+      case "merge": this.mergeSelection(); break;
+      case "unmerge": this.unmergeSelection(); break;
+      case "insert-image": this.pickImage(); break;
+      case "delete-image": this.deleteSelectedImage(); break;
+      case "autofilter": this.toggleAutoFilter(); break;
+      case "filter-view": this.openFilterMenu(this.selection.ci); break;
+      case "freeze": this.toggleFreeze(); break;
+      case "set-priority": {
+        const priority = parsePriorityMark(value);
+        if (priority) this.setSelectionPriority(priority);
+        break;
       }
-      if (this.onRequestAppendRows) {
-        this.onRequestAppendRows();
-      } else {
-        this.appendRowsBelow(1);
+      case "set-shape": {
+        const shape = parseShapeMark(value);
+        if (shape) this.setSelectionShape(shape);
+        break;
       }
-    } else if (action === "insert-col") {
-      this.insertColumn();
-    } else if (action === "delete-row") {
-      this.deleteRow();
-    } else if (action === "delete-col") {
-      this.deleteColumn();
-    } else if (action === "merge") {
-      this.mergeSelection();
-    } else if (action === "unmerge") {
-      this.unmergeSelection();
-    } else if (action === "insert-image") {
-      this.pickImage();
-    } else if (action === "delete-image") {
-      this.deleteSelectedImage();
-    } else if (action === "autofilter") {
-      this.toggleAutoFilter();
-    } else if (action === "freeze") {
-      this.toggleFreeze();
-    } else if (action === "set-priority") {
-      const priority = parsePriorityMark(value);
-      if (priority) {
-        this.setSelectionPriority(priority);
+      case "set-verdict": {
+        const verdict = parseVerdictMark(value);
+        if (verdict) this.setSelectionVerdict(verdict);
+        break;
       }
-    } else if (action === "set-shape") {
-      const shape = parseShapeMark(value);
-      if (shape) {
-        this.setSelectionShape(shape);
+      case "unmark": this.unmarkSelection(); break;
+      case "unmark-sheet": this.clearSheetMarks(); break;
+      case "cell-comment": this.onRequestComment?.(this.commentSelection().allowCreate); break;
+      case "delete-cell-comment": {
+        const { ri, ci, thread } = this.commentSelection();
+        if (thread) this.updateComment(this.sheet(), ri, ci, thread);
+        break;
       }
-    } else if (action === "set-verdict") {
-      const verdict = parseVerdictMark(value);
-      if (verdict) {
-        this.setSelectionVerdict(verdict);
-      }
-    } else if (action === "unmark") {
-      this.unmarkSelection();
-    } else if (action === "unmark-sheet") {
-      this.clearSheetMarks();
-    } else if (action === "cell-comment") {
-      const selected = this.commentSelection();
-      this.onRequestComment?.(selected.allowCreate);
-    } else if (action === "delete-cell-comment") {
-      const { ri, ci, thread } = this.commentSelection();
-      if (thread) this.updateComment(this.sheet(), ri, ci, thread);
-    } else if (action === "edit-note") {
-      this.editNote();
-    } else if (action === "delete-note") {
-      this.deleteNote();
-    } else if (action === "allow-edit" || action === "control-text") {
-      this.setSelectionTextEdit();
-    } else if (action === "control-dropdown") {
-      this.requestDropdownOptions();
-    } else if (action === "control-switch") {
-      this.setSelectionControl({ kind: "switch" });
-    } else if (action === "deny-edit") {
-      this.setSelectionEditable(false);
+      case "edit-note": this.editNote(); break;
+      case "toggle-note": this.toggleCurrentNote(); break;
+      case "delete-note": this.deleteNote(); break;
+      case "control-text": this.setSelectionTextEdit(); break;
+      case "control-dropdown": this.requestDropdownOptions(); break;
+      case "control-switch": this.setSelectionControl({ kind: "switch" }); break;
+      case "deny-edit": this.setSelectionEditable(false); break;
+      default: this.homeCommands.run(action); break;
     }
   }
+
 }
 
 export interface FormatState {

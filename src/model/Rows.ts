@@ -4,6 +4,7 @@ import { cellIsBlank, cloneCell, type Cell } from "./Cell";
 
 export interface RowData {
   height?: number;
+  hidden?: boolean;
   cells?: Record<number, Cell>;
 }
 
@@ -34,8 +35,36 @@ export class Rows {
     return this.data.get(ri)?.height ?? this.height;
   }
 
-  setHeight(ri: number, height: number): void {
-    this.getOrNew(ri).height = height;
+  getCustomHeight(ri: number): number | undefined {
+    return this.data.get(ri)?.height;
+  }
+
+  setHeight(ri: number, height: number | undefined): void {
+    if (height !== undefined) this.getOrNew(ri).height = height;
+    else {
+      const row = this.get(ri);
+      if (row) delete row.height;
+      this.prune(ri);
+    }
+  }
+
+  isHidden(ri: number): boolean {
+    return this.data.get(ri)?.hidden === true;
+  }
+
+  *hiddenIndexes(): Generator<number> {
+    for (const [index, item] of this.data) {
+      if (item.hidden) yield index;
+    }
+  }
+
+  setHidden(ri: number, hidden: boolean): void {
+    if (hidden) this.getOrNew(ri).hidden = true;
+    else {
+      const row = this.get(ri);
+      if (row) delete row.hidden;
+      this.prune(ri);
+    }
   }
 
   getCell(ri: number, ci: number): Cell | undefined {
@@ -184,7 +213,8 @@ export class Rows {
       if (Object.keys(cells).length > 0) {
         packed.cells = cells;
       }
-      if (packed.height !== undefined || packed.cells) {
+      if (row.hidden) packed.hidden = true;
+      if (packed.height !== undefined || packed.cells || packed.hidden) {
         out[String(ri)] = packed;
       }
     }
@@ -224,7 +254,7 @@ export class Rows {
     if (!row) {
       return;
     }
-    if (row.height === undefined && (!row.cells || Object.keys(row.cells).length === 0)) {
+    if (row.height === undefined && !row.hidden && (!row.cells || Object.keys(row.cells).length === 0)) {
       this.data.delete(ri);
     }
   }
@@ -236,6 +266,7 @@ function cloneRow(row: RowData): RowData {
     : undefined;
   return {
     height: row.height,
+    ...(row.hidden === true ? { hidden: true } : {}),
     cells,
   };
 }

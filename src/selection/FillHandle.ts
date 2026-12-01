@@ -16,8 +16,8 @@ export function fillHandleBox(
   scrollX: number,
   scrollY: number,
 ): { x: number; y: number; size: number } {
-  const contentX = sheet.colLeft(range.eci) + sheet.cols.getWidth(range.eci);
-  const contentY = sheet.rowTop(range.eri) + sheet.rows.getHeight(range.eri);
+  const contentX = sheet.colLeft(range.eci) + sheet.cols.visibleWidth(range.eci);
+  const contentY = sheet.rowTop(range.eri) + sheet.visibleRowHeight(range.eri);
   const corner = cellScreenXY(sheet, contentX, contentY, scrollX, scrollY);
   return {
     x: corner.x - FILL_HANDLE_SIZE / 2,
@@ -52,23 +52,10 @@ export function hitFillTarget(
   const applied = hitAppliedScroll(sheet, x, y, scrollX, scrollY);
   const contentX = applied.x + x - INDEX_WIDTH;
   const contentY = applied.y + y - HEADER_HEIGHT;
-  const ci = indexAt(
-    contentX,
-    sheet.cols.len,
-    (i) => sheet.cols.getWidth(i),
-    sheet.colLeft(sheet.cols.len),
-    sheet.cols.width,
-  );
-  const ri = indexAt(
-    contentY,
-    sheet.rows.len,
-    (i) => sheet.rows.getHeight(i),
-    sheet.contentHeight(),
-    sheet.rows.height,
-  );
-  if (ri === undefined || ci === undefined) {
-    return undefined;
-  }
+  const ci = sheet.findColAt(Math.max(0, contentX))?.ci ??
+    sheet.cols.len + Math.max(0, Math.floor((contentX - sheet.contentWidth()) / sheet.cols.width));
+  const ri = sheet.findRowAt(Math.max(0, contentY))?.ri ??
+    sheet.rows.len + Math.max(0, Math.floor((contentY - sheet.contentHeight()) / sheet.rows.height));
   return { ri: Math.min(ri, MAX_FILL_INDEX), ci: Math.min(ci, MAX_FILL_INDEX) };
 }
 
@@ -104,26 +91,4 @@ export function resolveFillDest(source: CellRange, ri: number, ci: number): { de
     return null;
   }
   return { dest: new Range(source.sri, sci, source.eri, eci), axis };
-}
-
-function indexAt(
-  offset: number,
-  len: number,
-  sizeAt: (index: number) => number,
-  total: number,
-  fallback: number,
-): number | undefined {
-  if (offset < 0) {
-    return 0;
-  }
-  let pos = 0;
-  for (let i = 0; i < len; i += 1) {
-    const size = sizeAt(i);
-    if (offset < pos + size) {
-      return i;
-    }
-    pos += size;
-  }
-  const extra = Math.floor((offset - total) / Math.max(1, fallback));
-  return len - 1 + Math.max(0, extra + 1);
 }

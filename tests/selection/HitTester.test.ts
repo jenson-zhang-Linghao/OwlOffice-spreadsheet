@@ -34,6 +34,16 @@ describe("HitTester", () => {
     expect(cell?.ri).toBe(1);
   });
 
+  it("hits the visible cell after a hidden row and column", () => {
+    const sheet = new Sheet("s");
+    sheet.rows.setHidden(1, true);
+    sheet.cols.setHidden(1, true);
+    const x = INDEX_WIDTH + sheet.cols.getWidth(0) + 8;
+    const y = HEADER_HEIGHT + sheet.rows.getHeight(0) + 8;
+    const hit = new HitTester();
+    expect(hit.hit(sheet, x, y, 0, 0)).toMatchObject({ kind: "cell", ri: 2, ci: 2 });
+  });
+
   it("keeps frozen cells hit while the scroll pane moves", () => {
     const sheet = new Sheet("s");
     sheet.setFreeze(1, 1);

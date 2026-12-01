@@ -50,14 +50,14 @@ export function paintableBorder(sheet: Sheet, ri: number, ci: number): BorderSty
   if (border.top && !hasSide(sheet, prevVisibleRow(sheet, sri), sci, "bottom")) {
     out.top = border.top;
   }
-  if (border.left && !hasSide(sheet, sri, sci - 1, "right")) {
+  if (border.left && !hasSide(sheet, sri, sheet.visibleDimension("column", sci - 1, -1), "right")) {
     out.left = border.left;
   }
   return out.top || out.right || out.bottom || out.left ? out : undefined;
 }
 
-function hasSide(sheet: Sheet, ri: number | undefined, ci: number, side: keyof BorderStyle): boolean {
-  if (ri === undefined || ri < 0 || ci < 0) {
+function hasSide(sheet: Sheet, ri: number | undefined, ci: number | undefined, side: keyof BorderStyle): boolean {
+  if (ri === undefined || ri < 0 || ci === undefined || ci < 0) {
     return false;
   }
   const origin = sheet.mergeOrigin(ri, ci);

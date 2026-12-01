@@ -190,7 +190,7 @@ export class Sheet {
   }
 
   isRowHidden(ri: number): boolean {
-    return this.autoFilter.hiddenRows.has(ri);
+    return this.rows.isHidden(ri) || this.autoFilter.hiddenRows.has(ri);
   }
 
   hasCheckmark(ri: number, ci: number): boolean {
@@ -479,15 +479,16 @@ export class Sheet {
   colLeft(ci: number): number {
     let x = 0;
     for (let i = 0; i < ci; i += 1) {
-      x += this.cols.getWidth(i);
+      x += this.cols.visibleWidth(i);
     }
     return x;
   }
 
   rowTop(ri: number): number {
+    const target = this.isRowHidden(ri) ? this.visibleDimension("row", ri, 1) : ri;
     let y = 0;
     for (const index of this.eachViewRow()) {
-      if (index === ri) {
+      if (index === target) {
         return y;
       }
       y += this.rows.getHeight(index);
@@ -511,7 +512,7 @@ export class Sheet {
     const view = this.autoFilter.viewRows;
     if (this.autoFilter.active() && view.length > 0) {
       for (const ri of view) {
-        yield ri;
+        if (!this.rows.isHidden(ri)) yield ri;
       }
       return;
     }
@@ -519,6 +520,24 @@ export class Sheet {
       if (!this.isRowHidden(ri)) {
         yield ri;
       }
+    }
+  }
+
+  visibleDimension(axis: "row" | "column", start: number, step: -1 | 1): number | undefined {
+    const len = axis === "row" ? this.rows.len : this.cols.len;
+    for (let index = start; index >= 0 && index < len; index += step) {
+      if (axis === "row" ? !this.isRowHidden(index) : !this.cols.isHidden(index)) return index;
+    }
+    return undefined;
+  }
+
+  visibleRowHeight(ri: number): number {
+    return this.isRowHidden(ri) ? 0 : this.rows.getHeight(ri);
+  }
+
+  *eachViewColumn(start = 0, end = this.cols.len - 1): Generator<number> {
+    for (let ci = start; ci <= end; ci += 1) {
+      if (!this.cols.isHidden(ci)) yield ci;
     }
   }
 
@@ -541,8 +560,8 @@ export class Sheet {
   findColAt(offsetX: number): { ci: number; left: number; width: number } | undefined {
     let left = 0;
     for (let ci = 0; ci < this.cols.len; ci += 1) {
-      const width = this.cols.getWidth(ci);
-      if (offsetX < left + width) {
+      const width = this.cols.visibleWidth(ci);
+      if (width > 0 && offsetX < left + width) {
         return { ci, left, width };
       }
       left += width;
@@ -655,8 +674,8 @@ export class Sheet {
     return {
       x: this.colLeft(ci),
       y: this.rowTop(ri),
-      width: this.cols.getWidth(ci),
-      height: this.rows.getHeight(ri),
+      width: this.cols.visibleWidth(ci),
+      height: this.visibleRowHeight(ri),
     };
   }
 
@@ -669,7 +688,7 @@ export class Sheet {
     let width = 0;
     let height = 0;
     for (let c = sci; c <= eci; c += 1) {
-      width += this.cols.getWidth(c);
+      width += this.cols.visibleWidth(c);
     }
     for (let r = sri; r <= eri; r += 1) {
       if (!this.isRowHidden(r)) {

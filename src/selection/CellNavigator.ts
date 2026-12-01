@@ -56,46 +56,36 @@ export class CellNavigator {
         nextCi = Math.min(nextCi, merge.sci - 1);
       }
     }
+    const row = clamp(nextRi, 0, sheet.rows.len - 1);
+    const col = clamp(nextCi, 0, sheet.cols.len - 1);
     return {
-      ri: clamp(nextRi, 0, sheet.rows.len - 1),
-      ci: clamp(nextCi, 0, sheet.cols.len - 1),
+      ri: dri === 0 ? ri : sheet.visibleDimension("row", row, dri < 0 ? -1 : 1) ??
+        sheet.visibleDimension("row", row, dri < 0 ? 1 : -1) ?? ri,
+      ci: dci === 0 ? ci : sheet.visibleDimension("column", col, dci < 0 ? -1 : 1) ??
+        sheet.visibleDimension("column", col, dci < 0 ? 1 : -1) ?? ci,
     };
   }
 
   static edge(sheet: Sheet, ri: number, ci: number, dri: number, dci: number): { ri: number; ci: number } {
-    const maxR = sheet.rows.len - 1;
-    const maxC = sheet.cols.len - 1;
-    const startFilled = CellNavigator.hasContent(sheet, ri, ci);
     const first = CellNavigator.step(sheet, ri, ci, dri, dci);
-    if (first.ri === ri && first.ci === ci) {
-      return origin(sheet, ri, ci);
-    }
-    let r = first.ri;
-    let c = first.ci;
-    if (startFilled && CellNavigator.hasContent(sheet, r, c)) {
-      while (inBounds(r + dri, c + dci, maxR, maxC) && CellNavigator.hasContent(sheet, r + dri, c + dci)) {
-        r += dri;
-        c += dci;
+    if (first.ri === ri && first.ci === ci) return origin(sheet, ri, ci);
+    const throughData = CellNavigator.hasContent(sheet, ri, ci) && CellNavigator.hasContent(sheet, first.ri, first.ci);
+    let current = first;
+    while (true) {
+      const hasData = CellNavigator.hasContent(sheet, current.ri, current.ci);
+      if (hasData && !throughData) return origin(sheet, current.ri, current.ci);
+      const next = CellNavigator.step(sheet, current.ri, current.ci, dri, dci);
+      if ((next.ri === current.ri && next.ci === current.ci) ||
+        (throughData && !CellNavigator.hasContent(sheet, next.ri, next.ci))) {
+        return origin(sheet, current.ri, current.ci);
       }
-      return origin(sheet, r, c);
+      current = next;
     }
-    while (inBounds(r, c, maxR, maxC) && !CellNavigator.hasContent(sheet, r, c)) {
-      r += dri;
-      c += dci;
-    }
-    if (!inBounds(r, c, maxR, maxC)) {
-      return origin(sheet, clamp(r - dri, 0, maxR), clamp(c - dci, 0, maxC));
-    }
-    return origin(sheet, r, c);
   }
 }
 
 function origin(sheet: Sheet, ri: number, ci: number): { ri: number; ci: number } {
   return sheet.mergeOrigin(ri, ci);
-}
-
-function inBounds(ri: number, ci: number, maxR: number, maxC: number): boolean {
-  return ri >= 0 && ri <= maxR && ci >= 0 && ci <= maxC;
 }
 
 function clamp(value: number, min: number, max: number): number {

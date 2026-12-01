@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EditHost } from "../../src/edit/EditHost";
 import { History } from "../../src/edit/History";
+import { captureDimensionSizes, ResizeCommand } from "../../src/edit/ResizeCommand";
 import { SetCellCommentCommand } from "../../src/edit/SetCellCommentCommand";
 import { SetCellNoteCommand } from "../../src/edit/SetCellNoteCommand";
 import { SetCellTextCommand } from "../../src/edit/SetCellTextCommand";
@@ -17,6 +18,26 @@ function host(sheet: Sheet): EditHost {
 }
 
 describe("history", () => {
+  it.each(["row", "column"] as const)("replays a disjoint %s resize as one operation", (axis) => {
+    const sheet = new Sheet("数据");
+    const other = new Sheet("其他");
+    let active = sheet;
+    const history = new History();
+    if (axis === "row") sheet.rows.setHeight(1, 36);
+    else sheet.cols.setWidth(1, 90);
+    const before = captureDimensionSizes(sheet, axis, [1, 3]);
+    const after = new Map([[1, 100], [3, 100]]);
+    history.do(new ResizeCommand({ ...host(sheet), sheet: () => active }, axis, before, after));
+    expect(captureDimensionSizes(sheet, axis, [1, 3])).toEqual(after);
+    active = other;
+    expect(history.undo()).toBe(true);
+    expect(history.canUndo()).toBe(false);
+    expect(captureDimensionSizes(sheet, axis, [1, 3])).toEqual(before);
+    expect(captureDimensionSizes(other, axis, [1, 3])).toEqual(new Map([[1, undefined], [3, undefined]]));
+    expect(history.redo()).toBe(true);
+    expect(captureDimensionSizes(sheet, axis, [1, 3])).toEqual(after);
+  });
+
   it("keeps a protected structure change on the stack until it can be replayed", () => {
     const history = new History();
     let tabs = 1;

@@ -28,6 +28,22 @@ export class Selection {
     return this.ranges().some((range) => range.sci <= ci && ci <= range.eci);
   }
 
+  dimensionIndexes(axis: "row" | "column"): Set<number> {
+    const indexes = new Set<number>();
+    for (const range of this.ranges()) {
+      const start = axis === "row" ? range.sri : range.sci;
+      const end = axis === "row" ? range.eri : range.eci;
+      for (let index = start; index <= end; index += 1) indexes.add(index);
+    }
+    return indexes;
+  }
+
+  selectsWholeDimensions(axis: "row" | "column", sheet: Sheet): boolean {
+    return this.ranges().every((range) => axis === "row"
+      ? range.sci === 0 && range.eci === sheet.cols.len - 1
+      : range.sri === 0 && range.eri === sheet.rows.len - 1);
+  }
+
   set(ri: number, ci: number, sheet?: Sheet): void {
     this.extras = [];
     this.assignCell(ri, ci, sheet);

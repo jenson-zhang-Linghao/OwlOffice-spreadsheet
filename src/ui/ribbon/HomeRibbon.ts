@@ -3,7 +3,6 @@ import { CELL_STYLE_PRESETS, TABLE_STYLE_PRESETS } from "../../model/HomeStyles"
 import { borderIcon, borderItem } from "./BorderIcon";
 import { colorPaletteMarkup } from "./ColorPalette";
 import { fontSelectMarkup } from "./Fonts";
-import { noteMarkMenuMarkup } from "./MarkPalette";
 import { overflowRibbonMarkup } from "./RibbonOverflow";
 import { RibbonIcons as icons, ribbonButton as iconButton } from "./RibbonIcons";
 
@@ -121,15 +120,6 @@ export function homeRibbonMarkup(): string {
         `, "ho-home-horizontal")}
         ${group("加载项", command("add-ins", "内置加载项", icons.addIns, "ho-home-large"), "ho-home-horizontal")}
   `);
-}
-
-export function toolsRibbonMarkup(): string {
-  return `<div class="ho-sheet-ribbon-tools">
-    ${group("图片与备注", row(
-      command("insert-image", "插入浮动图片", icons.image) + command("delete-image", "删除选中图片", icons.imageOff) +
-      `<div class="ho-sheet-drop"><button type="button" class="ho-home-menu-toggle" data-drop-toggle data-mark-toggle="note-mark" title="备注和标记">${icons.note}<span>备注和标记</span>${icons.chevron}</button>${noteMarkMenuMarkup()}</div>`,
-    ))}
-  </div>`;
 }
 
 function group(label: string, body: string, classes = ""): string {

@@ -329,6 +329,7 @@ export class AutoFilter {
     mark?: (ri: number, ci: number) => CellMark | undefined,
   ): boolean {
     return this.filters.every((filter) => {
+      if (filter.operator === "value-in") return filter.includes(display(ri, filter.ci));
       const selected = filter.value.map(normalizeBadgeFilterValue);
       const wantedVerdict = new Set(selected.map(filterVerdictOf).filter((item): item is FilterVerdict => Boolean(item)));
       const wantedPriority = new Set(selected.map(parsePriorityFilterToken).filter((item): item is CellPriorityMark | "none" => item !== undefined));

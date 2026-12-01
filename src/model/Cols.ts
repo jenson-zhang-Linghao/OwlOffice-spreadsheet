@@ -2,6 +2,7 @@ import { DEFAULT_COL_LEN, DEFAULT_COL_WIDTH } from "../shared/constants";
 
 export interface ColData {
   width?: number;
+  hidden?: boolean;
 }
 
 export class Cols {
@@ -18,10 +19,37 @@ export class Cols {
     return this.data.get(ci)?.width ?? this.width;
   }
 
-  setWidth(ci: number, width: number): void {
-    const col = this.data.get(ci) ?? {};
-    col.width = width;
-    this.data.set(ci, col);
+  getCustomWidth(ci: number): number | undefined {
+    return this.data.get(ci)?.width;
+  }
+
+  setWidth(ci: number, width: number | undefined): void {
+    this.update(ci, { width });
+  }
+
+  isHidden(ci: number): boolean {
+    return this.data.get(ci)?.hidden === true;
+  }
+
+  visibleWidth(ci: number): number {
+    return this.isHidden(ci) ? 0 : this.getWidth(ci);
+  }
+
+  *hiddenIndexes(): Generator<number> {
+    for (const [index, item] of this.data) {
+      if (item.hidden) yield index;
+    }
+  }
+
+  setHidden(ci: number, hidden: boolean): void {
+    this.update(ci, { hidden: hidden || undefined });
+  }
+
+  private update(ci: number, patch: ColData): void {
+    const before = this.data.get(ci);
+    const col = { ...before, ...patch };
+    if (col.width !== undefined || col.hidden) this.data.set(ci, col);
+    else this.data.delete(ci);
   }
 
   insert(index: number, n: number): void {
@@ -62,8 +90,8 @@ export class Cols {
   getData(): Record<string, unknown> {
     const out: Record<string, unknown> = { len: this.len };
     for (const [ci, col] of this.data) {
-      if (col.width !== undefined) {
-        out[String(ci)] = { width: col.width };
+      if (col.width !== undefined || col.hidden) {
+        out[String(ci)] = { ...col };
       }
     }
     return out;
@@ -85,10 +113,8 @@ export class Cols {
       if (!Number.isInteger(ci)) {
         continue;
       }
-      const width = (value as ColData).width;
-      if (width !== undefined) {
-        this.data.set(ci, { width });
-      }
+      const { width, hidden } = value as ColData;
+      if (width !== undefined || hidden === true) this.data.set(ci, { width, hidden: hidden === true || undefined });
     }
   }
 }

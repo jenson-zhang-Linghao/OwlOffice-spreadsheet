@@ -177,7 +177,7 @@ export class PointerController {
         return;
       }
     } else if (hit.kind === "col-resize" || hit.kind === "row-resize") {
-      ws.beginResize(hit.kind === "col-resize" ? "column" : "row", hit.index ?? 0);
+      if (hit.index === undefined || !ws.beginResize(hit.kind === "col-resize" ? "column" : "row", hit.index)) return;
       this.drag = {
         kind: hit.kind,
         sri: hit.ri,
@@ -238,18 +238,9 @@ export class PointerController {
       return;
     }
     const ws = this.workspace;
-    if (drag.kind === "col-resize" && drag.index !== undefined) {
-      const width = ws.sheet().cols.getWidth(drag.index) + (event.clientX - drag.start) / ws.zoomFactor();
-      drag.start = event.clientX;
-      ws.sheet().cols.setWidth(drag.index, Math.max(24, width));
-      ws.syncPreview();
-      return;
-    }
-    if (drag.kind === "row-resize" && drag.index !== undefined) {
-      const height = ws.sheet().rows.getHeight(drag.index) + (event.clientY - drag.start) / ws.zoomFactor();
-      drag.start = event.clientY;
-      ws.sheet().rows.setHeight(drag.index, Math.max(16, height));
-      ws.syncPreview();
+    if (drag.kind === "col-resize" || drag.kind === "row-resize") {
+      const pointer = drag.kind === "col-resize" ? event.clientX : event.clientY;
+      ws.previewResize((pointer - drag.start) / ws.zoomFactor());
       return;
     }
     const hit = this.hitOf(event);
@@ -310,12 +301,7 @@ export class PointerController {
       this.workspace.emitUi();
       return;
     }
-    if (drag?.kind === "col-resize" && drag.index !== undefined) {
-      this.workspace.finishResize("column", drag.index);
-    }
-    if (drag?.kind === "row-resize" && drag.index !== undefined) {
-      this.workspace.finishResize("row", drag.index);
-    }
+    if (drag?.kind === "col-resize" || drag?.kind === "row-resize") this.workspace.finishResize();
     if (
       drag
       && !this.workspace.isFormulaEditing()
@@ -387,25 +373,41 @@ export class PointerController {
 
   private onMenu = (event: MouseEvent): void => {
     event.preventDefault();
-    if (event.ctrlKey) {
-      return;
-    }
+    const ws = this.workspace;
+    ws.formulaBarCommit?.();
+    ws.commitEdit("none");
     const imageHit = this.imageHitOf(event);
     if (imageHit) {
-      this.workspace.selectImage(imageHit.id);
-      this.workspace.render();
-      this.workspace.showContextMenu(event.clientX, event.clientY);
+      ws.selectImage(imageHit.id);
+      ws.render();
+      ws.showContextMenu(event.clientX, event.clientY, "image");
       return;
     }
     const hit = this.hitOf(event);
-    if (hit?.kind === "cell") {
-      this.workspace.selectImage(undefined);
-      if (!this.workspace.selection.includesCell(hit.ri, hit.ci)) {
-        this.workspace.selection.set(hit.ri, hit.ci, this.workspace.sheet());
-        this.workspace.render();
+    if (!hit) return;
+    const sheet = ws.sheet();
+    const selection = ws.selection;
+    ws.selectImage(undefined);
+    let kind: "row" | "column" | "sheet" | "cell" = "cell";
+    if (hit.kind === "row-header" || hit.kind === "row-resize") {
+      kind = "row";
+      if (!selection.selectsWholeDimensions("row", sheet) || !selection.coversRow(hit.ri)) {
+        selection.selectRow(hit.ri, sheet.cols.len);
       }
+    } else if (hit.kind === "col-header" || hit.kind === "col-resize") {
+      kind = "column";
+      if (!selection.selectsWholeDimensions("column", sheet) || !selection.coversCol(hit.ci)) {
+        selection.selectCol(hit.ci, sheet.rows.len);
+      }
+    } else if (hit.kind === "corner") {
+      kind = "sheet";
+      selection.selectAll(sheet.rows.len, sheet.cols.len);
+    } else if (!selection.includesCell(hit.ri, hit.ci)) {
+      selection.set(hit.ri, hit.ci, sheet);
     }
-    this.workspace.showContextMenu(event.clientX, event.clientY);
+    ws.render();
+    ws.emitUi();
+    ws.showContextMenu(event.clientX, event.clientY, kind);
   };
 
   private previewImage(

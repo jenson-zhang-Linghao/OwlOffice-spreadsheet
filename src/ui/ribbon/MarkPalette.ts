@@ -11,7 +11,7 @@ import {
   type CellVerdictMark,
 } from "../../model/CellMarks";
 
-export function noteMarkMenuMarkup(): string {
+export function noteMarkMenuMarkup(includeNotes = true): string {
   return `
     <div class="ho-sheet-mark-menu">
       <div class="ho-sheet-mark-label">对错标志</div>
@@ -28,9 +28,9 @@ export function noteMarkMenuMarkup(): string {
       </div>
       <button type="button" data-act="unmark">清除标记</button>
       <button type="button" data-act="unmark-sheet">清除本页全部标记</button>
-      <div class="ho-sheet-contextmenu-split"></div>
+      ${includeNotes ? `<div class="ho-sheet-contextmenu-split"></div>
       <button type="button" data-act="edit-note">插入/编辑备注</button>
-      <button type="button" data-act="delete-note">删除备注</button>
+      <button type="button" data-act="delete-note">删除备注</button>` : ""}
     </div>
   `;
 }

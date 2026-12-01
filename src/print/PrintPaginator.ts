@@ -9,7 +9,7 @@ type PageArea = { range: CellRange; rows: PrintAxisItem[]; columns: PrintAxisIte
 export function paginateSheet(sheet: Sheet, setup: PrintSetup): PrintPage[] {
   const { layout } = setup;
   const rows = axisItems(sheet.eachViewRow(), (index) => sheet.rows.getHeight(index));
-  const cols = axisItems(Array.from({ length: sheet.cols.len }, (_, index) => index), (index) => sheet.cols.getWidth(index));
+  const cols = axisItems(sheet.eachViewColumn(), (index) => sheet.cols.getWidth(index));
   const titleRows = repeated(rows, layout.repeatRows);
   const titleColumns = repeated(cols, layout.repeatColumns);
   const selected = layout.printAreas.flatMap((ref) => {
@@ -56,8 +56,8 @@ export function columnBands(
   maxWidth: number,
 ): Array<{ sci: number; eci: number }> {
   if (sci > eci) return [];
-  const indexes = Array.from({ length: eci - sci + 1 }, (_, offset) => sci + offset);
-  const items = axisItems(indexes, (index) => sheet.cols.getWidth(index));
+  const items = axisItems(sheet.eachViewColumn(sci, eci), (index) => sheet.cols.getWidth(index));
+  if (!items.length) return [];
   return splitAxis(items, maxWidth, new Set()).map((band) => ({ sci: band[0].index, eci: band.at(-1)!.index }));
 }
 

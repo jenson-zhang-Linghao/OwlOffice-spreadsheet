@@ -406,7 +406,20 @@ body,
 
 .ho-sheet-statusbar [data-status-mode] {
   flex-shrink: 0;
+  min-height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
   font-weight: 600;
+  cursor: pointer;
+}
+
+.ho-sheet-statusbar [data-status-mode]:focus-visible {
+  outline: 2px solid #28765d;
+  outline-offset: 2px;
 }
 
 .ho-sheet-statusbar [data-status-mode].is-locked {
@@ -502,6 +515,9 @@ body,
 .ho-sheet-status-options label:hover { background: #edf6ef; }
 .ho-sheet-status-options input { accent-color: #28765d; }
 
+.ho-sheet-page-dialog.ho-sheet-easter-egg { width: min(430px, calc(100vw - 28px)); }
+.ho-sheet-easter-egg p { margin: 0 0 16px; line-height: 1.5; }
+
 @media (max-width: 500px) {
   .ho-sheet-statusbar-left { gap: 5px; }
   .ho-sheet-statusbar-left { min-width: 0; }
@@ -567,3 +583,35 @@ body,
 .ho-sheet-review-stats dl { margin: 0; font-size: 12px; }
 .ho-sheet-review-stats dl div { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; }
 .ho-sheet-review-stats dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+.ho-sheet-page-dialog.ho-sheet-cell-format { width: min(430px, calc(100vw - 28px)); }
+.ho-sheet-cell-format-tabs { display: flex; flex-wrap: wrap; gap: 3px; border-bottom: 1px solid #c6d9cf; }
+.ho-sheet-cell-format-tabs button {
+  border: 0;
+  border-radius: 4px 4px 0 0;
+  padding: 6px 12px;
+  color: #244b3e;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.ho-sheet-cell-format-tabs button[aria-selected=true] { color: #174c3d; background: #dceee4; }
+.ho-sheet-cell-format-panel { display: grid; gap: 8px; min-height: 138px; align-content: start; padding: 12px 0; }
+.ho-sheet-cell-format-panel[hidden],
+.ho-sheet-cell-format-panel label[hidden] { display: none; }
+.ho-sheet-cell-format-panel label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ho-sheet-cell-format-panel label:has(input[type=checkbox]) { justify-content: flex-start; }
+.ho-sheet-cell-format-panel :is(select, input[type=text], input[type=number]) {
+  width: min(66%, 240px);
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid #bfd3ca;
+  border-radius: 4px;
+  padding: 4px 6px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+.ho-sheet-cell-format-options { display: flex; flex-wrap: wrap; gap: 12px; }
+.ho-sheet-cell-format-sample { display: grid; gap: 4px; }
+.ho-sheet-cell-format-sample output { display: block; min-height: 22px; border: 1px solid #dce8e2; border-radius: 4px; padding: 4px 6px; overflow-wrap: anywhere; }

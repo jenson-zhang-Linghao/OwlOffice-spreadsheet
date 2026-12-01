@@ -1,30 +1,45 @@
+import type { Sheet } from "../model/Sheet";
 import type { EditCommand } from "./EditCommand";
 import type { EditHost } from "./EditHost";
 
+export type DimensionAxis = "row" | "column";
+export type DimensionSizes = ReadonlyMap<number, number | undefined>;
+
+export function captureDimensionSizes(sheet: Sheet, axis: DimensionAxis, indexes: Iterable<number>): DimensionSizes {
+  return new Map(Array.from(indexes, (index) => [
+    index, axis === "row" ? sheet.rows.getCustomHeight(index) : sheet.cols.getCustomWidth(index),
+  ]));
+}
+
+export function setDimensionSizes(sheet: Sheet, axis: DimensionAxis, sizes: DimensionSizes): void {
+  for (const [index, size] of sizes) {
+    if (axis === "row") sheet.rows.setHeight(index, size);
+    else sheet.cols.setWidth(index, size);
+  }
+}
+
 export class ResizeCommand implements EditCommand {
+  private readonly sheet: Sheet;
+
   constructor(
     private readonly host: EditHost,
-    private readonly type: "row" | "column",
-    private readonly index: number,
-    private readonly next: number,
-    private readonly prev: number,
-  ) {}
+    private readonly axis: DimensionAxis,
+    private readonly before: DimensionSizes,
+    private readonly after: DimensionSizes,
+  ) {
+    this.sheet = host.sheet();
+  }
 
   do(): void {
-    this.apply(this.next);
+    this.apply(this.after);
   }
 
   undo(): void {
-    this.apply(this.prev);
+    this.apply(this.before);
   }
 
-  private apply(size: number): void {
-    const sheet = this.host.sheet();
-    if (this.type === "row") {
-      sheet.rows.setHeight(this.index, size);
-    } else {
-      sheet.cols.setWidth(this.index, size);
-    }
+  private apply(sizes: DimensionSizes): void {
+    setDimensionSizes(this.sheet, this.axis, sizes);
     this.host.afterChange();
   }
 }

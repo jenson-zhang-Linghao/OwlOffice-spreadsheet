@@ -27,25 +27,14 @@ export function placeContextMenu(el: HTMLElement, x: number, y: number): void {
   el.style.top = `${Math.round(top)}px`;
 }
 
-export function placeSubmenu(panel: HTMLElement): void {
-  panel.style.left = "100%";
-  panel.style.right = "auto";
-  panel.style.top = "-4px";
-  panel.style.bottom = "auto";
-
-  const first = panel.getBoundingClientRect();
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  if (first.right + GAP > vw) {
-    panel.style.left = "auto";
-    panel.style.right = "100%";
-  }
-
-  const next = panel.getBoundingClientRect();
-  if (next.bottom + GAP > vh) {
-    panel.style.top = "auto";
-    panel.style.bottom = "-4px";
-  }
+export function placeSubmenu(panel: HTMLElement, menu: HTMLElement): void {
+  const trigger = panel.previousElementSibling!.getBoundingClientRect();
+  const root = menu.getBoundingClientRect();
+  const { width, height } = panel.getBoundingClientRect();
+  const right = root.right - 1;
+  const left = right + width + GAP <= window.innerWidth ? right : root.left - width + 1;
+  panel.style.left = `${Math.round(clamp(left, GAP, window.innerWidth - width - GAP))}px`;
+  panel.style.top = `${Math.round(clamp(trigger.top - GAP, GAP, window.innerHeight - height - GAP))}px`;
 }
 
 function clamp(value: number, min: number, max: number): number {

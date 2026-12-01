@@ -175,7 +175,7 @@ export class SheetPainter {
     const displayStyle = displayStyleForSheet(sheet);
     const cells: Array<{ ri: number; ci: number; x: number; y: number; width: number; height: number; style: CellStyle }> = [];
     for (const row of rows) {
-      for (let ci = visible.sci; ci <= visible.eci; ci += 1) {
+      for (const ci of sheet.eachViewColumn(visible.sci, visible.eci)) {
         const origin = sheet.mergeOrigin(row.ri, ci);
         const key = `${origin.ri},${origin.ci}`;
         if (painted.has(key)) {
@@ -238,10 +238,10 @@ export class SheetPainter {
     draw.clipRect(pane.clipX, pane.clipY, pane.clipW, pane.clipH);
     for (const row of rows) {
       const y = HEADER_HEIGHT + row.top - pane.scrollY;
-      for (let ci = visible.sci; ci <= visible.eci; ci += 1) {
+      for (const ci of sheet.eachViewColumn(visible.sci, visible.eci)) {
         if (!sheet.hasEditable(row.ri, ci) || sheet.getCellControl(row.ri, ci)) continue;
         const x = INDEX_WIDTH + sheet.colLeft(ci) - pane.scrollX;
-        const width = sheet.cols.getWidth(ci);
+        const width = sheet.cols.visibleWidth(ci);
         if (x > pane.clipX + pane.clipW || x + width < pane.clipX) continue;
         draw.editBadge(x, y, width, row.height, BADGE_EDIT);
       }
@@ -281,7 +281,7 @@ export class SheetPainter {
     draw.clipRect(pane.clipX, pane.clipY, pane.clipW, pane.clipH);
     const painted = new Set<string>();
     for (const row of rows) {
-      for (let ci = visible.sci; ci <= visible.eci; ci += 1) {
+      for (const ci of sheet.eachViewColumn(visible.sci, visible.eci)) {
         const origin = sheet.mergeOrigin(row.ri, ci);
         const key = `${origin.ri},${origin.ci}`;
         if (painted.has(key)) {
@@ -406,9 +406,10 @@ export class SheetPainter {
       return;
     }
     const header = sheet.autoFilter.hrange();
+    if (sheet.isRowHidden(header.sri)) return;
     draw.save();
     draw.clipRect(pane.clipX, pane.clipY, pane.clipW, pane.clipH);
-    for (let ci = header.sci; ci <= header.eci; ci += 1) {
+    for (const ci of sheet.eachViewColumn(header.sci, header.eci)) {
       const box = sheet.filterHeaderBox(header.sri, ci);
       const x = INDEX_WIDTH + box.x - pane.scrollX;
       const y = HEADER_HEIGHT + box.y - pane.scrollY;
@@ -431,21 +432,25 @@ function paintColHeaders(
   eci: number,
   scrollX: number,
 ): void {
-  for (let ci = sci; ci <= eci; ci += 1) {
+  for (const ci of sheet.eachViewColumn(sci, eci)) {
     const x = INDEX_WIDTH + sheet.colLeft(ci) - scrollX;
-    const width = sheet.cols.getWidth(ci);
+    const width = sheet.cols.visibleWidth(ci);
     const active = selection.coversCol(ci);
     if (active) {
       draw.fillRect(x, 0, width, HEADER_HEIGHT, HEADER_ACTIVE_BG);
     }
     draw.line(x + width, 0, x + width, HEADER_HEIGHT, HEADER_BORDER);
+    if (sheet.cols.isHidden(ci - 1)) draw.line(x + 2, 0, x + 2, HEADER_HEIGHT, HEADER_TEXT);
+    if (sheet.cols.isHidden(ci + 1) && sheet.visibleDimension("column", ci + 1, 1) === undefined) {
+      draw.line(x + width - 2, 0, x + width - 2, HEADER_HEIGHT, HEADER_TEXT);
+    }
     draw.fillText(colLabel(ci), x + width / 2, HEADER_HEIGHT / 2, HEADER_TEXT, "center", "middle");
   }
 }
 
 function paintRowHeaders(
   draw: Draw,
-  _sheet: Sheet,
+  sheet: Sheet,
   selection: Selection,
   rows: Array<{ ri: number; top: number; height: number }>,
   scrollY: number,
@@ -457,6 +462,10 @@ function paintRowHeaders(
       draw.fillRect(0, y, INDEX_WIDTH, row.height, HEADER_ACTIVE_BG);
     }
     draw.line(0, y + row.height, INDEX_WIDTH, y + row.height, HEADER_BORDER);
+    if (sheet.rows.isHidden(row.ri - 1)) draw.line(0, y + 2, INDEX_WIDTH, y + 2, HEADER_TEXT);
+    if (sheet.rows.isHidden(row.ri + 1) && sheet.visibleDimension("row", row.ri + 1, 1) === undefined) {
+      draw.line(0, y + row.height - 2, INDEX_WIDTH, y + row.height - 2, HEADER_TEXT);
+    }
     draw.fillText(String(row.ri + 1), INDEX_WIDTH / 2, y + row.height / 2, HEADER_TEXT, "center", "middle");
   }
 }
@@ -471,24 +480,24 @@ function paintHGrid(
   edge: "top" | "bottom",
 ): void {
   let start: number | undefined;
+  let end = 0;
   const flush = (end: number): void => {
     if (start !== undefined && end > start) {
       draw.line(start, y, end, y, GRID_COLOR);
     }
     start = undefined;
   };
-  for (let ci = visible.sci; ci <= visible.eci; ci += 1) {
+  for (const ci of sheet.eachViewColumn(visible.sci, visible.eci)) {
     const x = INDEX_WIDTH + sheet.colLeft(ci) - scrollX;
-    const width = sheet.cols.getWidth(ci);
+    const width = sheet.cols.visibleWidth(ci);
     if (hidesHGrid(sheet, ri, ci, edge)) {
       flush(x);
     } else if (start === undefined) {
       start = x;
     }
-    if (ci === visible.eci) {
-      flush(hidesHGrid(sheet, ri, ci, edge) ? x : x + width);
-    }
+    end = x + width;
   }
+  flush(end);
 }
 
 function paintVGrid(
@@ -545,7 +554,7 @@ export function rangeScreenBox(
   let width = 0;
   let height = 0;
   for (let ci = range.sci; ci <= range.eci; ci += 1) {
-    width += sheet.cols.getWidth(ci);
+    width += sheet.cols.visibleWidth(ci);
   }
   for (let ri = range.sri; ri <= range.eri; ri += 1) {
     if (!sheet.isRowHidden(ri)) {

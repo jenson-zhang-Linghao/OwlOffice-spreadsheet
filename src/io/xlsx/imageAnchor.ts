@@ -41,8 +41,8 @@ export function writeExcelImages(excel: ExcelJS.Workbook, worksheet: ExcelJS.Wor
     };
     const contentX = Math.max(0, rect.x - INDEX_WIDTH);
     const contentY = Math.max(0, rect.y - HEADER_HEIGHT);
-    const col = offsetToIndex((ci) => sheet.cols.getWidth(ci), sheet.cols.len, contentX);
-    const row = offsetToIndex((ri) => sheet.rows.getHeight(ri), sheet.rows.len, contentY);
+    const col = offsetToIndex((ci) => sheet.cols.visibleWidth(ci), sheet.cols.len, contentX);
+    const row = offsetToIndex((ri) => sheet.visibleRowHeight(ri), sheet.rows.len, contentY);
     worksheet.addImage(imageId, {
       tl: { col: col.index + col.frac, row: row.index + row.frac },
       ext: { width: rect.width, height: rect.height },
@@ -92,8 +92,8 @@ function anchorToContent(
   const ci = Math.max(0, Math.floor(col));
   const ri = Math.max(0, Math.floor(row));
   return {
-    x: sheet.colLeft(ci) + (col - ci) * sheet.cols.getWidth(ci),
-    y: sheet.rowTop(ri) + (row - ri) * sheet.rows.getHeight(ri),
+    x: sheet.colLeft(ci) + (col - ci) * sheet.cols.visibleWidth(ci),
+    y: sheet.rowTop(ri) + (row - ri) * sheet.visibleRowHeight(ri),
   };
 }
 

@@ -29,6 +29,7 @@ export class FormulaRefHitTester {
     for (let i = refs.length - 1; i >= 0; i -= 1) {
       const ref = refs[i];
       const rect = refScreenRect(sheet, ref, scrollX, scrollY);
+      if (rect.width <= 0 || rect.height <= 0) continue;
       for (const handle of HANDLES) {
         const box = handleBox(rect, handle);
         if (x >= box.x && x <= box.x + box.size && y >= box.y && y <= box.y + box.size) {
@@ -53,7 +54,7 @@ export function refScreenRect(
   let width = 0;
   let height = 0;
   for (let ci = range.sci; ci <= range.eci; ci += 1) {
-    width += sheet.cols.getWidth(ci);
+    width += sheet.cols.visibleWidth(ci);
   }
   for (let ri = range.sri; ri <= range.eri; ri += 1) {
     if (!sheet.isRowHidden(ri)) {

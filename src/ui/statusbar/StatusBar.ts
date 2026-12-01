@@ -6,9 +6,11 @@ import type { Workspace } from "../workspace/Workspace";
 import { openZoomDialog } from "../workspace/ZoomDialog";
 import { formatStatNumber, SELECTION_METRICS, selectionStatsForRanges } from "./selectionStats";
 
+const EASTER_EGG_CLICK_GAP_MS = 500;
+
 export class StatusBar {
   readonly el: HTMLElement;
-  private readonly modeEl: HTMLElement;
+  private readonly modeEl: HTMLButtonElement;
   private readonly rangeEl: HTMLElement;
   private readonly saveEl: HTMLElement;
   private readonly feedbackEl: HTMLElement;
@@ -20,13 +22,15 @@ export class StatusBar {
   private readonly zoomIn: HTMLButtonElement;
   private readonly zoomLevel: HTMLButtonElement;
   private feedbackTimer = 0;
+  private statusClicks = 0;
+  private lastStatusClick = 0;
 
   constructor(host: HTMLElement, private readonly workspace: Workspace) {
     this.el = host;
     host.classList.add("ho-sheet-statusbar");
     host.innerHTML = `
       <div class="ho-sheet-statusbar-left">
-        <span data-status-mode>就绪</span>
+        <button type="button" data-status-mode>就绪</button>
         <span data-status-range></span>
         <span class="ho-sheet-save-status" data-save-status role="status"></span>
         <span class="ho-sheet-status-feedback" role="status"></span>
@@ -66,6 +70,9 @@ export class StatusBar {
     this.menu.innerHTML = SELECTION_METRICS.map(({ label, visible }) =>
       `<label><input type="checkbox"${visible ? " checked" : ""}> ${label}</label>`).join("");
     this.menu.addEventListener("change", () => this.sync());
+    this.modeEl.addEventListener("click", this.onModeClick);
+    this.modeEl.addEventListener("pointerleave", this.resetStatusClicks);
+    this.modeEl.addEventListener("blur", this.resetStatusClicks);
     this.settings.addEventListener("click", this.toggleSettings);
     host.addEventListener("contextmenu", (event) => {
       event.preventDefault();
@@ -126,6 +133,33 @@ export class StatusBar {
       button.title = `复制${label} ${formatted}`;
     });
   }
+
+  private resetStatusClicks = (): void => {
+    this.statusClicks = 0;
+  };
+
+  private onModeClick = (event: MouseEvent): void => {
+    if (event.timeStamp - this.lastStatusClick > EASTER_EGG_CLICK_GAP_MS) this.resetStatusClicks();
+    this.lastStatusClick = event.timeStamp;
+    this.statusClicks += 1;
+    if (this.statusClicks !== 5) return;
+    this.resetStatusClicks();
+
+    const dialog = document.createElement("dialog");
+    dialog.className = "ho-sheet-page-dialog ho-sheet-easter-egg";
+    dialog.setAttribute("aria-labelledby", "ho-sheet-easter-egg-title");
+    dialog.innerHTML = `
+      <form method="dialog">
+        <h2 id="ho-sheet-easter-egg-title">你找到了 hump-office Spreadsheet 的彩蛋！</h2>
+        <p>感谢大家使用 hump-office Spreadsheet，也感谢每一位分享建议和反馈的朋友。</p>
+        <p>张劲涛（zhangjintao）<br>QQ：770932122</p>
+        <footer><button type="submit" autofocus>确定</button></footer>
+      </form>
+    `;
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+  };
 
   private toggleSettings = (): void => {
     if (this.menu.isConnected) {

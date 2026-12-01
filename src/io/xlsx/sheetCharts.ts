@@ -13,6 +13,8 @@ import {
   COMMENT_PERSON_PART, THREADED_COMMENT_PART, commentPeopleXml, linkLegacyPlaceholders,
   readCommentPeople, readThreadedComments, threadedCommentsXml,
 } from "./threadedComments";
+import { manualHiddenOverlap, readManualRowVisibility, writeManualRowVisibility } from "./manualRowVisibility";
+import { excelValueFilterColumns, readExcelValueFilters, writeExcelValueFilters } from "./valueFilters";
 import { pageBreaksXml, printNamesXml, readPageBreaks, readPrintAreaNames } from "./pageLayout";
 
 const EMU_PER_PX = 9525;
@@ -24,7 +26,9 @@ export async function writeXlsxSheetParts(bytes: ArrayBuffer, book: Workbook): P
   const protectionAttrs = Object.entries(readWorkbookProtection(book.protection))
     .map(([name, value]) => ` ${name}="${xmlEscape(value)}"`).join("");
   const comments = book.sheets.map(sheetComments);
-  if (!names && !protectionAttrs && !comments.some((entries) => entries.length) && !book.sheets.some((sheet) =>
+  const manualRows = book.sheets.map(manualHiddenOverlap);
+  const filterColumns = book.sheets.map((sheet) => excelValueFilterColumns(sheet.captureFilter()));
+  if (!names && !protectionAttrs && !manualRows.some((rows) => rows.length) && !filterColumns.some(Boolean) && !comments.some((entries) => entries.length) && !book.sheets.some((sheet) =>
     sheet.charts.length || sheet.showFormulas || sheet.pageLayout.rowBreaks.length || sheet.pageLayout.columnBreaks.length)) return bytes;
   const zip = await JSZip.loadAsync(bytes);
   let workbook = await text(zip, "xl/workbook.xml");
@@ -57,14 +61,29 @@ export async function writeXlsxSheetParts(bytes: ArrayBuffer, book: Workbook): P
     }
     const layout = sheet.pageLayout;
     const breaks = pageBreaksXml(layout.rowBreaks, "row") + pageBreaksXml(layout.columnBreaks, "col");
-    if (breaks || sheet.showFormulas) {
+    if (breaks || sheet.showFormulas || filterColumns[index] || manualRows[index].length) {
       let xml = await text(zip, worksheet);
       if (sheet.showFormulas) xml = xml.replace(/<sheetView(?=[\s/>])/, '<sheetView showFormulas="1"');
       if (breaks) {
         const offset = worksheetDrawingOffset(xml, true);
         xml = xml.slice(0, offset) + breaks + xml.slice(offset);
       }
-      zip.file(worksheet, xml);
+      const ref = sheet.autoFilter.ref;
+      const columns = filterColumns[index];
+      if (ref && columns) {
+        const filtered = writeExcelValueFilters(xml, ref, columns);
+        if (filtered === xml) {
+          for (const table of await tableParts(zip, worksheet)) {
+            const original = await text(zip, table);
+            const updated = writeExcelValueFilters(original, ref, columns);
+            if (updated === original) continue;
+            zip.file(table, updated);
+            break;
+          }
+        }
+        xml = filtered;
+      }
+      zip.file(worksheet, writeManualRowVisibility(xml, manualRows[index]));
     }
     if (!sheet.charts.length) continue;
     const drawing = await getOrCreateDrawing(zip, worksheet, index, overrides);
@@ -129,6 +148,18 @@ export async function openXlsxArchive(bytes: ArrayBuffer): Promise<{
         if (!part) continue;
         const xml = await text(zip, part);
         applyExcelNotes(sheet, notes.get(part) ?? []);
+        let filters = readExcelValueFilters(xml);
+        if (!filters && sheet.autoFilter.active() && sheet.styledTables.length) {
+          for (const table of await tableParts(zip, part)) {
+            const options = readExcelValueFilters(await text(zip, table));
+            if (options?.ref === sheet.autoFilter.ref) {
+              filters = options;
+              break;
+            }
+          }
+        }
+        if (filters) sheet.restoreFilter(filters);
+        readManualRowVisibility(xml, sheet);
         for (const { ri, ci, thread } of annotations.get(part) ?? []) {
           const cell = sheet.rows.getCellOrNew(ri, ci);
           if (cell.note || cell.comment) continue;
@@ -326,8 +357,8 @@ function drawingId(xml: string): number {
 
 function chartAnchor(sheet: Sheet, chart: SheetChart, id: string, objectId: number): string {
   const { x, y, width, height } = chart.bounds;
-  const col = anchorOffset(x, sheet.cols.len, (ci) => sheet.cols.getWidth(ci), 16384);
-  const row = anchorOffset(y, sheet.rows.len, (ri) => sheet.isRowHidden(ri) ? 0 : sheet.rows.getHeight(ri), 1048576);
+  const col = anchorOffset(x, sheet.cols.len, (ci) => sheet.cols.visibleWidth(ci), 16384);
+  const row = anchorOffset(y, sheet.rows.len, (ri) => sheet.visibleRowHeight(ri), 1048576);
   const meta = CHART_META + JSON.stringify(chart);
   return `<xdr:oneCellAnchor><xdr:from><xdr:col>${col.index}</xdr:col><xdr:colOff>${col.offset}</xdr:colOff>
 <xdr:row>${row.index}</xdr:row><xdr:rowOff>${row.offset}</xdr:rowOff></xdr:from>
@@ -402,6 +433,11 @@ async function relationshipsFor(zip: JSZip, source: string): Promise<Array<{ id:
     const part = resolvePart(source, attrs.Target);
     return part ? [{ id: attrs.Id, type: attrs.Type, part }] : [];
   });
+}
+
+async function tableParts(zip: JSZip, worksheet: string): Promise<string[]> {
+  const links = await relationshipsFor(zip, worksheet);
+  return links.filter(({ type }) => type === `${REL}/table`).map(({ part }) => part);
 }
 
 function resolvePart(source: string, target: string): string | undefined {
