@@ -72,7 +72,7 @@ export function scanFormulaRefs(text: string, currentSheet: string, includeStrin
 
 export function renameFormulaSheet(text: string, previous: string, next: string): string {
   const target = previous.toLowerCase();
-  const prefix = /^[A-Za-z_][A-Za-z0-9_]*$/.test(next) ? next : `'${next.replaceAll("'", "''")}'`;
+  const prefix = formulaSheetName(next);
   const refs = scanFormulaRefs(text, previous, false);
   for (const ref of refs.reverse()) {
     if (ref.sheet?.toLowerCase() !== target) continue;
@@ -80,6 +80,10 @@ export function renameFormulaSheet(text: string, previous: string, next: string)
     text = text.slice(0, ref.start) + prefix + text.slice(delimiter);
   }
   return text;
+}
+
+export function formulaSheetName(name: string): string {
+  return /^[\p{L}_][\p{L}\d_]*$/u.test(name) ? name : `'${name.replaceAll("'", "''")}'`;
 }
 
 export function formatFormulaRange(range: CellRange, startAbs?: FormulaAbs, endAbs?: FormulaAbs): string {

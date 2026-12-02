@@ -1,66 +1,79 @@
 import type { Workspace } from "../workspace/Workspace";
+import { isFormulaText } from "../../formula/formulaEdit";
+import { ribbonOutline } from "../ribbon/RibbonIcons";
+
+export function isFormulaBarExpandKey(event: KeyboardEvent): boolean {
+  return event.ctrlKey && event.shiftKey && !event.altKey && (event.code === "KeyU" || event.key.toLowerCase() === "u");
+}
 
 export class FormulaBar {
   readonly el: HTMLElement;
   private readonly addr: HTMLInputElement;
-  private readonly input: HTMLInputElement;
+  private readonly input: HTMLTextAreaElement;
+  private readonly expand: HTMLButtonElement;
   private editing = false;
   private committing = false;
 
-  constructor(host: HTMLElement, private readonly workspace: Workspace) {
+  constructor(host: HTMLElement, private readonly workspace: Workspace, openFunctionDialog: () => void) {
     this.el = host;
     host.classList.add("ho-sheet-formulabar");
     host.innerHTML = `
-      <input class="ho-sheet-addr" readonly />
-      <span class="ho-sheet-fx">fx</span>
-      <input class="ho-sheet-fx-input" />
+      <input class="ho-sheet-addr" aria-label="编辑位置" readonly />
+      <button class="ho-sheet-fx" type="button" aria-label="插入函数" title="插入函数">fx</button>
+      <textarea id="ho-sheet-formula-input" class="ho-sheet-fx-input" rows="1" wrap="off"
+        aria-label="公式栏" spellcheck="false" autocomplete="off"></textarea>
+      <button class="ho-sheet-fx-expand" type="button" aria-controls="ho-sheet-formula-input" aria-expanded="false">
+        ${ribbonOutline('<path d="m6 9 6 6 6-6"/>')}
+      </button>
     `;
     this.addr = host.querySelector(".ho-sheet-addr")!;
     this.input = host.querySelector(".ho-sheet-fx-input")!;
-    host.querySelector(".ho-sheet-fx")!.addEventListener("click", () => {
-      if (!this.workspace.canEditCell()) {
-        this.workspace.onLockedEdit?.();
-        return;
-      }
-      this.input.focus();
-      if (!this.input.value.startsWith("=")) {
-        this.input.value = "=";
-      }
-      this.editing = true;
-      this.workspace.cancelCaptureFocus();
-      this.startSession();
+    this.expand = host.querySelector(".ho-sheet-fx-expand")!;
+    this.syncExpandButton();
+    const fx = host.querySelector(".ho-sheet-fx")!;
+    for (const button of [fx, this.expand]) button.addEventListener("mousedown", (event) => event.preventDefault());
+    fx.addEventListener("click", () => {
+      if (workspace.canEditCell()) openFunctionDialog();
+      else workspace.onLockedEdit?.();
     });
+    this.expand.addEventListener("click", this.toggleExpanded);
+    workspace.formulaBarExpand = this.toggleExpanded;
+    workspace.formulaBarCancel = () => { if (this.editing) this.cancel(); };
     this.input.addEventListener("focus", () => {
-      if (!this.workspace.canEditCell()) {
+      if (this.workspace.formulaSession?.source !== "bar" && !this.workspace.canEditCell()) {
         this.input.blur();
         return;
       }
       this.editing = true;
       this.workspace.cancelCaptureFocus();
-      this.startSession();
+      if (!this.workspace.formulaSession && isFormulaText(this.input.value)) this.startSession();
     });
     this.input.addEventListener("mousedown", (event) => {
       event.stopPropagation();
       this.workspace.cancelCaptureFocus();
-      if (!this.workspace.canEditCell()) {
+      if (this.workspace.formulaSession?.source !== "bar" && !this.workspace.canEditCell()) {
         this.workspace.onLockedEdit?.();
       }
     });
     this.input.addEventListener("input", () => {
       this.workspace.updateFormulaEdit(this.input.value, this.input.selectionStart ?? this.input.value.length);
     });
-    this.input.addEventListener("keyup", () => {
-      if (this.workspace.formulaSession) {
-        this.workspace.updateFormulaEdit(this.input.value, this.input.selectionStart ?? this.input.value.length);
-      }
+    for (const event of ["keyup", "click", "select"]) this.input.addEventListener(event, () => {
+      if (this.editing) this.workspace.updateFormulaEdit(this.input.value, this.input.selectionStart);
     });
-    this.input.addEventListener("click", () => {
-      if (this.workspace.formulaSession) {
-        this.workspace.updateFormulaEdit(this.input.value, this.input.selectionStart ?? this.input.value.length);
-      }
-    });
+    workspace.formulaAssist.connect(this.input);
     this.input.addEventListener("keydown", (event) => {
       event.stopPropagation();
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (isFormulaBarExpandKey(event)) {
+        event.preventDefault();
+        this.toggleExpanded();
+        return;
+      }
+      if (event.key === "F4" && this.workspace.lockFormulaReference(this.input.selectionStart)) {
+        event.preventDefault();
+        return;
+      }
       if (event.key === "F2") {
         event.preventDefault();
         this.workspace.toggleFormulaMode();
@@ -68,7 +81,13 @@ export class FormulaBar {
       }
       if (event.key === "Enter") {
         event.preventDefault();
-        this.commit("down");
+        if (event.altKey) {
+          this.input.setRangeText("\n", this.input.selectionStart, this.input.selectionEnd, "end");
+          if (!this.el.classList.contains("is-expanded")) this.toggleExpanded();
+          this.input.dispatchEvent(new Event("input", { bubbles: true }));
+        } else {
+          this.commit(event.shiftKey ? "up" : "down");
+        }
         return;
       }
       if (event.key === "Escape") {
@@ -78,17 +97,18 @@ export class FormulaBar {
       }
       if (event.key === "Tab") {
         event.preventDefault();
-        this.commit("right");
+        this.commit(event.shiftKey ? "left" : "right");
         return;
       }
       if (event.key.startsWith("Arrow") && this.workspace.nudgeFormulaPoint(...arrowDelta(event))) {
         event.preventDefault();
       }
     });
-    this.input.addEventListener("blur", () => {
+    this.input.addEventListener("blur", (event) => {
       if (this.committing || !this.editing) {
         return;
       }
+      if (event.relatedTarget instanceof HTMLElement && event.relatedTarget.closest(".ho-sheet-tabs, .ho-sheet-sheet-picker, .ho-sheet-formulabar, .ho-sheet-function-dialog")) return;
       window.setTimeout(() => {
         if (this.committing || !this.editing || document.activeElement === this.input) {
           return;
@@ -107,8 +127,30 @@ export class FormulaBar {
       const pos = Math.min(cursor, text.length);
       this.input.focus();
       this.input.setSelectionRange(pos, pos);
+      this.workspace.formulaAssist.refresh(this.input);
     };
     this.sync();
+  }
+
+  private toggleExpanded = (): void => {
+    if (this.el.hidden) {
+      this.el.classList.add("is-expanded");
+      this.workspace.setFormulaBarVisible(true);
+    } else {
+      this.el.classList.toggle("is-expanded");
+    }
+    this.syncExpandButton();
+    this.workspace.formulaAssist.refresh(this.input);
+  };
+
+  private syncExpandButton(): void {
+    const expanded = this.el.classList.contains("is-expanded");
+    const label = expanded ? "收起公式栏" : "展开公式栏";
+    this.expand.title = `${label} (Ctrl+Shift+U)`;
+    this.expand.setAttribute("aria-label", label);
+    this.expand.setAttribute("aria-expanded", String(expanded));
+    this.input.rows = expanded ? 4 : 1;
+    this.input.wrap = expanded ? "soft" : "off";
   }
 
   commitIfEditing(): void {
@@ -126,40 +168,42 @@ export class FormulaBar {
   private cancel(): void {
     this.committing = true;
     this.editing = false;
-    this.workspace.endFormulaEdit();
+    this.workspace.endFormulaEdit(true);
     this.input.blur();
     this.committing = false;
     this.sync();
+    this.workspace.emitUi();
     this.workspace.focusCapture();
   }
 
-  private commit(move: "down" | "right" | "none"): void {
+  private commit(move: "down" | "up" | "right" | "left" | "none"): void {
     if (this.committing) {
       return;
     }
     this.committing = true;
     const text = this.input.value;
     this.editing = false;
-    this.workspace.endFormulaEdit();
+    this.workspace.endFormulaEdit(true);
     this.input.blur();
     if (this.workspace.canEditCell()) {
       this.workspace.setCellText(text);
     }
-    if (move === "right") {
-      this.workspace.selection.move(0, 1, this.workspace.sheet());
-    } else if (move === "down") {
-      this.workspace.selection.move(1, 0, this.workspace.sheet());
+    if (move !== "none") {
+      const deltas = { right: [0, 1], left: [0, -1], down: [1, 0], up: [-1, 0] };
+      const [dr, dc] = deltas[move];
+      this.workspace.selection.move(dr, dc, this.workspace.sheet());
     }
     this.workspace.ensureVisible();
     this.workspace.render();
+    this.committing = false;
     this.workspace.emitUi();
     this.workspace.focusCapture();
-    this.committing = false;
   }
 
   sync(): void {
     const state = this.workspace.formatState();
     this.addr.value = state.address;
+    this.addr.title = state.address;
     if (this.editing || this.committing || document.activeElement === this.input) {
       return;
     }

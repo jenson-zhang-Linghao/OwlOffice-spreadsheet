@@ -70,6 +70,10 @@ export class SheetTabs {
       ${menuButton("delete", "删除工作表", '<path d="M4 7h16M7 7l1 13h8l1-13M9 7V4h6v3m-5 3v7m4-7v7"/>')}
     `;
     this.menu.addEventListener("click", this.onMenuClick);
+    this.list.addEventListener("mousedown", (event) => {
+      if (event.button === 0 && this.workspace.isFormulaEditing() &&
+        (event.target as HTMLElement).closest("[data-sheet]")) event.preventDefault();
+    });
     host.addEventListener("click", this.onClick);
     host.addEventListener("dblclick", this.onDbl);
     host.addEventListener("contextmenu", this.onContextMenu);
@@ -159,7 +163,7 @@ export class SheetTabs {
     }
     if (target.dataset.sheet) {
       this.workspace.switchSheet(Number(target.dataset.sheet));
-      if (event.detail > 0) {
+      if (event.detail > 0 && !this.workspace.isFormulaEditing()) {
         target.blur();
         this.workspace.focusCapture();
       }
@@ -207,7 +211,7 @@ export class SheetTabs {
 
   private activateTab(index: number): void {
     this.workspace.switchSheet(index);
-    this.list.querySelector<HTMLButtonElement>(`[data-sheet="${index}"]`)?.focus({ preventScroll: true });
+    if (!this.workspace.isFormulaEditing()) this.list.querySelector<HTMLButtonElement>(`[data-sheet="${index}"]`)?.focus({ preventScroll: true });
   }
 
   private onMenuClick = (event: MouseEvent): void => {

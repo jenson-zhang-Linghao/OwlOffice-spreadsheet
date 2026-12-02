@@ -2,6 +2,7 @@ import { copyText, pasteText } from "./systemClipboard";
 import { CellNavigator } from "../../selection/CellNavigator";
 import { isDirectLatinInput, isLatinKeyCode } from "./ImeGuard";
 import type { Workspace } from "../workspace/Workspace";
+import { isFormulaBarExpandKey } from "../formulabar/FormulaBar";
 
 export class InputController {
   private composing = false;
@@ -84,6 +85,11 @@ export class InputController {
     }
     const meta = event.metaKey || event.ctrlKey;
     const key = event.key;
+    if (isFormulaBarExpandKey(event)) {
+      event.preventDefault();
+      ws.formulaBarExpand?.();
+      return;
+    }
     if (key === "ContextMenu" || (event.shiftKey && key === "F10")) {
       event.preventDefault();
       ws.showKeyboardContextMenu();
@@ -392,14 +398,24 @@ export class InputController {
   }
 
   private onEditorKey = (event: KeyboardEvent): void => {
-    if (event.isComposing || event.keyCode === 229) {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) {
       return;
     }
     const ws = this.workspace;
     const editor = ws.editor;
+    if (isFormulaBarExpandKey(event)) {
+      event.preventDefault();
+      ws.formulaBarExpand?.();
+      return;
+    }
+    if (event.key === "F4" && ws.lockFormulaReference(editor.selectionStart)) {
+      event.preventDefault();
+      return;
+    }
     if (event.key === "Enter" && event.altKey) {
       event.preventDefault();
-      insertNewline(editor);
+      editor.setRangeText("\n", editor.selectionStart, editor.selectionEnd, "end");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
       return;
     }
     if (event.key === "Enter") {
@@ -459,6 +475,8 @@ export class InputController {
     if (!this.workspace.editing) {
       return;
     }
+    if (this.workspace.isFormulaEditing() && event.relatedTarget instanceof HTMLElement &&
+      event.relatedTarget.closest(".ho-sheet-tabs, .ho-sheet-sheet-picker, .ho-sheet-function-dialog")) return;
     this.workspace.commitEdit("none");
     if (!isField(event.relatedTarget)) {
       this.workspace.focusCapture();
@@ -471,13 +489,6 @@ function finishMove(ws: Workspace): void {
   ws.applyPaintFormat();
   ws.render();
   ws.emitUi();
-}
-
-function insertNewline(editor: HTMLTextAreaElement): void {
-  const start = editor.selectionStart;
-  const end = editor.selectionEnd;
-  editor.value = `${editor.value.slice(0, start)}\n${editor.value.slice(end)}`;
-  editor.selectionStart = editor.selectionEnd = start + 1;
 }
 
 function arrowNudge(event: KeyboardEvent): [number, number, boolean] {

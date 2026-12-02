@@ -185,10 +185,11 @@ body,
 
 .ho-sheet-formulabar {
   display: flex;
+  box-sizing: border-box;
   align-items: center;
   gap: 8px;
-  height: 28px;
-  padding: 0 8px;
+  min-height: 28px;
+  padding: 3px 8px;
   background: #fff;
   border-bottom: 1px solid #d0d0d0;
   flex-shrink: 0;
@@ -206,16 +207,73 @@ body,
   font-size: 12px;
   font-style: italic;
   color: #666;
+  border: 0;
+  padding: 0 2px;
+  background: transparent;
   cursor: pointer;
 }
 
 .ho-sheet-fx-input {
   flex: 1;
+  box-sizing: border-box;
+  min-width: 0;
   height: 20px;
   border: 1px solid #c6c6c6;
-  padding: 0 6px;
+  padding: 1px 6px;
+  resize: none;
+  font: inherit;
   font-size: 12px;
+  line-height: 16px;
 }
+
+.ho-sheet-formulabar.is-expanded { align-items: flex-start; }
+.ho-sheet-formulabar.is-expanded .ho-sheet-fx-input { height: 70px; }
+.ho-sheet-fx-expand {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 20px;
+  border: 0;
+  border-radius: 3px;
+  padding: 0;
+  background: transparent;
+  color: #216752;
+  cursor: pointer;
+}
+.ho-sheet-fx-expand:hover { background: #e2f0e7; }
+.ho-sheet-fx-expand svg { width: 14px; height: 14px; }
+.ho-sheet-fx-expand[aria-expanded=true] svg { transform: rotate(180deg); }
+
+.ho-sheet-formula-assist {
+  position: fixed;
+  z-index: 40;
+  width: max-content;
+  min-width: 178px;
+  max-width: min(560px, calc(100vw - 16px));
+  border: 1px solid #bfd3ca;
+  border-radius: 5px;
+  background: #fff;
+  box-shadow: 0 5px 18px #17382b2b;
+  color: #193a30;
+  font: 12px/1.4 system-ui;
+}
+
+.ho-sheet-formula-assist [role=listbox] { max-height: min(196px, 34vh); overflow: auto; padding: 3px; }
+.ho-sheet-formula-assist [role=option] {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 4px 7px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.ho-sheet-formula-assist [role=option] span { color: #566c62; }
+.ho-sheet-formula-assist [role=option]:is([aria-selected=true], :hover) { background: #e2f0e7; }
+.ho-sheet-formula-arguments { padding: 5px 8px; overflow-wrap: anywhere; }
+.ho-sheet-formula-arguments strong { color: #116148; }
+.ho-sheet-formula-arguments + [role=listbox] { border-top: 1px solid #dce8e2; }
 
 .ho-sheet-tabs {
   display: flex;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CellRange } from "../../src/model/CellRange";
-import { applyPointRef, rewriteFormulaRef } from "../../src/formula/formulaEdit";
+import { applyPointRef, cycleFormulaReference, rewriteFormulaRef, type FormulaEditState } from "../../src/formula/formulaEdit";
 import { scanFormulaRefs } from "../../src/formula/formulaRefs";
 
 describe("formulaRefs", () => {
@@ -79,5 +79,25 @@ describe("formulaRefs", () => {
     const refs = scanFormulaRefs("=SUM($C$5:C$17)", "Sheet1");
     const next = rewriteFormulaRef("=SUM($C$5:C$17)", refs[0], new CellRange(4, 2, 19, 3));
     expect(next.text).toBe("=SUM($C$5:D$20)");
+  });
+
+  it("inserts qualified cross-sheet ranges and replaces them correctly when the user points elsewhere", () => {
+    const draft: FormulaEditState = {
+      source: "bar", mode: "point", anchorSheet: "总表", anchorRi: 0, anchorCi: 0, text: "=A1+SUM()", cursor: 8,
+    };
+    const other = applyPointRef(draft, CellRange.valueOf("B2:B5"), "上月's 数据");
+    expect(other.text).toBe("=A1+SUM('上月''s 数据'!B2:B5)");
+    expect(applyPointRef(other, CellRange.valueOf("C3:C8"), "总表").text).toBe("=A1+SUM(C3:C8)");
+    expect(applyPointRef({ ...draft, cursor: 0 }, CellRange.cell(1, 2), "总表").text).toBe(draft.text);
+  });
+
+  it("cycles reference locks without changing the sheet prefix or nearby refs", () => {
+    const text = "=SUM('分组 1'!B2:B5)+A1";
+    let draft: FormulaEditState = { source: "cell", mode: "edit", anchorRi: 0, anchorCi: 0, text, cursor: text.indexOf("B2") };
+    for (const range of ["$B$2:$B$5", "B$2:B$5", "$B2:$B5", "B2:B5"]) {
+      draft = cycleFormulaReference(draft)!;
+      expect(draft.text).toBe(`=SUM('分组 1'!${range})+A1`);
+    }
+    expect(cycleFormulaReference({ ...draft, text: '="Sheet1!B2"', cursor: 9, activeStart: undefined })).toBeUndefined();
   });
 });

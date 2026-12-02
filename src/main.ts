@@ -58,7 +58,7 @@ workspace.onRequestComment = (compose) => commentsPane.open(compose);
 workspace.onRequestAppendRows = () => askAppendRows();
 workspace.onRequestRenameSheet = (index, currentName) => renameSheet(index, currentName);
 workspace.onRequestDropdownOptions = (current, apply) => askDropdownOptions(current, apply);
-const formulaBar = new FormulaBar(barHost, workspace);
+const formulaBar = new FormulaBar(barHost, workspace, () => openFunctionDialog(workspace));
 const tabs = new SheetTabs(tabsHost, workspace);
 const statusBar = new StatusBar(statusHost, workspace);
 let saveRequest = 0;
@@ -161,7 +161,7 @@ const ribbon = new Ribbon(ribbonHost, {
 workspace.onUi(() => {
   ribbon.sync();
   commentsPane.sync();
-  barHost.hidden = !workspace.formulaBarVisible;
+  barHost.hidden = !workspace.formulaBarVisible && workspace.formulaSession?.source !== "bar";
   formulaBar.sync();
   tabs.sync();
   statusBar.sync();

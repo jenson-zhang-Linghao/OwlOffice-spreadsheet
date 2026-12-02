@@ -35,12 +35,16 @@ import { HomeCommands } from "./HomeCommands";
 import { openCellFormatDialog } from "./CellFormatDialog";
 import {
   applyPointRef,
+  cycleFormulaReference,
   isFormulaText,
   nudgeFormulaRange,
+  refAtCursor,
   rewriteFormulaRef,
   type FormulaEditState,
 } from "../../formula/formulaEdit";
 import { scanFormulaRefs, type FormulaRef } from "../../formula/formulaRefs";
+import { canInsertFormulaReference } from "../../formula/formulaAssistance";
+import { FormulaAssist } from "../formulabar/FormulaAssist";
 import { FORMULA_ITEMS, formulaStub } from "../../formula/FormulaInsert";
 import { FormulaEngine } from "../../formula/FormulaEngine";
 import { WorkbookReader } from "../../io/json/WorkbookReader";
@@ -129,7 +133,10 @@ export class Workspace implements EditHost {
   editing = false;
   formulaBarCommit: (() => void) | null = null;
   formulaBarApply: ((text: string, cursor: number) => void) | null = null;
+  formulaBarCancel: (() => void) | null = null;
+  formulaBarExpand: (() => void) | null = null;
   formulaSession: FormulaEditState | null = null;
+  readonly formulaAssist = new FormulaAssist();
   readonly root: HTMLElement;
   readonly scroll: HTMLElement;
   private readonly grid: HTMLElement;
@@ -199,12 +206,12 @@ export class Workspace implements EditHost {
     this.canvas = host.querySelector(".ho-sheet-canvas")!;
     this.editor = host.querySelector(".ho-sheet-editor")!;
     this.capture = host.querySelector(".ho-sheet-capture")!;
-    this.editor.addEventListener("input", () => {
-      if (this.editing) {
-        this.placeEditor();
-        this.updateFormulaEdit(this.editor.value, this.editor.selectionStart);
-      }
-    });
+    this.editor.addEventListener("input", () => { if (this.editing) this.placeEditor(); });
+    const syncCaret = () => {
+      if (this.editing) this.updateFormulaEdit(this.editor.value, this.editor.selectionStart);
+    };
+    for (const event of ["input", "click", "keyup", "select"]) this.editor.addEventListener(event, syncCaret);
+    this.formulaAssist.connect(this.editor);
     this.draw = new Draw(this.canvas);
     this.chartLayer = new ChartLayer(
       this.grid,
@@ -284,7 +291,10 @@ export class Workspace implements EditHost {
     if (!session || !isFormulaText(session.text)) {
       return [];
     }
-    return scanFormulaRefs(session.text, this.sheet().name);
+    const active = this.sheet().name.toLowerCase();
+    return scanFormulaRefs(session.text, session.anchorSheet ?? this.sheet().name).map((ref) => ({
+      ...ref, sameSheet: (ref.sheet ?? session.anchorSheet ?? this.sheet().name).toLowerCase() === active,
+    }));
   }
 
   beginFormulaEdit(source: FormulaEditState["source"], text: string, cursor: number, mode: FormulaEditState["mode"]): void {
@@ -299,6 +309,7 @@ export class Workspace implements EditHost {
       mode,
       anchorRi: this.selection.ri,
       anchorCi: this.selection.ci,
+      anchorSheet: this.sheet().name,
       text,
       cursor,
       activeStart: undefined,
@@ -308,24 +319,26 @@ export class Workspace implements EditHost {
   }
 
   updateFormulaEdit(text: string, cursor: number): void {
-    if (!this.formulaSession) {
-      if (isFormulaText(text)) {
-        this.beginFormulaEdit(this.editing ? "cell" : "bar", text, cursor, this.editing ? "point" : "edit");
+    const session = this.formulaSession;
+    const formula = isFormulaText(text);
+    if (!session) {
+      if (formula) {
+        this.beginFormulaEdit(this.editing ? "cell" : "bar", text, cursor, canInsertFormulaReference(text, cursor) ? "point" : "edit");
       }
       return;
     }
-    const refs = scanFormulaRefs(text, this.sheet().name);
-    const inside = refs.find((ref) => cursor >= ref.start && cursor <= ref.end);
-    this.formulaSession = {
-      ...this.formulaSession,
-      text,
-      cursor,
-      activeStart: inside?.start,
-    };
-    if (!isFormulaText(text)) {
+    if (session.text === text && session.cursor === cursor) return;
+    if (!formula && session.anchorSheet === this.sheet().name) {
       this.formulaSession = null;
+    } else {
+      const canPoint = formula && canInsertFormulaReference(text, cursor);
+      this.formulaSession = {
+        ...session, text, cursor, activeStart: undefined,
+        mode: text === session.text ? session.mode : canPoint ? "point" : "edit",
+      };
     }
     this.render();
+    this.emitUi();
   }
 
   toggleFormulaMode(): void {
@@ -336,16 +349,14 @@ export class Workspace implements EditHost {
       ...this.formulaSession,
       mode: this.formulaSession.mode === "point" ? "edit" : "point",
     };
+    this.emitUi();
   }
 
   applyFormulaPoint(sri: number, sci: number, eri: number, eci: number): void {
-    if (!this.formulaSession) {
-      return;
-    }
-    this.formulaSession = applyPointRef(this.formulaSession, new CellRange(sri, sci, eri, eci), this.sheet().name);
-    this.writeFormulaSession();
-    this.render();
-    this.emitUi();
+    const session = this.formulaSession;
+    if (!session || !isFormulaText(session.text)) return;
+    const next = applyPointRef(session, new CellRange(sri, sci, eri, eci), this.sheet().name);
+    if (next !== session) this.applyFormulaDraft(next);
   }
 
   nudgeFormulaPoint(dri: number, dci: number, extend: boolean): boolean {
@@ -353,13 +364,21 @@ export class Workspace implements EditHost {
     if (!session || session.mode !== "point") {
       return false;
     }
-    const refs = scanFormulaRefs(session.text, this.sheet().name);
-    const current = refs.find((ref) => session.activeStart === ref.start) ?? refs.find((ref) => session.cursor >= ref.start && session.cursor <= ref.end);
-    const base = current?.range ?? CellRange.cell(session.anchorRi, session.anchorCi);
-    this.formulaSession = applyPointRef(session, nudgeFormulaRange(base, dri, dci, extend), this.sheet().name);
-    this.writeFormulaSession();
-    this.render();
-    this.emitUi();
+    const current = refAtCursor(scanFormulaRefs(session.text, session.anchorSheet ?? this.sheet().name, false),
+      session.cursor, session.activeStart);
+    const sameSheet = (current?.sheet ?? session.anchorSheet) === this.sheet().name;
+    const base = (sameSheet ? current?.range : undefined) ?? CellRange.cell(this.selection.ri, this.selection.ci);
+    const next = applyPointRef(session, nudgeFormulaRange(base, dri, dci, extend), this.sheet().name);
+    if (next === session) return false;
+    this.applyFormulaDraft(next);
+    return true;
+  }
+
+  lockFormulaReference(cursor: number): boolean {
+    if (!this.formulaSession) return false;
+    const next = cycleFormulaReference({ ...this.formulaSession, cursor });
+    if (!next) return false;
+    this.applyFormulaDraft(next);
     return true;
   }
 
@@ -368,20 +387,33 @@ export class Workspace implements EditHost {
     if (!session) {
       return;
     }
-    const refs = scanFormulaRefs(session.text, this.sheet().name);
-    const ref = refs[index];
+    const ref = this.formulaPaintRefs()[index];
     if (!ref) {
       return;
     }
     const next = rewriteFormulaRef(session.text, ref, range);
-    this.formulaSession = { ...session, text: next.text, cursor: next.cursor, activeStart: ref.start, mode: "point" };
+    this.applyFormulaDraft({ ...session, text: next.text, cursor: next.cursor, activeStart: ref.start, mode: "point" });
+  }
+
+  private applyFormulaDraft(next: FormulaEditState): void {
+    this.formulaSession = next;
     this.writeFormulaSession();
     this.render();
     this.emitUi();
   }
 
-  endFormulaEdit(): void {
+  endFormulaEdit(restoreAnchor = false): void {
+    const session = this.formulaSession;
     this.formulaSession = null;
+    this.formulaAssist.hide();
+    const origin = session?.anchorSheet && this.workbook.sheetNamed(session.anchorSheet);
+    if (restoreAnchor && session && origin && origin !== this.sheet()) {
+      this.rememberSheetView(true);
+      this.workbook.setActive(this.workbook.sheets.indexOf(origin));
+      this.restoreSheetView();
+      this.selection.set(session.anchorRi, session.anchorCi, origin);
+      this.ensureVisible();
+    }
     this.render();
   }
 
@@ -397,6 +429,7 @@ export class Workspace implements EditHost {
       this.editor.value = session.text;
       this.editor.setSelectionRange(session.cursor, session.cursor);
       this.placeEditor();
+      this.formulaAssist.refresh(this.editor);
     }
   }
 
@@ -483,6 +516,7 @@ export class Workspace implements EditHost {
   destroy(): void {
     this.cancelResize();
     this.stopImageReady();
+    this.formulaAssist.hide();
     this.menu.destroy();
     this.printUi.destroy();
     this.filterMenu.hide();
@@ -572,6 +606,7 @@ export class Workspace implements EditHost {
   }
 
   newBlank(): void {
+    this.formulaBarCancel?.();
     this.cancelResize();
     this.menu.hide();
     this.printUi.close();
@@ -628,6 +663,7 @@ export class Workspace implements EditHost {
   }
 
   private replaceWorkbook(book: Workbook, caption: string): void {
+    this.formulaBarCancel?.();
     this.printUi.close();
     this.chartEditor.close();
     this.cancelResize();
@@ -822,13 +858,15 @@ export class Workspace implements EditHost {
     this.editor.classList.add("is-on");
     this.placeEditor();
     this.editor.focus();
-    if (initial !== undefined) {
+    const formula = isFormulaText(this.editor.value);
+    if (initial !== undefined || formula) {
       this.editor.setSelectionRange(this.editor.value.length, this.editor.value.length);
     } else {
       this.editor.select();
     }
-    if (isFormulaText(this.editor.value)) {
-      this.beginFormulaEdit("cell", this.editor.value, this.editor.selectionStart, "point");
+    if (formula) {
+      const mode = initial !== undefined && canInsertFormulaReference(initial, this.editor.selectionStart) ? "point" : "edit";
+      this.beginFormulaEdit("cell", this.editor.value, this.editor.selectionStart, mode);
     } else {
       this.render();
     }
@@ -1710,18 +1748,31 @@ export class Workspace implements EditHost {
   }
 
   switchSheet(index: number): void {
-    if (index === this.workbook.activeIndex || !this.workbook.sheets[index]) {
+    if (!this.workbook.sheets[index]) return;
+    if (index === this.workbook.activeIndex) {
+      if (this.formulaSession?.source === "bar") this.writeFormulaSession();
+      else if (this.formulaSession) this.editor.focus({ preventScroll: true });
       return;
     }
-    this.rememberSheetView();
+    const session = this.formulaSession;
+    this.rememberSheetView(!!session);
+    if (session) {
+      this.formulaSession = { ...session, source: "bar" };
+      this.editing = false;
+      this.editor.classList.remove("is-on");
+      this.root.classList.remove("is-editing");
+    }
     this.workbook.setActive(index);
     this.restoreSheetView();
+    if (session) this.writeFormulaSession();
   }
 
-  private rememberSheetView(): void {
+  private rememberSheetView(keepFormula = false): void {
     this.cancelResize();
-    this.formulaBarCommit?.();
-    this.commitEdit("none");
+    if (!keepFormula) {
+      this.formulaBarCommit?.();
+      this.commitEdit("none");
+    }
     this.sheetViews.set(this.sheet(), {
       selection: this.selection.clone(),
       left: this.scroll.scrollLeft,
@@ -2317,7 +2368,9 @@ export class Workspace implements EditHost {
       recentFunctions: this.recentFunctions,
       showFormulas: this.sheet().showFormulas,
       captionMeta: this.captionMeta,
-      address: xy2expr(this.selection.ci, this.selection.ri),
+      address: this.formulaSession && this.formulaSession.anchorSheet !== this.sheet().name
+        ? `${this.formulaSession.anchorSheet}!${xy2expr(this.formulaSession.anchorCi, this.formulaSession.anchorRi)}`
+        : xy2expr(this.selection.ci, this.selection.ri),
       formula: this.formulaSession?.text ?? (this.editing ? this.editor.value : cellEditText(cell, style)),
       display: cellDisplay(cell, style),
       numFmt: style.numFmt ?? "General",
@@ -2458,6 +2511,7 @@ export class Workspace implements EditHost {
     const { height } = editorBoxSize({ ...sized, lineCount: lines });
     this.editor.style.width = `${width}px`;
     this.editor.style.height = `${height}px`;
+    if (document.activeElement === this.editor) this.formulaAssist.refresh(this.editor);
   }
 
   private measureEditorTextWidth(text: string): number {
