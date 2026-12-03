@@ -29,7 +29,7 @@ export class WorkbookReader {
     return book;
   }
 
-  readSheet(json: SheetJson): Sheet {
+  readSheet(json: SheetJson, prepareFilter = true): Sheet {
     const sheet = new Sheet(json.name || "Sheet1");
     sheet.table = json.table;
     sheet.filters = json.filters;
@@ -46,7 +46,7 @@ export class WorkbookReader {
     sheet.viewMode = normalizeSheetViewMode(json.viewMode);
     sheet.showFormulas = json.showFormulas === true;
     sheet.autoFilter.setData(json.autofilter);
-    sheet.alignAutoFilterHeader();
+    if (prepareFilter) sheet.alignAutoFilterHeader();
     if (typeof json.freeze === "string" && json.freeze) {
       const [ci, ri] = expr2xy(json.freeze);
       sheet.setFreeze(ri, ci);
@@ -93,7 +93,7 @@ export class WorkbookReader {
         }),
       );
     }
-    sheet.refreshFilterView();
+    if (prepareFilter) sheet.refreshFilterView();
     return sheet;
   }
 }

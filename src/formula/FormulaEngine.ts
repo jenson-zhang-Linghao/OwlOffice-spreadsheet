@@ -23,21 +23,28 @@ export class FormulaEngine {
   lastDirtyCount = 0;
 
   private graphReady = false;
+  private valuesReady = false;
   private readonly dependents = new Map<string, Set<string>>();
   private readonly formulaLocs = new Map<string, FormulaLoc>();
   private readonly formulaPrecedents = new Map<string, { points: string[]; ranges: RangeWatch[] }>();
   private rangeWatchers: RangeWatch[] = [];
   private readonly astCache = new Map<string, Ast>();
 
-  attach(workbook: Workbook | undefined): void {
+  attach(workbook: Workbook | undefined, valuesReady = false): void {
     this.workbook = workbook;
+    this.valuesReady = valuesReady;
     this.invalidateGraph();
   }
 
   recalculate(sheet: Sheet): void {
     this.rebuildGraph(sheet);
-    this.recalculateSheets(this.allTables(sheet), undefined);
+    this.recalculateValues(sheet);
     this.lastDirtyCount = -1;
+  }
+
+  recalculateValues(sheet: Sheet): void {
+    this.recalculateSheets(this.allTables(sheet), undefined);
+    this.valuesReady = true;
   }
 
   recalculateCurrentSheet(sheet: Sheet): void {
@@ -55,8 +62,11 @@ export class FormulaEngine {
       return;
     }
     if (!this.graphReady) {
-      this.recalculate(origins[0].sheet);
-      return;
+      if (!this.valuesReady) {
+        this.recalculate(origins[0].sheet);
+        return;
+      }
+      this.rebuildGraph(origins[0].sheet);
     }
     const dirty = new Set<string>();
     for (const origin of origins) {
@@ -144,9 +154,10 @@ export class FormulaEngine {
         return;
       }
       for (const [key, cell] of Object.entries(row.cells)) {
-        if (!isFormula(cell.text) || isTextFormat(sheet.getCellStyle(ri, Number(key)).numFmt)) {
+        const numFmt = sheet.cellNumberFormat(cell);
+        if (!isFormula(cell.text) || isTextFormat(numFmt)) {
           if (cell.text !== undefined) {
-            syncLiteralValue(cell, sheet.getCellStyle(ri, Number(key)).numFmt);
+            syncLiteralValue(cell, numFmt);
           } else {
             delete cell.value;
           }
@@ -178,7 +189,7 @@ export class FormulaEngine {
           return;
         }
         for (const [key, cell] of Object.entries(row.cells)) {
-          if (!isFormula(cell.text) || isTextFormat(sheet.getCellStyle(ri, Number(key)).numFmt)) {
+          if (!isFormula(cell.text) || isTextFormat(sheet.cellNumberFormat(cell))) {
             continue;
           }
           this.bindFormula(sheet, ri, Number(key));
@@ -191,8 +202,9 @@ export class FormulaEngine {
   private bindFormula(sheet: Sheet, ri: number, ci: number): void {
     const key = cellEvalKey(sheet, ri, ci);
     this.unbindFormula(key);
-    const text = sheet.getCell(ri, ci)?.text ?? "";
-    if (!isFormula(text) || isTextFormat(sheet.getCellStyle(ri, ci).numFmt)) {
+    const cell = sheet.getCell(ri, ci);
+    const text = cell?.text ?? "";
+    if (!isFormula(text) || isTextFormat(sheet.cellNumberFormat(cell))) {
       return;
     }
     const sheets = this.workbook?.sheets ?? [sheet];

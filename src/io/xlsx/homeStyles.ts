@@ -8,8 +8,12 @@ import { cssToArgb, excelColorToCss } from "./excelColor";
 type ExcelTableModel = { name: string; tableRef: string; headerRow: boolean; totalsRow: boolean; style?: ExcelJS.TableStyleProperties };
 
 export function readHomeStyles(worksheet: ExcelJS.Worksheet, sheet: Sheet): void {
-  const model = worksheet.model as { conditionalFormattings?: ExcelJS.ConditionalFormattingOptions[]; tables?: ExcelTableModel[] };
-  const rules = (model.conditionalFormattings ?? []).flatMap(({ ref, rules }) => rules.flatMap<ConditionalRule & { priority: number }>((rule) => {
+  // The worksheet model also rebuilds the complete cell data. Read just the style metadata.
+  const { conditionalFormattings = [] } = worksheet as ExcelJS.Worksheet & {
+    conditionalFormattings?: ExcelJS.ConditionalFormattingOptions[];
+  };
+  const tables = worksheet.getTables() as unknown as { model: ExcelTableModel }[];
+  const rules = conditionalFormattings.flatMap(({ ref, rules }) => rules.flatMap<ConditionalRule & { priority: number }>((rule) => {
     if (!parseHomeRange(ref)) return [];
     const style = rule.style;
     const color = style?.font?.color ? excelColorToCss(style.font.color, "#992037") : undefined;
@@ -39,7 +43,7 @@ export function readHomeStyles(worksheet: ExcelJS.Worksheet, sheet: Sheet): void
     return [];
   }));
   sheet.conditionalRules = readConditionalRules(rules.sort((a, b) => a.priority - b.priority));
-  sheet.styledTables = readStyledTables((model.tables ?? []).flatMap((table) => {
+  sheet.styledTables = readStyledTables(tables.flatMap(({ model: table }) => {
     const range = parseHomeRange(table.tableRef);
     if (!range || (table.totalsRow && range.rowCount() < 2)) return [];
     if (table.totalsRow) range.eri -= 1;

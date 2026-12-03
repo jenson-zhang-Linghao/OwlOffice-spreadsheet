@@ -4,6 +4,8 @@ import JSZip from "jszip";
 import { FormulaEngine } from "../../src/formula/FormulaEngine";
 import { XlsxReader } from "../../src/io/xlsx/XlsxReader";
 import { XlsxWriter } from "../../src/io/xlsx/XlsxWriter";
+import { prepareXlsxWorkbook } from "../../src/io/xlsx/prepareXlsxWorkbook";
+import { packXlsxWorkbook, unpackXlsxWorkbook } from "../../src/io/xlsx/xlsxTransfer";
 import { type CellComment } from "../../src/model/CellComment";
 import { CellRange } from "../../src/model/CellRange";
 import { displayStyleForSheet } from "../../src/model/HomeStyles";
@@ -48,6 +50,68 @@ describe("xlsx import", () => {
     const book = await new XlsxReader().read(buffer as ArrayBuffer);
     expect(book.sheets.map((item) => item.name)).toEqual(["一", "二"]);
     expect(book.sheets[1].getCell(0, 0)?.text).toBe("b");
+  });
+
+  it("keeps formatted blanks and skips unstyled gaps in sparse sheets", async () => {
+    const excel = new ExcelJS.Workbook();
+    const source = excel.addWorksheet("稀疏数据");
+    source.getColumn(3).numFmt = "0.00";
+    source.getRow(2).font = { bold: true };
+    source.getRow(500).height = 30;
+    source.getRow(500).hidden = true;
+    source.getCell("A1").value = "001";
+    source.getCell("B1").value = 1;
+    source.getCell("F1").numFmt = "0.0%";
+    source.getCell("SR1").value = 123;
+    source.getCell("E2").value = 456;
+    const sheet = (await new XlsxReader().read(await excel.xlsx.writeBuffer() as ArrayBuffer)).active();
+
+    expect(sheet.getCell(0, 0)?.text).toBe("001");
+    expect(sheet.rawStyle(0, 0).numFmt).toBe("@");
+    expect(sheet.getCell(0, 1)?.value).toBe(1);
+    expect(sheet.rawStyle(0, 2).numFmt).toBe("0.00");
+    expect(sheet.getCell(0, 3)).toBeUndefined();
+    expect(sheet.rawStyle(0, 5).numFmt).toBe("0.0%");
+    expect(sheet.rawStyle(1, 3).font?.bold).toBe(true);
+    expect(sheet.getCell(0, 511)?.value).toBe(123);
+    expect(sheet.rows.getCustomHeight(499)).toBe(40);
+    expect(sheet.rows.isHidden(499)).toBe(true);
+  });
+
+  it("transfers prepared workbook metadata and keeps cross-sheet formulas editable", async () => {
+    const book = Workbook.blank("汇总");
+    book.protection.lockStructure = "1";
+    const summary = book.active();
+    const data = book.addSheet("数据");
+    summary.rows.setCell(0, 0, { text: "=数据!A2*2", note: "跨表引用" });
+    summary.rows.setCellText(0, 1, "=1/0");
+    summary.showFormulas = true;
+    summary.setFreeze(2, 1);
+    summary.charts = [{
+      id: 0, kind: "column", title: "统计", ref: "A1:B2", direction: "columns",
+      legend: true, categories: true, headers: true, bounds: { x: 180, y: 50, width: 300, height: 200 },
+    }];
+    for (const [ri, text] of ["数值", "10", "20"].entries()) data.rows.setCellText(ri, 0, text);
+    data.restoreFilter({ ref: "A1:A3", filters: [{ ci: 0, operator: "value-in", value: ["10"] }] });
+
+    const prepared = await prepareXlsxWorkbook(await new XlsxWriter().write(book));
+    const loaded = await unpackXlsxWorkbook(packXlsxWorkbook(prepared), new AbortController().signal);
+    const [loadedSummary, loadedData] = loaded.sheets;
+    expect(loaded.structureProtected).toBe(true);
+    expect(loadedSummary.freeze).toEqual([2, 1]);
+    expect(loadedSummary.showFormulas).toBe(true);
+    expect(loadedSummary.charts).toEqual(summary.charts);
+    expect(loadedSummary.getCell(0, 0)).toMatchObject({ value: 20, note: "跨表引用" });
+    expect(loadedSummary.getCell(0, 1)).toMatchObject({ value: "#DIV/0!", formulaResult: "error" });
+    expect(loadedData.autoFilter.hiddenRows).toEqual(new Set([2]));
+    expect(loadedData.autoFilter.viewRows).toEqual(prepared.sheets[1].autoFilter.viewRows);
+
+    const engine = new FormulaEngine();
+    engine.attach(loaded, true);
+    loadedData.rows.setCellText(1, 0, "12");
+    engine.recalculateAt([{ sheet: loadedData, ri: 1, ci: 0 }]);
+    expect(loadedSummary.getCell(0, 0)?.value).toBe(24);
+    expect(engine.lastDirtyCount).toBe(2);
   });
 
   it("roundtrips values, formula, style and merge", async () => {

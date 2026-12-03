@@ -13,7 +13,7 @@ import {
   COMMENT_PERSON_PART, THREADED_COMMENT_PART, commentPeopleXml, linkLegacyPlaceholders,
   readCommentPeople, readThreadedComments, threadedCommentsXml,
 } from "./threadedComments";
-import { manualHiddenOverlap, readManualRowVisibility, writeManualRowVisibility } from "./manualRowVisibility";
+import { applyManualRowVisibility, manualHiddenOverlap, readManualRowVisibility, writeManualRowVisibility } from "./manualRowVisibility";
 import { excelValueFilterColumns, readExcelValueFilters, writeExcelValueFilters } from "./valueFilters";
 import { pageBreaksXml, printNamesXml, readPageBreaks, readPrintAreaNames } from "./pageLayout";
 
@@ -129,19 +129,26 @@ export async function openXlsxArchive(bytes: ArrayBuffer): Promise<{
   let changed = notes.size > 0;
   const workbook = await text(zip, "xl/workbook.xml");
   const worksheets = await workbookParts(zip, workbook);
+  const worksheetPaths = new Set(worksheets.values());
+  const sheetOptions = new Map<string, ReturnType<typeof readWorksheetOptions>>();
   const drawings = new Set<string>();
   for (const path of worksheets.values()) {
     for (const { part, type } of await relationshipsFor(zip, path)) {
       if (type === `${REL}/drawing`) drawings.add(part);
     }
   }
-  for (const file of zip.file(/^xl\/(?:workbook\.xml|styles\.xml|sharedStrings\.xml|worksheets\/[^/]+\.xml|tables\/[^/]+\.xml)$/)) {
-    const xml = await file.async("string");
-    if (!needsSpreadsheetPrefixes(xml)) continue;
-    const normalized = normalizePrefixes(xml, { [SPREADSHEET]: "", [REL]: "r" });
-    if (!normalized) continue;
-    zip.file(file.name, normalized);
-    changed = true;
+  const spreadsheetParts = new Set(zip.file(/^xl\/(?:workbook\.xml|styles\.xml|sharedStrings\.xml|worksheets\/[^/]+\.xml|tables\/[^/]+\.xml)$/)
+    .map(({ name }) => name));
+  for (const part of worksheetPaths) spreadsheetParts.add(part);
+  for (const part of spreadsheetParts) {
+    let xml = part === "xl/workbook.xml" ? workbook : await text(zip, part);
+    const normalized = needsSpreadsheetPrefixes(xml) && normalizePrefixes(xml, { [SPREADSHEET]: "", [REL]: "r" });
+    if (normalized) {
+      zip.file(part, normalized);
+      xml = normalized;
+      changed = true;
+    }
+    if (worksheetPaths.has(part)) sheetOptions.set(part, readWorksheetOptions(xml));
   }
   for (const part of drawings) {
     const xml = await text(zip, part);
@@ -154,17 +161,16 @@ export async function openXlsxArchive(bytes: ArrayBuffer): Promise<{
   return {
     input: changed ? await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" }) : bytes,
     readSheetParts: async (book) => {
-      const workbook = await text(zip, "xl/workbook.xml");
       book.protection = readWorkbookProtection(child(parseXml(workbook), "workbookProtection")?.attrs);
       const areas = readPrintAreaNames(workbook);
-      const parts = await workbookParts(zip, workbook);
-      const annotations = await readAnnotationThreads(zip, parts, notes);
+      const annotations = await readAnnotationThreads(zip, worksheets, notes);
       for (const sheet of book.sheets) {
-        const part = parts.get(sheet.name);
+        const part = worksheets.get(sheet.name);
         if (!part) continue;
-        const xml = await text(zip, part);
+        const options = sheetOptions.get(part);
+        if (!options) continue;
         applyExcelNotes(sheet, notes.get(part) ?? []);
-        let filters = readExcelValueFilters(xml);
+        let filters = options.filters;
         if (!filters && sheet.autoFilter.active() && sheet.styledTables.length) {
           for (const table of await tableParts(zip, part)) {
             const options = readExcelValueFilters(await text(zip, table));
@@ -175,7 +181,7 @@ export async function openXlsxArchive(bytes: ArrayBuffer): Promise<{
           }
         }
         if (filters) sheet.restoreFilter(filters);
-        readManualRowVisibility(xml, sheet);
+        applyManualRowVisibility(sheet, options.manualHiddenRows);
         for (const { ri, ci, thread } of annotations.get(part) ?? []) {
           const cell = sheet.rows.getCellOrNew(ri, ci);
           if (cell.note || cell.comment) continue;
@@ -183,16 +189,26 @@ export async function openXlsxArchive(bytes: ArrayBuffer): Promise<{
           sheet.rows.len = Math.max(sheet.rows.len, ri + 1);
           sheet.cols.len = Math.max(sheet.cols.len, ci + 1);
         }
-        sheet.showFormulas = /<(?:[\w.-]+:)?sheetView\b[^>]*\bshowFormulas\s*=\s*(["'])(?:1|true)\1/.test(xml);
+        sheet.showFormulas = options.showFormulas;
         sheet.pageLayout = readPageLayout({
           ...sheet.pageLayout,
           printAreas: areas.get(sheet.name) ?? sheet.pageLayout.printAreas,
-          rowBreaks: readPageBreaks(xml, "row"),
-          columnBreaks: readPageBreaks(xml, "col"),
+          rowBreaks: options.rowBreaks,
+          columnBreaks: options.columnBreaks,
         });
       }
-      if (drawings.size) await readChartParts(zip, book, parts);
+      if (drawings.size) await readChartParts(zip, book, worksheets);
     },
+  };
+}
+
+function readWorksheetOptions(xml: string) {
+  return {
+    filters: readExcelValueFilters(xml),
+    manualHiddenRows: readManualRowVisibility(xml),
+    showFormulas: /<(?:[\w.-]+:)?sheetView\b[^>]*\bshowFormulas\s*=\s*(["'])(?:1|true)\1/.test(xml),
+    rowBreaks: readPageBreaks(xml, "row"),
+    columnBreaks: readPageBreaks(xml, "col"),
   };
 }
 

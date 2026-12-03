@@ -66,7 +66,7 @@ export class Evaluator {
     }
     const cell = this.sheet.getCell(ri, ci);
     const text = cell?.text ?? "";
-    const textFormat = isTextFormat(this.sheet.getCellStyle(ri, ci).numFmt);
+    const textFormat = isTextFormat(this.sheet.cellNumberFormat(cell));
     if (!isFormula(text) || textFormat) {
       if (text === "") {
         return null;

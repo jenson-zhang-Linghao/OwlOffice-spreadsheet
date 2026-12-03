@@ -6,7 +6,7 @@ import ExcelJS from "exceljs";
 import { storeFormulaValue } from "../../formula/Evaluator";
 import type { Cell } from "../../model/Cell";
 import { CellRange } from "../../model/CellRange";
-import { stylesEqual, type Align, type BorderStyle, type CellStyle, type VAlign } from "../../model/CellStyle";
+import { normalizeStyle, type Align, type BorderStyle, type CellStyle, type VAlign } from "../../model/CellStyle";
 import { formatPlainNumber, isGeneralFormat, isTextFormat } from "../../model/NumberFormat";
 import { Sheet } from "../../model/Sheet";
 import { Workbook } from "../../model/Workbook";
@@ -20,6 +20,18 @@ import { readHomeStyles } from "./homeStyles";
 import { readExcelImages } from "./imageAnchor";
 
 const COL_CHAR_PX = 8;
+const UNSTYLED: Partial<ExcelJS.Style> = {};
+
+// ExcelJS 4.4's public includeEmpty iterators allocate cells and rows for gaps.
+// Its sparse storage also includes explicitly styled blanks and empty hidden rows.
+type SparseWorksheet = ExcelJS.Worksheet & {
+  _rows?: Array<ExcelJS.Row | undefined>;
+  _merges?: Record<string, { range: string }>;
+};
+type SparseRow = ExcelJS.Row & {
+  _cells?: Array<ExcelJS.Cell | undefined>;
+  style?: Partial<ExcelJS.Style>;
+};
 
 export class XlsxReader {
   static async peekCheckmarks(buffer: ArrayBuffer): Promise<number> {
@@ -64,34 +76,80 @@ export class XlsxReader {
 
   private readSheet(excel: ExcelJS.Workbook, worksheet: ExcelJS.Worksheet): Sheet {
     const rowCount = Math.max(DEFAULT_ROW_LEN, worksheet.rowCount || 0);
-    const colCount = Math.max(DEFAULT_COL_LEN, worksheet.columnCount || 0, worksheet.columns?.length ?? 0);
+    const columns = worksheet.columns ?? [];
+    let colCount = Math.max(DEFAULT_COL_LEN, columns.length);
     const sheet = new Sheet(worksheet.name || "Sheet1", rowCount, colCount);
     sheet.pageLayout = readExcelPageLayout(excel, worksheet);
     sheet.viewZoom = normalizeSheetZoom(worksheet.views?.[0]?.zoomScale);
     sheet.viewMode = normalizeSheetViewMode(worksheet.views?.[0]?.style);
     const styles: CellStyle[] = [];
+    const styleIndices = new Map<string, number>();
+    const plainStyles = new WeakMap<object, number>();
+    const textStyles = new WeakMap<object, number>();
+    const styledColumns = columns.flatMap((column, index) =>
+      column.style && Object.keys(column.style).length ? [index + 1] : []);
 
-    worksheet.eachRow({ includeEmpty: true }, (row, rowNumber) => {
-      const ri = rowNumber - 1;
+    const readRow = (row: ExcelJS.Row): void => {
+      const ri = row.number - 1;
+      colCount = Math.max(colCount, row.cellCount);
       if (row.hidden) sheet.rows.setHidden(ri, true);
       if (row.height) {
         sheet.rows.setHeight(ri, Math.round(row.height * PT_TO_PX));
       }
-      row.eachCell({ includeEmpty: true }, (excelCell, colNumber) => {
+      const readCell = (excelCell: ExcelJS.Cell, colNumber: number): void => {
         const ci = colNumber - 1;
-        const cell = convertCell(excelCell);
-        const style = preserveExcelTextStyle(excelCell, convertStyle(excelCell));
-        if (style && !isEmptyStyle(style)) {
-          cell.style = addStyle(styles, style);
+        const value = excelCell.value;
+        const text = isExcelTextCell(value);
+        const native = excelCell.style;
+        const styled = native.font || native.alignment || native.border || native.fill || native.numFmt;
+        let styleIndex = -1;
+        if (styled || text) {
+          const source = styled ? native : UNSTYLED;
+          const cache = text ? textStyles : plainStyles;
+          const cached = cache.get(source);
+          if (cached !== undefined) {
+            styleIndex = cached;
+          } else {
+            const converted = convertStyle(source);
+            const style = text ? preserveExcelTextStyle(converted) : converted;
+            if (style) {
+              const key = JSON.stringify(normalizeStyle(style));
+              styleIndex = styleIndices.get(key) ?? (styles.push(style) - 1);
+              styleIndices.set(key, styleIndex);
+            }
+            cache.set(source, styleIndex);
+          }
         }
+        if (value == null && styleIndex < 0) return;
+        const cell = convertCell(excelCell, value);
+        if (styleIndex >= 0) cell.style = styleIndex;
         if (cell.text || cell.style !== undefined) {
           sheet.rows.setCell(ri, ci, cell);
         }
-      });
-    });
+      };
+      const { _cells: cells, style } = row as SparseRow;
+      if (!Array.isArray(cells) || (style && Object.keys(style).length)) {
+        row.eachCell({ includeEmpty: true }, readCell);
+      } else {
+        cells.forEach((cell, index) => {
+          if (cell) readCell(cell, index + 1);
+        });
+        for (const number of styledColumns) {
+          if (number > row.cellCount) break;
+          if (!cells[number - 1]) readCell(row.getCell(number), number);
+        }
+      }
+    };
+    const rows = (worksheet as SparseWorksheet)._rows;
+    if (Array.isArray(rows)) {
+      rows.forEach((row) => { if (row) readRow(row); });
+    } else {
+      worksheet.eachRow({ includeEmpty: true }, readRow);
+    }
 
     sheet.styles = styles;
-    applyColumns(worksheet, sheet);
+    sheet.cols.len = colCount;
+    applyColumns(columns, sheet);
     applyMerges(worksheet, sheet);
     readExcelImages(excel, worksheet, sheet);
     readHomeStyles(worksheet, sheet);
@@ -106,7 +164,7 @@ export class XlsxReader {
   }
 }
 
-function convertCell(excelCell: ExcelJS.Cell): Cell {
+function convertCell(excelCell: ExcelJS.Cell, value: ExcelJS.CellValue): Cell {
   const cell: Cell = {};
   const formula = excelCell.formula;
   if (formula) {
@@ -121,12 +179,12 @@ function convertCell(excelCell: ExcelJS.Cell): Cell {
     }
     return cell;
   }
-  if (typeof excelCell.value === "number" && Number.isFinite(excelCell.value)) {
-    cell.text = formatPlainNumber(excelCell.value);
-    cell.value = excelCell.value;
+  if (typeof value === "number" && Number.isFinite(value)) {
+    cell.text = formatPlainNumber(value);
+    cell.value = value;
     return cell;
   }
-  cell.text = valueToText(excelCell.value);
+  cell.text = valueToText(value);
   return cell;
 }
 
@@ -160,31 +218,23 @@ function valueToText(value: ExcelJS.CellValue): string | undefined {
   return String(value);
 }
 
-function isExcelTextCell(excelCell: ExcelJS.Cell): boolean {
-  if (excelCell.type === ExcelJS.ValueType.String) {
-    return true;
-  }
-  const value = excelCell.value;
+function isExcelTextCell(value: ExcelJS.CellValue): boolean {
   if (typeof value === "string") {
     return true;
   }
   return !!value && typeof value === "object" && "richText" in value && Array.isArray(value.richText);
 }
 
-function preserveExcelTextStyle(excelCell: ExcelJS.Cell, style: CellStyle | undefined): CellStyle | undefined {
-  if (!isExcelTextCell(excelCell)) {
-    return style;
-  }
+function preserveExcelTextStyle(style: CellStyle | undefined): CellStyle {
   if (style?.numFmt && !isGeneralFormat(style.numFmt) && !isTextFormat(style.numFmt)) {
     return style;
   }
-  const next: CellStyle = { ...style, numFmt: "@" };
-  return isEmptyStyle(next) ? undefined : next;
+  return { ...style, numFmt: "@" };
 }
 
-function convertStyle(excelCell: ExcelJS.Cell): CellStyle | undefined {
+function convertStyle(source: Partial<ExcelJS.Style>): CellStyle | undefined {
   const style: CellStyle = {};
-  const font = excelCell.font;
+  const font = source.font;
   if (font) {
     style.font = {
       name: font.name,
@@ -202,7 +252,7 @@ function convertStyle(excelCell: ExcelJS.Cell): CellStyle | undefined {
       style.strike = true;
     }
   }
-  const align = excelCell.alignment;
+  const align = source.alignment;
   if (align) {
     style.align = mapAlign(align.horizontal);
     style.indent = align.indent || undefined;
@@ -212,11 +262,11 @@ function convertStyle(excelCell: ExcelJS.Cell): CellStyle | undefined {
       style.textwrap = true;
     }
   }
-  const border = convertBorder(excelCell.border);
+  const border = convertBorder(source.border);
   if (border) {
     style.border = border;
   }
-  const fill = excelCell.fill;
+  const fill = source.fill;
   if (fill && fill.type === "pattern") {
     const pattern = fill as ExcelJS.FillPattern;
     const fg = pattern.fgColor as ExcelColor | undefined;
@@ -225,7 +275,7 @@ function convertStyle(excelCell: ExcelJS.Cell): CellStyle | undefined {
       style.bgcolor = excelColorToCss(fg ?? bg, "#ffffff");
     }
   }
-  const numFmt = excelCell.numFmt?.trim();
+  const numFmt = source.numFmt?.trim();
   if (numFmt && !/^general$/i.test(numFmt)) {
     style.numFmt = numFmt;
   }
@@ -247,35 +297,27 @@ function convertBorder(border: Partial<ExcelJS.Borders> | undefined): BorderStyl
   return Object.keys(out).length ? out : undefined;
 }
 
-function applyColumns(worksheet: ExcelJS.Worksheet, sheet: Sheet): void {
-  const count = Math.max(worksheet.columnCount || 0, worksheet.columns?.length || 0);
-  for (let i = 1; i <= count; i += 1) {
-    const column = worksheet.getColumn(i);
-    if (column.hidden) sheet.cols.setHidden(i - 1, true);
+function applyColumns(columns: Partial<ExcelJS.Column>[], sheet: Sheet): void {
+  columns.forEach((column, index) => {
+    if (column.hidden) sheet.cols.setHidden(index, true);
     const width = column.width;
     if (width) {
-      sheet.cols.setWidth(i - 1, Math.max(1, Math.round(width * COL_CHAR_PX)));
+      sheet.cols.setWidth(index, Math.max(1, Math.round(width * COL_CHAR_PX)));
     }
-  }
+  });
 }
 
 function applyMerges(worksheet: ExcelJS.Worksheet, sheet: Sheet): void {
-  const merges = (worksheet.model as { merges?: string[] }).merges ?? [];
+  const storage = (worksheet as SparseWorksheet)._merges;
+  const merges = storage
+    ? Object.values(storage).map(({ range }) => range)
+    : (worksheet.model as { merges?: string[] }).merges ?? [];
   for (const ref of merges) {
     const range = CellRange.valueOf(ref);
     if (range.multiple()) {
       sheet.merge(range);
     }
   }
-}
-
-function addStyle(styles: CellStyle[], style: CellStyle): number {
-  const found = styles.findIndex((item) => stylesEqual(item, style));
-  if (found >= 0) {
-    return found;
-  }
-  styles.push(style);
-  return styles.length - 1;
 }
 
 function mapAlign(value: ExcelJS.Alignment["horizontal"] | undefined): Align | undefined {

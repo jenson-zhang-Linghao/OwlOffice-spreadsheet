@@ -20,9 +20,12 @@ export function writeManualRowVisibility(xml: string, rows: readonly number[]): 
   return xml.replace("</worksheet>", `<extLst>${ext}</extLst></worksheet>`);
 }
 
-export function readManualRowVisibility(xml: string, sheet: Sheet): void {
-  const explicit = new Set((/<(?:[\w.-]+:)?manualHiddenRows\b[^>]*>([\d,]+)<\/(?:[\w.-]+:)?manualHiddenRows>/.exec(xml)?.[1] ?? "")
+export function readManualRowVisibility(xml: string): Set<number> {
+  return new Set((/<(?:[\w.-]+:)?manualHiddenRows\b[^>]*>([\d,]+)<\/(?:[\w.-]+:)?manualHiddenRows>/.exec(xml)?.[1] ?? "")
     .split(",").filter(Boolean).map(Number));
+}
+
+export function applyManualRowVisibility(sheet: Sheet, explicit: ReadonlySet<number>): void {
   for (const index of sheet.autoFilter.hiddenRows) {
     if (sheet.rows.isHidden(index) && !explicit.has(index)) sheet.rows.setHidden(index, false);
   }

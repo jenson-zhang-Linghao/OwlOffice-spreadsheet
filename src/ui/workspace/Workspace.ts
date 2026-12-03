@@ -158,6 +158,7 @@ export class Workspace implements EditHost {
   private readonly changeListeners: Array<() => void> = [];
   private readonly writer = new WorkbookWriter();
   private readonly reader = new WorkbookReader();
+  private openingXlsx?: AbortController;
   private readonly menu: ContextMenu;
   readonly templateMode: boolean;
   private readonly filterMenu = new FilterDropdown();
@@ -514,6 +515,7 @@ export class Workspace implements EditHost {
   }
 
   destroy(): void {
+    this.openingXlsx?.abort();
     this.cancelResize();
     this.stopImageReady();
     this.formulaAssist.hide();
@@ -606,6 +608,7 @@ export class Workspace implements EditHost {
   }
 
   newBlank(): void {
+    this.openingXlsx?.abort();
     this.formulaBarCancel?.();
     this.cancelResize();
     this.menu.hide();
@@ -634,9 +637,19 @@ export class Workspace implements EditHost {
     this.replaceWorkbook(this.reader.read(json), caption);
   }
 
-  async loadXlsx(buffer: ArrayBuffer, caption = "未命名工作簿"): Promise<void> {
-    const { XlsxReader } = await import("../../io/xlsx/XlsxReader");
-    this.replaceWorkbook(await new XlsxReader().read(buffer), caption);
+  async loadXlsx(input: Blob | ArrayBuffer, caption = "未命名工作簿"): Promise<void> {
+    this.openingXlsx?.abort();
+    const opening = new AbortController();
+    this.openingXlsx = opening;
+    let book: Workbook;
+    try {
+      const { loadXlsxWorkbook } = await import("../../io/xlsx/loadXlsxWorkbook");
+      book = await loadXlsxWorkbook(input, opening.signal);
+      opening.signal.throwIfAborted();
+    } finally {
+      if (this.openingXlsx === opening) this.openingXlsx = undefined;
+    }
+    this.replaceWorkbook(book, caption, true);
   }
 
   async applyTemplate(buffer: ArrayBuffer): Promise<{
@@ -656,13 +669,14 @@ export class Workspace implements EditHost {
   async loadFile(file: File): Promise<void> {
     const name = file.name.toLowerCase();
     if (name.endsWith(".xlsx")) {
-      await this.loadXlsx(await file.arrayBuffer(), file.name);
+      await this.loadXlsx(file, file.name);
       return;
     }
     this.loadJson(JSON.parse(await file.text()) as unknown, file.name);
   }
 
-  private replaceWorkbook(book: Workbook, caption: string): void {
+  private replaceWorkbook(book: Workbook, caption: string, valuesReady = false): void {
+    this.openingXlsx?.abort();
     this.formulaBarCancel?.();
     this.printUi.close();
     this.chartEditor.close();
@@ -673,9 +687,11 @@ export class Workspace implements EditHost {
     if (this.templateMode) {
       book.enforceEditLock = false;
     }
-    this.engineInst.attach(book);
-    this.engineInst.recalculate(book.active());
-    for (const sheet of book.sheets) sheet.refreshFilterView();
+    this.engineInst.attach(book, valuesReady);
+    if (!valuesReady) {
+      this.engineInst.recalculate(book.active());
+      for (const sheet of book.sheets) sheet.refreshFilterView();
+    }
     this.history.clear();
     const active = this.sheet();
     this.selection.set(active.visibleDimension("row", 0, 1) ?? 0, active.visibleDimension("column", 0, 1) ?? 0, active);

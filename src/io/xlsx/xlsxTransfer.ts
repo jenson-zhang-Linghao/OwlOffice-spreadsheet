@@ -1,0 +1,83 @@
+import type { RowData } from "../../model/Rows";
+import type { SheetJson } from "../../model/SheetJson";
+import { Workbook } from "../../model/Workbook";
+import type { WorkbookProtection } from "../../model/WorkbookProtection";
+import { WorkbookReader } from "../json/WorkbookReader";
+import { WorkbookWriter } from "../json/WorkbookWriter";
+
+type RowEntry = [number, RowData];
+
+export interface XlsxTransfer {
+  activeIndex: number;
+  protection: WorkbookProtection;
+  keepEditables: boolean;
+  editControlConfigured: boolean;
+  enforceEditLock: boolean;
+  sheets: {
+    data: SheetJson;
+    hiddenRows: Uint32Array<ArrayBuffer>;
+    viewRows: Uint32Array<ArrayBuffer>;
+    chunks: ArrayBuffer[];
+  }[];
+}
+
+export function packXlsxWorkbook(book: Workbook): XlsxTransfer {
+  const writer = new WorkbookWriter();
+  const encoder = new TextEncoder();
+  return {
+    activeIndex: book.activeIndex,
+    protection: book.protection,
+    keepEditables: book.keepEditables,
+    editControlConfigured: book.editControlConfigured,
+    enforceEditLock: book.enforceEditLock,
+    sheets: book.sheets.map((sheet) => {
+      const chunks: ArrayBuffer[] = [];
+      let rows: string[] = [];
+      let size = 0;
+      const flush = (): void => {
+        chunks.push(encoder.encode(`[${rows.join(",")}]`).buffer);
+        rows = [];
+        size = 0;
+      };
+      // Transfer bytes in smaller batches so the UI can yield between decoding batches.
+      sheet.rows.each((ri, row) => {
+        const entry = JSON.stringify([ri, row]);
+        rows.push(entry);
+        size += entry.length;
+        if (size >= 128 * 1024) flush();
+      });
+      if (rows.length) flush();
+      return {
+        data: writer.writeSheet(sheet, false),
+        hiddenRows: Uint32Array.from(sheet.autoFilter.hiddenRows),
+        viewRows: Uint32Array.from(sheet.autoFilter.viewRows),
+        chunks,
+      };
+    }),
+  };
+}
+
+export async function unpackXlsxWorkbook(packed: XlsxTransfer, signal: AbortSignal): Promise<Workbook> {
+  const { sheets, ...settings } = packed;
+  const book = Object.assign(new Workbook(), settings);
+  const reader = new WorkbookReader();
+  const decoder = new TextDecoder();
+  let deadline = performance.now() + 8;
+  for (const { data, chunks, hiddenRows, viewRows } of sheets) {
+    signal.throwIfAborted();
+    const sheet = reader.readSheet(data, false);
+    for (const chunk of chunks) {
+      const rows = JSON.parse(decoder.decode(chunk)) as RowEntry[];
+      for (const [index, row] of rows) Object.assign(sheet.rows.getOrNew(index), row);
+      if (performance.now() >= deadline) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        signal.throwIfAborted();
+        deadline = performance.now() + 8;
+      }
+    }
+    sheet.autoFilter.hiddenRows = new Set(hiddenRows);
+    sheet.autoFilter.viewRows = Array.from(viewRows);
+    book.sheets.push(sheet);
+  }
+  return book;
+}

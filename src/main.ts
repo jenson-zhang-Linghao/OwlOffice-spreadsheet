@@ -62,6 +62,7 @@ const formulaBar = new FormulaBar(barHost, workspace, () => openFunctionDialog(w
 const tabs = new SheetTabs(tabsHost, workspace);
 const statusBar = new StatusBar(statusHost, workspace);
 let saveRequest = 0;
+let openRequest = 0;
 
 const pageLayout = new PageLayoutCommands(workspace);
 const ribbon = new Ribbon(ribbonHost, {
@@ -134,6 +135,7 @@ const ribbon = new Ribbon(ribbonHost, {
   },
   newBlank: () => {
     workspace.newBlank();
+    openRequest += 1;
     saveRequest += 1;
     statusBar.setSaveStatus("");
   },
@@ -190,12 +192,17 @@ xlsxInput.addEventListener("change", async () => {
     window.alert("请选择 .xlsx 工作簿。");
     return;
   }
+  const request = ++openRequest;
+  const statusRequest = ++saveRequest;
+  statusBar.setSaveStatus("正在打开 Excel…");
   try {
-    await workspace.loadXlsx(await file.arrayBuffer(), file.name);
-    saveRequest += 1;
-    statusBar.setSaveStatus("");
+    await workspace.loadXlsx(file, file.name);
   } catch (error) {
-    window.alert(error instanceof Error ? error.message : "打开工作簿失败。");
+    if (request === openRequest && !(error instanceof DOMException && error.name === "AbortError")) {
+      window.alert(error instanceof Error ? error.message : "打开工作簿失败。");
+    }
+  } finally {
+    if (statusRequest === saveRequest) statusBar.setSaveStatus("");
   }
 });
 

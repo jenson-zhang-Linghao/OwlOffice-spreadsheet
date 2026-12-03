@@ -13,7 +13,7 @@ export class WorkbookWriter {
     return sheets;
   }
 
-  writeSheet(sheet: Sheet): SheetJson {
+  writeSheet(sheet: Sheet, includeRows = true): SheetJson {
     return {
       name: sheet.name,
       table: sheet.table,
@@ -23,7 +23,7 @@ export class WorkbookWriter {
       styledTables: sheet.styledTables.length ? sheet.styledTables.map((table) => ({ ...table })) : undefined,
       merges: sheet.merges.getData(),
       cols: sheet.cols.getData(),
-      rows: sheet.rows.getData(),
+      rows: includeRows ? sheet.rows.getData() : { len: sheet.rows.len },
       uploadimages: sheet.images.getData(),
       pageLayout: readPageLayout(sheet.pageLayout),
       viewZoom: sheet.viewZoom !== DEFAULT_SHEET_ZOOM ? sheet.viewZoom : undefined,

@@ -79,6 +79,10 @@ export class Sheet {
     return resolved;
   }
 
+  cellNumberFormat(cell: Cell | undefined): string {
+    return this.styles[cell?.style ?? -1]?.numFmt ?? "General";
+  }
+
   cellAlign(ri: number, ci: number): Align {
     return effectiveAlign(this.getCell(ri, ci), this.rawStyle(ri, ci), this.getCellStyle(ri, ci));
   }
