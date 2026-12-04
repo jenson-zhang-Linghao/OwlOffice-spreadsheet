@@ -9,6 +9,8 @@ import { cellEvalKey, Evaluator, FormulaError, storeFormulaValue, stringifyValue
 import { errorValue } from "./functions";
 import { Lexer } from "./Lexer";
 import { Parser } from "./Parser";
+import { resolveNamedReference } from "./definedNames";
+import { isUniqueFormula } from "./unique";
 
 export type RecalcOrigin = {
   sheet: Sheet;
@@ -26,6 +28,7 @@ export class FormulaEngine {
   private valuesReady = false;
   private readonly dependents = new Map<string, Set<string>>();
   private readonly formulaLocs = new Map<string, FormulaLoc>();
+  private readonly uniqueAnchors = new Map<string, FormulaLoc>();
   private readonly formulaPrecedents = new Map<string, { points: string[]; ranges: RangeWatch[] }>();
   private rangeWatchers: RangeWatch[] = [];
   private readonly astCache = new Map<string, Ast>();
@@ -69,6 +72,8 @@ export class FormulaEngine {
       this.rebuildGraph(origins[0].sheet);
     }
     const dirty = new Set<string>();
+    const tables = this.allTables(origins[0].sheet);
+    const hadSpills = tables.some((sheet) => sheet.spills.active);
     for (const origin of origins) {
       this.bindFormula(origin.sheet, origin.ri, origin.ci);
       this.markDirtyFrom(origin.sheet, origin.ri, origin.ci, dirty);
@@ -77,7 +82,7 @@ export class FormulaEngine {
     for (const origin of origins) {
       refreshLiteralValue(origin.sheet, origin.ri, origin.ci);
     }
-    this.recalculateSheets(this.allTables(origins[0].sheet), dirty);
+    this.recalculateSheets(tables, hadSpills || this.uniqueAnchors.size ? undefined : dirty);
   }
 
   evaluateText(sheet: Sheet, text: string): string | number {
@@ -109,6 +114,7 @@ export class FormulaEngine {
       visiting,
       policy,
       (body) => this.parseBody(body),
+      this.workbook,
     );
   }
 
@@ -124,6 +130,7 @@ export class FormulaEngine {
 
   private recalculateSheets(tables: Sheet[], dirty: Set<string> | undefined): void {
     const visiting = new Set<string>();
+    if (this.uniqueAnchors.size || tables.some((sheet) => sheet.spills.active)) dirty = undefined;
     const policy = dirty ? { dirty, computed: new Set<string>() } : undefined;
     if (policy) {
       for (const key of policy.dirty) {
@@ -142,9 +149,27 @@ export class FormulaEngine {
       }
       return;
     }
+    for (const sheet of tables) sheet.spills.clear();
+    const anchors = this.graphReady ? this.uniqueAnchors.values() : this.findUniqueAnchors(tables);
+    for (const { sheet, ri, ci } of anchors) this.evaluator(sheet, tables, visiting).cellValue(ri, ci);
     for (const sheet of tables) {
       this.recalculateSheet(sheet, tables, visiting);
     }
+  }
+
+  private findUniqueAnchors(tables: Sheet[]): RecalcOrigin[] {
+    const anchors: RecalcOrigin[] = [];
+    for (const sheet of tables) {
+      sheet.rows.each((ri, row) => {
+        if (!row.cells) return;
+        for (const [column, cell] of Object.entries(row.cells)) {
+          if (isFormula(cell.text) && isUniqueFormula(cell.text!) && !isTextFormat(sheet.cellNumberFormat(cell))) {
+            anchors.push({ sheet, ri, ci: Number(column) });
+          }
+        }
+      });
+    }
+    return anchors;
   }
 
   private recalculateSheet(sheet: Sheet, tables: Sheet[], visiting: Set<string>): void {
@@ -176,6 +201,7 @@ export class FormulaEngine {
     this.graphReady = false;
     this.dependents.clear();
     this.formulaLocs.clear();
+    this.uniqueAnchors.clear();
     this.formulaPrecedents.clear();
     this.rangeWatchers = [];
   }
@@ -202,15 +228,18 @@ export class FormulaEngine {
   private bindFormula(sheet: Sheet, ri: number, ci: number): void {
     const key = cellEvalKey(sheet, ri, ci);
     this.unbindFormula(key);
-    const cell = sheet.getCell(ri, ci);
+    this.uniqueAnchors.delete(key);
+    const cell = sheet.rows.getCell(ri, ci);
     const text = cell?.text ?? "";
     if (!isFormula(text) || isTextFormat(sheet.cellNumberFormat(cell))) {
       return;
     }
     const sheets = this.workbook?.sheets ?? [sheet];
+    if (isUniqueFormula(text)) this.uniqueAnchors.set(key, { sheet, ri, ci });
     const points: string[] = [];
     const ranges: RangeWatch[] = [];
-    for (const precedent of collectFormulaPrecedents(text)) {
+    const precedents = collectFormulaPrecedents(text, (name, scope) => resolveNamedReference(this.workbook, sheet, name, scope));
+    for (const precedent of precedents) {
       const target = resolveDepSheet(sheets, sheet, precedent.sheetName);
       if (!target) {
         continue;

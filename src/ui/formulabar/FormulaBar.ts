@@ -208,7 +208,7 @@ export class FormulaBar {
       return;
     }
     this.input.value = state.formula;
-    this.input.readOnly = state.templateLocked && !state.cellEditable;
+    this.input.readOnly = !state.cellEditable;
   }
 }
 

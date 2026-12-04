@@ -3,6 +3,7 @@ import { Sheet } from "./Sheet";
 import { renameFormulaSheet } from "../formula/formulaRefs";
 import { cellIsFormula } from "./InputParse";
 import { mapChartReferences } from "./SheetChart";
+import type { DefinedName } from "./WorkbookMetadata";
 
 const INVALID_SHEET_CHARS = /[:\\/?*[\]]/;
 const CHECKMARKS_NAME = "__xld_checkmarks";
@@ -39,6 +40,14 @@ export class Workbook {
   sheets: Sheet[] = [];
   activeIndex = 0;
   protection: WorkbookProtection = {};
+  definedNames: DefinedName[] = [];
+
+  resolveName(name: string, sheet: Sheet, explicitScope?: string): DefinedName | undefined {
+    const target = name.toUpperCase();
+    const scope = (explicitScope ?? sheet.name).toUpperCase();
+    const local = this.definedNames.find((entry) => entry.scope?.toUpperCase() === scope && entry.name.toUpperCase() === target);
+    return local ?? (explicitScope ? undefined : this.definedNames.find((entry) => !entry.scope && entry.name.toUpperCase() === target));
+  }
 
   get structureProtected(): boolean {
     return this.protection.lockStructure === "1" || this.protection.lockStructure === "true";
@@ -87,7 +96,8 @@ export class Workbook {
     if (this.sheets.length <= 1 || !Number.isInteger(index) || !this.sheets[index]) {
       return;
     }
-    this.sheets.splice(index, 1);
+    const [deleted] = this.sheets.splice(index, 1);
+    this.definedNames = this.definedNames.filter(({ scope }) => scope !== deleted.name);
     if (index < this.activeIndex) this.activeIndex -= 1;
     this.activeIndex = Math.min(this.activeIndex, this.sheets.length - 1);
   }
@@ -127,11 +137,18 @@ export class Workbook {
     const previous = sheet.name;
     if (previous === next) return true;
     sheet.name = next;
+    for (const entry of this.definedNames) {
+      if (entry.scope === previous) entry.scope = next;
+      entry.formula = renameFormulaSheet(entry.formula.startsWith("=") ? entry.formula : `=${entry.formula}`, previous, next).slice(1);
+    }
     for (const entry of this.sheets) {
       entry.charts = entry.charts.map((chart) => mapChartReferences(chart, (ref) =>
         ref.sheet?.toLowerCase() === previous.toLowerCase() ? { ...ref, sheet: next } : ref));
       entry.rows.each((ri, row) => {
         for (const [column, cell] of Object.entries(row.cells ?? {})) {
+          if (cell.hyperlink?.startsWith("#")) {
+            cell.hyperlink = "#" + renameFormulaSheet("=" + cell.hyperlink.slice(1), previous, next).slice(1);
+          }
           if (cell.text?.startsWith("=") && cellIsFormula(cell, entry.rawStyle(ri, Number(column)))) {
             cell.text = renameFormulaSheet(cell.text, previous, next);
           }

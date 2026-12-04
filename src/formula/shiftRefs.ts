@@ -39,7 +39,8 @@ export function shiftSheetFormulas(sheet: Sheet, spec: ShiftSpec): void {
 function shiftAst(ast: Ast, spec: ShiftSpec): Ast {
   switch (ast.kind) {
     case "ref":
-      return { kind: "ref", value: shiftRef(ast.value, spec), sheet: ast.sheet };
+    case "spill":
+      return { ...ast, value: shiftRef(ast.value, spec) };
     case "range":
       return {
         kind: "range",
@@ -112,6 +113,10 @@ function printAst(ast: Ast, operand = false): string {
       return "";
     case "ref":
       return ast.value === "#REF!" ? "#REF!" : printSheetRef(ast.sheet, ast.value);
+    case "name":
+      return printSheetRef(ast.sheet, ast.value);
+    case "spill":
+      return ast.value === "#REF!" ? "#REF!" : printSheetRef(ast.sheet, `${ast.value}#`);
     case "range":
       return ast.start === "#REF!" || ast.end === "#REF!" ? "#REF!" : printSheetRef(ast.sheet, `${ast.start}:${ast.end}`);
     case "unary": {

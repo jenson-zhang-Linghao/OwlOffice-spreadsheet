@@ -7,6 +7,7 @@ import type { CellStyle } from "./CellStyle";
 import type { SheetChart } from "./SheetChart";
 import type { WorkbookProtection } from "./WorkbookProtection";
 import type { SheetImage } from "./SheetImage";
+import type { DataValidation, DefinedName } from "./WorkbookMetadata";
 
 export interface SheetJson {
   name: string;
@@ -25,6 +26,8 @@ export interface SheetJson {
   viewMode?: SheetViewMode;
   showFormulas?: boolean;
   workbookProtection?: WorkbookProtection;
+  definedNames?: DefinedName[];
+  dataValidations?: DataValidation[];
   autofilter?: AutoFilterJson;
   freeze?: string;
   checkmarks?: string[];

@@ -19,6 +19,8 @@ export interface Cell {
   merge?: [number, number];
   note?: string;
   comment?: CellComment;
+  hyperlink?: string;
+  hyperlinkTooltip?: string;
 }
 
 export function cloneCell(cell: Cell | undefined): Cell | undefined {
@@ -40,7 +42,8 @@ export function cellIsBlank(cell: Cell | undefined): boolean {
     && !cell.merge
     && cell.value === undefined
     && !cell.note
-    && !cell.comment;
+    && !cell.comment
+    && !cell.hyperlink;
 }
 
 export function cellNoteText(cell: Cell | undefined): string {
@@ -61,7 +64,7 @@ export function cellEditText(cell: Cell | undefined, style?: CellStyle): string 
   if (typeof cell.value === "number" && Number.isFinite(cell.value) && looksLikeDateFormat(style?.numFmt)) {
     return formulaBarDateText(cell.value);
   }
-  const text = cell.text ?? "";
+  const text = cell.text ?? (cell.value === undefined ? "" : String(cell.value));
   if (isTextFormat(style?.numFmt) && looksLikeScientificText(text)) {
     return expandScientificText(text) ?? text;
   }

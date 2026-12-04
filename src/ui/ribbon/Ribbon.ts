@@ -474,7 +474,7 @@ export class Ribbon {
           </div>
           <div class="ho-sheet-quick-access ho-sheet-file-actions" role="group" aria-label="文件操作">
             ${ribbonButton("new", "新建工作簿", RibbonIcons.fileNew)}
-            ${ribbonButton("open", "打开 Excel 工作簿", RibbonIcons.fileOpen)}
+            ${ribbonButton("open", "打开 Excel 或 CSV 文件", RibbonIcons.fileOpen)}
             ${ribbonButton("save", "保存 Excel 工作簿", RibbonIcons.fileSave)}
             ${this.actions.loadTemplate ? ribbonButton("load-template", "加载模版", RibbonIcons.fileTemplate) : ""}
             ${ribbonButton("print", "打印预览", RibbonIcons.print)}

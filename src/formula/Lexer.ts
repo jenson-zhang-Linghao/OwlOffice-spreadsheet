@@ -1,4 +1,5 @@
 import type { Token, TokenType } from "./Token";
+import { indexAt } from "../shared/alphabet";
 
 const SINGLE: Record<string, TokenType> = {
   ",": "COMMA",
@@ -41,9 +42,13 @@ export class Lexer {
       if (ch === "#") {
         ERROR.lastIndex = this.i;
         const match = ERROR.exec(this.src);
-        if (!match) throw new Error("expected Excel error");
-        tokens.push({ type: "ERROR", value: match[0].toUpperCase() });
-        this.i = ERROR.lastIndex;
+        if (match) {
+          tokens.push({ type: "ERROR", value: match[0].toUpperCase() });
+          this.i = ERROR.lastIndex;
+        } else {
+          tokens.push({ type: "HASH", value: "#" });
+          this.i += 1;
+        }
         continue;
       }
       if (ch === "!") {
@@ -128,7 +133,8 @@ export class Lexer {
       }
     }
     const clean = value.replaceAll("$", "");
-    if (/^[A-Z]+[0-9]+$/i.test(clean)) {
+    const address = /^([A-Z]{1,3})(\d{1,7})$/i.exec(clean);
+    if (address && indexAt(address[1]) < 16384 && Number(address[2]) >= 1 && Number(address[2]) <= 1048576) {
       return { type: "REF", value: value.toUpperCase() };
     }
     return { type: "NAME", value: clean.toUpperCase() };

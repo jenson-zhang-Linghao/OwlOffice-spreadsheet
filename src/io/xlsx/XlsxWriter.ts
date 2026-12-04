@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
 import { isFormula, type Cell } from "../../model/Cell";
 import { cachedFormulaValue } from "../../formula/Evaluator";
+import { scanFormulaRefs } from "../../formula/formulaRefs";
 import { isErrorValue } from "../../formula/functions";
 import type { BorderStyle, CellStyle } from "../../model/CellStyle";
 import { formatPlainNumber, isTextFormat } from "../../model/NumberFormat";
@@ -17,6 +18,7 @@ import { legacyThreadText } from "./threadedComments";
 import { writePageLayout } from "./pageLayout";
 import { writeHomeStyles } from "./homeStyles";
 import { writeExcelImages } from "./imageAnchor";
+import { spillRange } from "../../model/FormulaSpills";
 
 const COL_CHAR_PX = 8;
 
@@ -51,6 +53,11 @@ export class XlsxWriter {
         writeCell(worksheet, sheet, ri, Number(key), cell);
       }
     });
+    for (const entry of sheet.spills.entries()) {
+      entry.cells.forEach((row, ri) => row.forEach((cell, ci) => {
+        if (ri || ci) worksheet.getCell(entry.ri + ri + 1, entry.ci + ci + 1).value = formulaResult(cell);
+      }));
+    }
     writeColumns(worksheet, sheet);
     for (const ref of sheet.merges.getData()) {
       if (ref.includes(":")) {
@@ -81,7 +88,9 @@ function writeCell(worksheet: ExcelJS.Worksheet, sheet: Sheet, ri: number, ci: n
   const excelCell = worksheet.getCell(xy2expr(ci, ri));
   const text = cell.text ?? "";
   const style = cell.style === undefined ? undefined : sheet.styles[cell.style];
-  if (isTextFormat(style?.numFmt)) {
+  if (cell.hyperlink && !cell.hyperlink.startsWith("#")) {
+    excelCell.value = { text: text || cell.hyperlink, hyperlink: cell.hyperlink };
+  } else if (isTextFormat(style?.numFmt)) {
     const literal = text !== ""
       ? text
       : typeof cell.value === "number"
@@ -93,8 +102,11 @@ function writeCell(worksheet: ExcelJS.Worksheet, sheet: Sheet, ri: number, ci: n
       excelCell.value = literal;
     }
   } else if (isFormula(text)) {
-    const formula = excelFormula(text.slice(1));
-    excelCell.value = { formula, result: formulaResult(cell) };
+    const formula = excelFormula(text.slice(1), sheet.name);
+    const array = sheet.spills.atAnchor(ri, ci);
+    const result = formulaResult(cell);
+    excelCell.value = array ? { formula, result, shareType: "array", ref: spillRange(array).toString() } as ExcelJS.CellFormulaValue
+      : { formula, result };
   } else if (typeof cell.value === "number" && Number.isFinite(cell.value)) {
     excelCell.value = cell.value;
   } else if (text !== "") {
@@ -121,13 +133,22 @@ function formulaResult(cell: Cell): ExcelJS.CellFormulaValue["result"] {
   switch (result.error) {
     case "#N/A": case "#REF!": case "#NAME?": case "#DIV/0!": case "#NULL!": case "#VALUE!": case "#NUM!":
       return { error: result.error };
+    case "#SPILL!": case "#CALC!":
+      return { error: result.error } as unknown as ExcelJS.CellErrorValue;
     default:
       return result.error;
   }
 }
 
-function excelFormula(formula: string): string {
-  return formula.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'|\b(?:_xlfn\.)?(XLOOKUP|IFS|IFNA|SWITCH|XOR|CONCAT|TEXTJOIN)(?=\s*\()/gi,
+function excelFormula(formula: string, sheetName: string): string {
+  if (formula.includes("#")) {
+    for (const ref of scanFormulaRefs(formula, sheetName, false).reverse()) {
+      if (formula[ref.end] === "#" && !ref.range.multiple()) {
+        formula = formula.slice(0, ref.start) + `_xlfn.ANCHORARRAY(${ref.raw})` + formula.slice(ref.end + 1);
+      }
+    }
+  }
+  return formula.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'|\b(?:_xlfn\.(?:_xlws\.)?)?(XLOOKUP|IFS|IFNA|SWITCH|XOR|CONCAT|TEXTJOIN|UNIQUE)(?=\s*\()/gi,
     (match, name?: string) => name ? `_xlfn.${name.toUpperCase()}` : match);
 }
 

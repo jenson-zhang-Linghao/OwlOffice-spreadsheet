@@ -5,6 +5,7 @@ export type TokenType =
   | "REF"
   | "SHEET"
   | "BANG"
+  | "HASH"
   | "NAME"
   | "COMMA"
   | "COLON"

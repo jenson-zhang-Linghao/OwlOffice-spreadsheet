@@ -19,7 +19,7 @@ export class ReplaceCellsCommand implements EditCommand {
 
   do(): void {
     const sheet = this.sheet;
-    this.before = this.changes.map(({ ri, ci }) => ({ ri, ci, cell: cloneCell(sheet.getCell(ri, ci)) }));
+    this.before = this.changes.map(({ ri, ci }) => ({ ri, ci, cell: cloneCell(sheet.rows.getCell(ri, ci)) }));
     this.rowLength = sheet.rows.len;
     this.columnLength = sheet.cols.len;
     this.heights.clear();

@@ -32,7 +32,7 @@ app.className = "ho-sheet-app";
 app.innerHTML = `
   <div id="ribbon"></div>
   <div id="formulabar"></div>
-  <input id="file-xlsx" type="file" accept=".xlsx" hidden />
+  <input id="file-xlsx" type="file" accept=".xlsx,.csv" hidden />
   <div class="ho-sheet-body">
     <div id="workspace"></div>
     <aside id="comments-pane" hidden></aside>
@@ -43,12 +43,12 @@ app.innerHTML = `
 
 const ribbonHost = app.querySelector<HTMLElement>("#ribbon");
 const barHost = app.querySelector<HTMLElement>("#formulabar");
-const xlsxInput = app.querySelector<HTMLInputElement>("#file-xlsx");
+const workbookInput = app.querySelector<HTMLInputElement>("#file-xlsx");
 const workspaceHost = app.querySelector<HTMLElement>("#workspace");
 const commentsHost = app.querySelector<HTMLElement>("#comments-pane");
 const tabsHost = app.querySelector<HTMLElement>("#tabs");
 const statusHost = app.querySelector<HTMLElement>("#statusbar");
-if (!ribbonHost || !barHost || !xlsxInput || !workspaceHost || !commentsHost || !tabsHost || !statusHost) {
+if (!ribbonHost || !barHost || !workbookInput || !workspaceHost || !commentsHost || !tabsHost || !statusHost) {
   throw new Error("app chrome missing");
 }
 
@@ -139,7 +139,7 @@ const ribbon = new Ribbon(ribbonHost, {
     saveRequest += 1;
     statusBar.setSaveStatus("");
   },
-  openFile: () => xlsxInput.click(),
+  openFile: () => workbookInput.click(),
   saveFile: () => void saveWorkbook(),
   print: () => workspace.printPreview(),
   find: () => workspace.openFind("find"),
@@ -184,19 +184,19 @@ window.addEventListener("keydown", (event) => {
   }
 });
 
-xlsxInput.addEventListener("change", async () => {
-  const file = xlsxInput.files?.[0];
-  xlsxInput.value = "";
+workbookInput.addEventListener("change", async () => {
+  const file = workbookInput.files?.[0];
+  workbookInput.value = "";
   if (!file) return;
-  if (!/\.xlsx$/i.test(file.name)) {
-    window.alert("请选择 .xlsx 工作簿。");
+  if (!/\.(xlsx|csv)$/i.test(file.name)) {
+    window.alert("请选择 .xlsx 或 .csv 文件。");
     return;
   }
   const request = ++openRequest;
   const statusRequest = ++saveRequest;
-  statusBar.setSaveStatus("正在打开 Excel…");
+  statusBar.setSaveStatus(/\.csv$/i.test(file.name) ? "正在打开 CSV…" : "正在打开 Excel…");
   try {
-    await workspace.loadXlsx(file, file.name);
+    await workspace.loadFile(file);
   } catch (error) {
     if (request === openRequest && !(error instanceof DOMException && error.name === "AbortError")) {
       window.alert(error instanceof Error ? error.message : "打开工作簿失败。");
@@ -282,7 +282,7 @@ function askDropdownOptions(current: string[], apply: (options: string[]) => voi
 async function saveWorkbook(): Promise<void> {
   formulaBar.commitIfEditing();
   workspace.commitEdit("none");
-  const name = workspace.caption.replace(/\.xlsx$/i, "") + ".xlsx";
+  const name = workspace.caption.replace(/\.(xlsx|csv)$/i, "") + ".xlsx";
   const request = ++saveRequest;
   statusBar.setSaveStatus("正在生成 Excel…");
   try {

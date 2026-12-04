@@ -5,14 +5,102 @@ import { FormulaEngine } from "../../src/formula/FormulaEngine";
 import { XlsxReader } from "../../src/io/xlsx/XlsxReader";
 import { XlsxWriter } from "../../src/io/xlsx/XlsxWriter";
 import { prepareXlsxWorkbook } from "../../src/io/xlsx/prepareXlsxWorkbook";
-import { packXlsxWorkbook, unpackXlsxWorkbook } from "../../src/io/xlsx/xlsxTransfer";
+import { packWorkbook, unpackWorkbook } from "../../src/io/workbookTransfer";
 import { type CellComment } from "../../src/model/CellComment";
 import { CellRange } from "../../src/model/CellRange";
 import { displayStyleForSheet } from "../../src/model/HomeStyles";
 import { CHART_TYPES, resolveChartData, type SheetChart } from "../../src/model/SheetChart";
 import { Workbook } from "../../src/model/Workbook";
+import { validationOptions } from "../../src/formula/validationOptions";
 
 describe("xlsx import", () => {
+  it("roundtrips native validation, workbook names and external and internal hyperlinks", async () => {
+    const excel = new ExcelJS.Workbook();
+    const input = excel.addWorksheet("数据");
+    const options = excel.addWorksheet("候选项");
+    options.getCell("A1").value = "通过";
+    options.getCell("A2").value = "待定";
+    input.getCell("A1").value = 10;
+    input.getCell("A2").value = 20;
+    excel.definedNames.add("数据!$A$1", "StartValue");
+    excel.definedNames.add("数据!$A$1:$A$2", "Amounts");
+    excel.definedNames.add("候选项!$A$1:$A$2", "Choices");
+    input.getCell("B1").dataValidation = { type: "list", formulae: ['"通过,待定"'], showErrorMessage: true };
+    input.getCell("B2").dataValidation = { type: "list", formulae: ["Choices"] };
+    input.getCell("C1").value = { formula: "StartValue+1", result: 11 };
+    input.getCell("C2").value = { formula: "SUM(Amounts)", result: 30 };
+    input.getCell("D1").value = { text: "链接", hyperlink: "https://example.com/" };
+    input.getCell("D2").value = "内部链接";
+    const zip = await JSZip.loadAsync(await excel.xlsx.writeBuffer());
+    const path = "xl/worksheets/sheet1.xml";
+    zip.file(path, (await zip.file(path)!.async("string")).replace("</hyperlinks>",
+      '<hyperlink ref="D2" location="&apos;候选项&apos;!A2" tooltip="跳转"/></hyperlinks>'));
+    const book = await prepareXlsxWorkbook(await zip.generateAsync({ type: "arraybuffer" }));
+    const loaded = await unpackWorkbook(packWorkbook(book), new AbortController().signal);
+    const sheet = loaded.active();
+    expect(sheet.getCell(0, 2)?.value).toBe(11);
+    expect(sheet.getCell(1, 2)?.value).toBe(30);
+    expect(sheet.getCellControlKind(1, 1)).toBe("dropdown");
+    expect(validationOptions(loaded, sheet, "Choices")).toEqual(["通过", "待定"]);
+    expect(sheet.getCell(0, 3)?.hyperlink).toBe("https://example.com/");
+    expect(sheet.getCell(1, 3)).toMatchObject({ hyperlink: "#'候选项'!A2", hyperlinkTooltip: "跳转" });
+
+    const engine = new FormulaEngine();
+    engine.attach(loaded, true);
+    sheet.rows.setCellText(0, 0, "12");
+    engine.recalculateAt([{ sheet, ri: 0, ci: 0 }]);
+    expect(sheet.getCell(0, 2)?.value).toBe(13);
+    expect(sheet.getCell(1, 2)?.value).toBe(32);
+    const bytes = await new XlsxWriter().write(loaded);
+    const external = new ExcelJS.Workbook();
+    await external.xlsx.load(bytes);
+    expect(external.getWorksheet("数据")?.getCell("B1").dataValidation).toMatchObject({
+      type: "list", formulae: ['"通过,待定"'], showErrorMessage: true,
+    });
+    expect(external.getWorksheet("数据")?.getCell("D1").hyperlink).toBe("https://example.com/");
+    const reopened = await prepareXlsxWorkbook(new Uint8Array(bytes).buffer);
+    expect(reopened.definedNames).toEqual(loaded.definedNames);
+    expect(reopened.active().dataValidations).toEqual(sheet.dataValidations);
+    expect(reopened.active().getCell(1, 3)?.hyperlink).toBe("#'候选项'!A2");
+  });
+
+  it("reopens native UNIQUE arrays without treating their cached children as blockers", async () => {
+    const excel = new ExcelJS.Workbook();
+    const input = excel.addWorksheet("数据");
+    [10, 10, 20].forEach((value, index) => { input.getCell(index + 1, 1).value = value; });
+    const nativeArray = { formula: "_xlfn.UNIQUE(A1:A3)", result: 10, ref: "C1:C2", shareType: "array" };
+    input.getCell("C1").value = nativeArray;
+    input.getCell("C2").value = 20;
+    input.getCell("D1").value = { formula: "SUM(_xlfn.ANCHORARRAY(C1))", result: 30 };
+    const buffer = new Uint8Array(await excel.xlsx.writeBuffer()).buffer;
+    const book = await prepareXlsxWorkbook(buffer);
+    const transferred = await unpackWorkbook(packWorkbook(book), new AbortController().signal);
+    const sheet = transferred.active();
+    expect(sheet.getCell(0, 2)?.value).toBe(10);
+    expect(sheet.getCell(1, 2)?.value).toBe(20);
+    expect(sheet.rows.getCell(1, 2)).toBeUndefined();
+    expect(sheet.getCell(0, 3)?.value).toBe(30);
+    sheet.rows.setCellText(0, 3, "=SUM(C1#)");
+    const engine = new FormulaEngine();
+    engine.attach(transferred, true);
+    sheet.rows.setCellText(1, 0, "15");
+    engine.recalculateAt([{ sheet, ri: 1, ci: 0 }, { sheet, ri: 0, ci: 3 }]);
+    expect(sheet.getCell(1, 2)?.value).toBe(15);
+    expect(sheet.getCell(2, 2)?.value).toBe(20);
+    expect(sheet.getCell(0, 3)?.value).toBe(45);
+
+    const bytes = await new XlsxWriter().write(transferred);
+    const zip = await JSZip.loadAsync(bytes);
+    const xml = await zip.file("xl/worksheets/sheet1.xml")!.async("string");
+    expect(xml).toContain('<c r="C1" cm="1">');
+    expect(xml).toContain('<f t="array" ref="C1:C3">_xlfn.UNIQUE(A1:A3)</f>');
+    expect(xml).toContain('SUM(_xlfn.ANCHORARRAY(C1))');
+    expect(await zip.file("xl/metadata.xml")!.async("string")).toContain("XLDAPR");
+    const reopened = await prepareXlsxWorkbook(new Uint8Array(bytes).buffer);
+    expect(reopened.active().getCell(2, 2)?.value).toBe(20);
+    expect(reopened.active().getCell(0, 3)?.value).toBe(45);
+  });
+
   it("reads values, formula, style, merge and sizes", async () => {
     const excel = new ExcelJS.Workbook();
     const sheet = excel.addWorksheet("收入");
@@ -95,7 +183,7 @@ describe("xlsx import", () => {
     data.restoreFilter({ ref: "A1:A3", filters: [{ ci: 0, operator: "value-in", value: ["10"] }] });
 
     const prepared = await prepareXlsxWorkbook(await new XlsxWriter().write(book));
-    const loaded = await unpackXlsxWorkbook(packXlsxWorkbook(prepared), new AbortController().signal);
+    const loaded = await unpackWorkbook(packWorkbook(prepared), new AbortController().signal);
     const [loadedSummary, loadedData] = loaded.sheets;
     expect(loaded.structureProtected).toBe(true);
     expect(loadedSummary.freeze).toEqual([2, 1]);

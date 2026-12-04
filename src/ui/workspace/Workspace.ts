@@ -31,6 +31,8 @@ import { ToggleAutoFilterCommand } from "../../edit/ToggleAutoFilterCommand";
 import { UnmergeCommand } from "../../edit/UnmergeCommand";
 import { UpdateImageCommand } from "../../edit/UpdateImageCommand";
 import { ContextMenu, type ContextMenuKind, type MenuAction } from "../contextmenu/ContextMenu";
+import { internalLinkLocation, validationOptions } from "../../formula/validationOptions";
+import { listValidationAt } from "../../model/WorkbookMetadata";
 import { HomeCommands } from "./HomeCommands";
 import { openCellFormatDialog } from "./CellFormatDialog";
 import {
@@ -158,7 +160,7 @@ export class Workspace implements EditHost {
   private readonly changeListeners: Array<() => void> = [];
   private readonly writer = new WorkbookWriter();
   private readonly reader = new WorkbookReader();
-  private openingXlsx?: AbortController;
+  private openingWorkbook?: AbortController;
   private readonly menu: ContextMenu;
   readonly templateMode: boolean;
   private readonly filterMenu = new FilterDropdown();
@@ -515,7 +517,7 @@ export class Workspace implements EditHost {
   }
 
   destroy(): void {
-    this.openingXlsx?.abort();
+    this.openingWorkbook?.abort();
     this.cancelResize();
     this.stopImageReady();
     this.formulaAssist.hide();
@@ -557,10 +559,12 @@ export class Workspace implements EditHost {
   }
 
   canEditCell(ri = this.selection.ri, ci = this.selection.ci): boolean {
-    return !this.isFillLocked() || this.sheet().hasEditable(ri, ci);
+    const sheet = this.sheet();
+    return !sheet.spills.get(ri, ci) && (!this.isFillLocked() || sheet.hasEditable(ri, ci));
   }
 
   canEditRange(range = this.selection.range): boolean {
+    if (this.sheet().spills.blocks(range)) return false;
     if (!this.isFillLocked()) {
       return true;
     }
@@ -608,7 +612,7 @@ export class Workspace implements EditHost {
   }
 
   newBlank(): void {
-    this.openingXlsx?.abort();
+    this.openingWorkbook?.abort();
     this.formulaBarCancel?.();
     this.cancelResize();
     this.menu.hide();
@@ -638,18 +642,24 @@ export class Workspace implements EditHost {
   }
 
   async loadXlsx(input: Blob | ArrayBuffer, caption = "未命名工作簿"): Promise<void> {
-    this.openingXlsx?.abort();
+    await this.loadWorkbook(caption, async (signal) => {
+      const { loadXlsxWorkbook } = await import("../../io/xlsx/loadXlsxWorkbook");
+      return loadXlsxWorkbook(input, signal);
+    });
+  }
+
+  private async loadWorkbook(caption: string, read: (signal: AbortSignal) => Promise<Workbook>, valuesReady = true): Promise<void> {
+    this.openingWorkbook?.abort();
     const opening = new AbortController();
-    this.openingXlsx = opening;
+    this.openingWorkbook = opening;
     let book: Workbook;
     try {
-      const { loadXlsxWorkbook } = await import("../../io/xlsx/loadXlsxWorkbook");
-      book = await loadXlsxWorkbook(input, opening.signal);
+      book = await read(opening.signal);
       opening.signal.throwIfAborted();
     } finally {
-      if (this.openingXlsx === opening) this.openingXlsx = undefined;
+      if (this.openingWorkbook === opening) this.openingWorkbook = undefined;
     }
-    this.replaceWorkbook(book, caption, true);
+    this.replaceWorkbook(book, caption, valuesReady);
   }
 
   async applyTemplate(buffer: ArrayBuffer): Promise<{
@@ -672,11 +682,22 @@ export class Workspace implements EditHost {
       await this.loadXlsx(file, file.name);
       return;
     }
-    this.loadJson(JSON.parse(await file.text()) as unknown, file.name);
+    if (name.endsWith(".csv")) {
+      await this.loadWorkbook(file.name, async (signal) => {
+        const { loadCsvWorkbook } = await import("../../io/csv/loadCsvWorkbook");
+        return loadCsvWorkbook(file, signal);
+      });
+      return;
+    }
+    await this.loadWorkbook(file.name, async (signal) => {
+      const text = await file.text();
+      signal.throwIfAborted();
+      return this.reader.read(JSON.parse(text) as unknown);
+    }, false);
   }
 
   private replaceWorkbook(book: Workbook, caption: string, valuesReady = false): void {
-    this.openingXlsx?.abort();
+    this.openingWorkbook?.abort();
     this.formulaBarCancel?.();
     this.printUi.close();
     this.chartEditor.close();
@@ -1331,6 +1352,7 @@ export class Workspace implements EditHost {
       unhideRows: (kind === "row" || kind === "sheet") && structureEditable && this.visibilityTargets("row", false, kind === "sheet").length > 0,
       unhideColumns: (kind === "column" || kind === "sheet") && structureEditable && this.visibilityTargets("column", false, kind === "sheet").length > 0,
       hasComment: !!comment.thread, hasNote: !!cellNoteText(cell),
+      hasLink: !!cell?.hyperlink && (cell.hyperlink.startsWith("#") || /^(?:https?:|mailto:|tel:)/i.test(cell.hyperlink)),
       noteShown: this.noteLayer.showing(sheet, comment.ri, comment.ci),
       templateControls: this.templateMode && this.editControlEnabled(),
       canSort: singleArea && editable && structureEditable,
@@ -1718,7 +1740,7 @@ export class Workspace implements EditHost {
       const r = mode === "transpose" ? col - ci : row - ri;
       const c = mode === "transpose" ? row - ri : col - ci;
       const source = payload.cells[r][c];
-      const next = mode === "all" || mode === "transpose" ? cloneCell(source) ?? {} : cloneCell(sheet.getCell(row, col)) ?? {};
+      const next = mode === "all" || mode === "transpose" ? cloneCell(source) ?? {} : cloneCell(sheet.rows.getCell(row, col)) ?? {};
       if (next.comment && (mode === "all" || mode === "transpose")) {
         const original = payload.sheet.getCell(payload.range.sri + r, payload.range.sci + c);
         if (payload.mode === "copy" || original?.comment?.root.id === next.comment.root.id) {
@@ -1739,8 +1761,10 @@ export class Workspace implements EditHost {
           next.style = sheet.addStyle({ ...sheet.rawStyle(row, col), numFmt: "@" });
         }
       } else if (mode !== "format") {
-        next.text = source?.text;
-        next.value = source?.value;
+        const derived = payload.spillChildren?.has(`${r},${c}`);
+        next.text = derived ? undefined : source?.text;
+        next.value = derived ? undefined : source?.value;
+        if (derived) delete next.formulaResult;
         if (next.text && cellIsFormula(source, payload.sheet.styles[source?.style ?? -1]) && payload.mode !== "cut") {
           next.text = translateFormula(next.text, row - (payload.range.sri + r), col - (payload.range.sci + c), payload.sheet.name);
           delete next.value;
@@ -2185,12 +2209,12 @@ export class Workspace implements EditHost {
     const { ri, ci } = this.selection;
     const sheet = this.sheet();
     const control = sheet.getCellControl(ri, ci);
-    if (control?.kind !== "dropdown") {
-      return;
-    }
+    const native = control ? undefined : listValidationAt(sheet.dataValidations, ri, ci);
+    if (control?.kind !== "dropdown" && !native) return;
+    const options = control?.kind === "dropdown" ? control.options : validationOptions(this.workbook, sheet, native?.formula1);
     const style = sheet.getCellStyle(ri, ci);
     const current = cellEditText(sheet.getCell(ri, ci), style);
-    this.cellSelect.set(control.options, current);
+    this.cellSelect.set(options, current);
     const box = sheet.cellBox(ri, ci);
     const screen = cellScreenXY(sheet, box.x, box.y, this.scroll.scrollLeft, this.scroll.scrollTop);
     const at = this.viewportPoint(screen.x, screen.y + box.height);
@@ -2203,7 +2227,7 @@ export class Workspace implements EditHost {
     if (hit?.kind !== "cell") {
       return undefined;
     }
-    const control = this.sheet().getCellControl(hit.ri, hit.ci);
+    const control = this.sheet().getCellControlKind(hit.ri, hit.ci);
     if (!control) {
       return undefined;
     }
@@ -2211,10 +2235,10 @@ export class Workspace implements EditHost {
     const screen = cellScreenXY(this.sheet(), box.x, box.y, this.scroll.scrollLeft, this.scroll.scrollTop);
     const localX = x - screen.x;
     const localY = y - screen.y;
-    if (control.kind === "dropdown" && hitDropdownControl(localX, localY, box.width, box.height)) {
+    if (control === "dropdown" && hitDropdownControl(localX, localY, box.width, box.height)) {
       return "dropdown";
     }
-    if (control.kind === "switch" && (hitSwitchControl(localX, localY, box.width, box.height) || !this.templateMode)) {
+    if (control === "switch" && (hitSwitchControl(localX, localY, box.width, box.height) || !this.templateMode)) {
       return "switch";
     }
     return undefined;
@@ -2577,6 +2601,18 @@ export class Workspace implements EditHost {
   private onMenu(action: MenuAction, value?: string): void {
     switch (action) {
       case "edit-cell": this.enterEdit(); break;
+      case "open-link": {
+        const { ri, ci } = this.commentSelection();
+        const link = this.sheet().getCell(ri, ci)?.hyperlink;
+        if (!link) break;
+        if (link.startsWith("#")) {
+          const target = internalLinkLocation(this.workbook, this.sheet(), link);
+          if (target) this.revealCell(target.index, target.ri, target.ci);
+        } else if (/^(?:https?:|mailto:|tel:)/i.test(link)) {
+          window.open(link, "_blank", "noopener,noreferrer");
+        }
+        break;
+      }
       case "format-cells": this.openCellFormat(); break;
       case "find": this.openFind("find"); break;
       case "append-row":

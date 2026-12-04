@@ -4,6 +4,7 @@ import { normalizeSheetZoom } from "../../shared/sheetZoom";
 import { normalizeSheetViewMode } from "../../model/SheetView";
 import ExcelJS from "exceljs";
 import { storeFormulaValue } from "../../formula/Evaluator";
+import { isUniqueFormula } from "../../formula/unique";
 import type { Cell } from "../../model/Cell";
 import { CellRange } from "../../model/CellRange";
 import { normalizeStyle, type Align, type BorderStyle, type CellStyle, type VAlign } from "../../model/CellStyle";
@@ -37,14 +38,14 @@ export class XlsxReader {
   static async peekCheckmarks(buffer: ArrayBuffer): Promise<number> {
     const excel = new ExcelJS.Workbook();
     const archive = await openXlsxArchive(buffer);
-    await excel.xlsx.load(archive.input);
+    await excel.xlsx.load(archive.input, { ignoreNodes: ["dataValidations"] });
     return readCheckmarks(excel).length;
   }
 
   async read(buffer: ArrayBuffer): Promise<Workbook> {
     const excel = new ExcelJS.Workbook();
     const archive = await openXlsxArchive(buffer);
-    await excel.xlsx.load(archive.input);
+    await excel.xlsx.load(archive.input, { ignoreNodes: ["dataValidations"] });
     const book = new Workbook();
     book.sheets = [];
     excel.eachSheet((worksheet) => {
@@ -86,11 +87,15 @@ export class XlsxReader {
     const styleIndices = new Map<string, number>();
     const plainStyles = new WeakMap<object, number>();
     const textStyles = new WeakMap<object, number>();
+    let cachedArrays: CellRange[] = [];
     const styledColumns = columns.flatMap((column, index) =>
       column.style && Object.keys(column.style).length ? [index + 1] : []);
 
     const readRow = (row: ExcelJS.Row): void => {
       const ri = row.number - 1;
+      if (cachedArrays.length && cachedArrays.some((range) => range.eri < ri)) {
+        cachedArrays = cachedArrays.filter((range) => range.eri >= ri);
+      }
       colCount = Math.max(colCount, row.cellCount);
       if (row.hidden) sheet.rows.setHidden(ri, true);
       if (row.height) {
@@ -99,7 +104,12 @@ export class XlsxReader {
       const readCell = (excelCell: ExcelJS.Cell, colNumber: number): void => {
         const ci = colNumber - 1;
         const value = excelCell.value;
-        const text = isExcelTextCell(value);
+        if (value && typeof value === "object" && "formula" in value &&
+          isUniqueFormula(`=${value.formula}`) && "shareType" in value && value.shareType === "array" &&
+          "ref" in value && typeof value.ref === "string") cachedArrays.push(CellRange.valueOf(value.ref));
+        const cached = cachedArrays.length > 0
+          && cachedArrays.some((range) => range.includes(ri, ci) && (ri !== range.sri || ci !== range.sci));
+        const text = !cached && isExcelTextCell(value);
         const native = excelCell.style;
         const styled = native.font || native.alignment || native.border || native.fill || native.numFmt;
         let styleIndex = -1;
@@ -121,9 +131,9 @@ export class XlsxReader {
           }
         }
         if (value == null && styleIndex < 0) return;
-        const cell = convertCell(excelCell, value);
+        const cell = cached ? {} : convertCell(excelCell, value);
         if (styleIndex >= 0) cell.style = styleIndex;
-        if (cell.text || cell.style !== undefined) {
+        if (cell.text || cell.style !== undefined || cell.hyperlink) {
           sheet.rows.setCell(ri, ci, cell);
         }
       };
@@ -185,6 +195,7 @@ function convertCell(excelCell: ExcelJS.Cell, value: ExcelJS.CellValue): Cell {
     return cell;
   }
   cell.text = valueToText(value);
+  if (excelCell.type === ExcelJS.ValueType.Hyperlink) cell.hyperlink = excelCell.hyperlink;
   return cell;
 }
 

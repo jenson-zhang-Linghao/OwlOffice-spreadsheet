@@ -3,7 +3,11 @@ import { isFormula, type Cell } from "../model/Cell";
 import { isTextFormat } from "../model/NumberFormat";
 import { CellRange } from "../model/CellRange";
 import type { Sheet } from "../model/Sheet";
+import type { Workbook } from "../model/Workbook";
+import { spillRange, type SpillEntry } from "../model/FormulaSpills";
 import type { Ast } from "./Ast";
+import { resolveNamedReference } from "./definedNames";
+import { arrayError, uniqueMatrix } from "./unique";
 import { FormulaError } from "./FormulaError";
 import {
   FUNCTIONS,
@@ -52,6 +56,8 @@ export class Evaluator {
     private readonly visiting = new Set<string>(),
     private readonly cachePolicy?: EvalCachePolicy,
     private readonly parseAst?: (body: string) => Ast,
+    private readonly workbook?: Workbook,
+    private readonly visitingNames = new Set<string>(),
   ) {}
 
   evaluate(ast: Ast): FormulaValue {
@@ -65,6 +71,9 @@ export class Evaluator {
       return errorValue("#CIRCLE!");
     }
     const cell = this.sheet.getCell(ri, ci);
+    if (this.sheet.spills.get(ri, ci) || this.sheet.spills.atAnchor(ri, ci)) {
+      return cell?.value === undefined ? null : cachedFormulaValue(cell.value, cell.formulaResult);
+    }
     const text = cell?.text ?? "";
     const textFormat = isTextFormat(this.sheet.cellNumberFormat(cell));
     if (!isFormula(text) || textFormat) {
@@ -87,7 +96,8 @@ export class Evaluator {
     this.visiting.add(key);
     try {
       const ast = this.parseAst ? this.parseAst(text.slice(1)) : new Parser(new Lexer(text.slice(1)).tokenize()).parse();
-      const value = this.evaluate(ast);
+      const value = ast.kind === "call" && ast.name === "UNIQUE"
+        ? this.spillUnique(ri, ci, this.callUnique(ast.args)) : this.evaluate(ast);
       if (cell) storeFormulaValue(cell, value);
       this.cachePolicy?.computed.add(key);
       return value;
@@ -105,6 +115,9 @@ export class Evaluator {
     if (ast.kind === "range") {
       return this.rangeValues(ast.start, ast.end, ast.sheet);
     }
+    if (ast.kind === "name" || ast.kind === "spill" || (ast.kind === "call" && ast.name === "UNIQUE")) {
+      return this.argMatrix(ast).flat();
+    }
     return [this.visit(ast)];
   }
 
@@ -120,6 +133,10 @@ export class Evaluator {
         return null;
       case "ref":
         return this.refValue(ast.value, ast.sheet);
+      case "name":
+        return this.withName(ast, (value) => this.visit(value), (code) => errorValue(code)) ?? 0;
+      case "spill":
+        return this.spillMatrix(ast.value, ast.sheet)[0][0];
       case "range":
         return errorValue("#VALUE!");
       case "unary": {
@@ -172,10 +189,13 @@ export class Evaluator {
       this.visiting,
       this.cachePolicy,
       this.parseAst,
+      this.workbook,
+      this.visitingNames,
     );
   }
 
   private call(name: string, args: Ast[]): FormulaValue {
+    if (name === "UNIQUE") return this.callUnique(args)[0][0];
     if (name === "IF") return this.callIf(args);
     if (name === "IFS") return this.callIfs(args);
     if (name === "IFERROR") return this.callIfError(args);
@@ -198,7 +218,8 @@ export class Evaluator {
     if (!fn) {
       return errorValue("#NAME?");
     }
-    return fn(args.map((arg) => this.argValues(arg)), args.map((arg) => arg.kind === "ref" || arg.kind === "range"));
+    return fn(args.map((arg) => this.argValues(arg)), args.map((arg) =>
+      arg.kind === "ref" || arg.kind === "range" || arg.kind === "name" || arg.kind === "spill"));
   }
 
   private callGetPivotData(args: Ast[]): FormulaValue {
@@ -242,6 +263,8 @@ export class Evaluator {
       this.visiting,
       this.cachePolicy,
       this.parseAst,
+      this.workbook,
+      this.visitingNames,
     );
     return evaluator.cellValue(ri, ci);
   }
@@ -292,7 +315,75 @@ export class Evaluator {
     if (ast.kind === "range") {
       return this.rangeMatrix(ast.start, ast.end, ast.sheet);
     }
+    if (ast.kind === "name") return this.withName(ast, (value) => this.argMatrix(value), (code) => [[errorValue(code)]]);
+    if (ast.kind === "spill") return this.spillMatrix(ast.value, ast.sheet);
+    if (ast.kind === "call" && ast.name === "UNIQUE") return this.callUnique(ast.args);
     return [[this.visit(ast)]];
+  }
+
+  private withName<T>(ast: Extract<Ast, { kind: "name" }>, use: (value: Ast) => T, fail: (code: string) => T): T {
+    const key = `${sheetId(this.sheet)}:${ast.sheet ?? ""}!${ast.value}`;
+    if (this.visitingNames.has(key)) return fail("#CIRCLE!");
+    const resolved = resolveNamedReference(this.workbook, this.sheet, ast.value, ast.sheet);
+    if (!resolved) return fail("#NAME?");
+    this.visitingNames.add(key);
+    try {
+      return use(resolved);
+    } finally {
+      this.visitingNames.delete(key);
+    }
+  }
+
+  private callUnique(args: Ast[]): FormulaValue[][] {
+    if (!args.length || args.length > 3 || args[0].kind === "missing") return [[errorValue("#VALUE!")]];
+    const byColumn = excelLogical(args[1] ? this.scalar(args[1]) : false);
+    const exactlyOnce = excelLogical(args[2] ? this.scalar(args[2]) : false);
+    if (isErrorValue(byColumn)) return [[byColumn]];
+    if (isErrorValue(exactlyOnce)) return [[exactlyOnce]];
+    return uniqueMatrix(this.argMatrix(args[0]), byColumn, exactlyOnce);
+  }
+
+  private spillUnique(ri: number, ci: number, values: FormulaValue[][]): FormulaValue {
+    const entry: SpillEntry = { ri, ci, cells: [] };
+    const sheet = this.sheet;
+    if (arrayError(values)) {
+      sheet.spills.set(entry);
+      return values[0][0];
+    }
+    const bounds = new CellRange(ri, ci, ri + values.length - 1, ci + values[0].length - 1);
+    let blocked = bounds.eri >= 1048576 || bounds.eci >= 16384 || sheet.merges.intersects(bounds)
+      || sheet.styledTables.some(({ ref }) => CellRange.valueOf(ref).intersects(bounds));
+    if (!blocked) {
+      bounds.each((row, col) => {
+        if (row === ri && col === ci) return;
+        const cell = sheet.getCell(row, col);
+        if (cell?.text || cell?.value !== undefined || sheet.spills.get(row, col)) blocked = true;
+      });
+    }
+    if (blocked) {
+      sheet.spills.set(entry);
+      return errorValue("#SPILL!");
+    }
+    entry.cells = values.map((row) => row.map((value) => {
+      const cell: Cell = {};
+      storeFormulaValue(cell, value);
+      return cell;
+    }));
+    const range = spillRange(entry);
+    sheet.rows.len = Math.max(sheet.rows.len, range.eri + 1);
+    sheet.cols.len = Math.max(sheet.cols.len, range.eci + 1);
+    sheet.spills.set(entry);
+    return values[0][0];
+  }
+
+  private spillMatrix(ref: string, sheetName?: string): FormulaValue[][] {
+    const target = this.evaluatorFor(sheetName);
+    if (!(target instanceof Evaluator)) return [[target]];
+    const [ci, ri] = expr2xy(ref);
+    const value = target.cellValue(ri, ci);
+    const entry = target.sheet.spills.atAnchor(ri, ci);
+    if (!entry?.cells.length) return [[isErrorValue(value) ? value : errorValue("#REF!")]];
+    return entry.cells.map((row) => row.map((cell) => cachedFormulaValue(cell.value ?? "", cell.formulaResult)));
   }
 
   private callIf(args: Ast[]): FormulaValue {

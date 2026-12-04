@@ -6,7 +6,7 @@ export type ContextMenuKind = "cell" | "row" | "column" | "sheet" | "image";
 
 export type MenuAction =
   | "cut" | "copy" | "paste" | "paste-values" | "paste-formulas" | "paste-format" | "paste-transpose" | "paste-text"
-  | "edit-cell" | "format-cells" | "clear-contents" | "clear-formats" | "clear-notes" | "clear-all" | "find"
+  | "edit-cell" | "open-link" | "format-cells" | "clear-contents" | "clear-formats" | "clear-notes" | "clear-all" | "find"
   | "insert-row" | "append-row" | "insert-column" | "delete-row" | "delete-column"
   | "row-height" | "autofit-row" | "column-width" | "autofit-column"
   | "hide-rows" | "hide-columns" | "unhide-rows" | "unhide-columns" | "unhide-all-rows" | "unhide-all-columns"
@@ -35,6 +35,7 @@ export interface GridMenuState {
   unhideColumns: boolean;
   hasComment: boolean;
   hasNote: boolean;
+  hasLink?: boolean;
   noteShown: boolean;
   templateControls: boolean;
   canSort: boolean;
@@ -150,6 +151,7 @@ function menuMarkup(state: GridMenuState): string {
     item("deny-edit", "取消可编辑"),
   ].join("")) : "";
   return group(clipboard, dimensions, data, discussion,
+    state.hasLink ? item("open-link", "打开超链接") : "",
     format + item("edit-cell", "编辑单元格", activeCellEditable, pencil, "F2") +
     submenu("标记", noteMarkMenuMarkup(false)) + submenu("其他操作", other) + template);
 }

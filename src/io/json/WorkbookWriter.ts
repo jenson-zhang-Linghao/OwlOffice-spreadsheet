@@ -10,6 +10,7 @@ export class WorkbookWriter {
   write(book: Workbook): WorkbookJson {
     const sheets = book.sheets.map((sheet) => this.writeSheet(sheet));
     if (sheets.length && Object.keys(book.protection).length) sheets[0].workbookProtection = { ...book.protection };
+    if (sheets.length && book.definedNames.length) sheets[0].definedNames = book.definedNames;
     return sheets;
   }
 
@@ -21,6 +22,7 @@ export class WorkbookWriter {
       styles: sheet.styles.map((style) => cloneStyle(style)),
       conditionalRules: sheet.conditionalRules.length ? sheet.conditionalRules.map((rule) => ({ ...rule })) : undefined,
       styledTables: sheet.styledTables.length ? sheet.styledTables.map((table) => ({ ...table })) : undefined,
+      dataValidations: sheet.dataValidations.length ? sheet.dataValidations : undefined,
       merges: sheet.merges.getData(),
       cols: sheet.cols.getData(),
       rows: includeRows ? sheet.rows.getData() : { len: sheet.rows.len },

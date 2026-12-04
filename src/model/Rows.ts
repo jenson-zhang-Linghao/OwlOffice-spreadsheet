@@ -112,6 +112,8 @@ export class Rows {
       delete cell.text;
       delete cell.value;
       delete cell.formulaResult;
+      delete cell.hyperlink;
+      delete cell.hyperlinkTooltip;
       this.setCell(ri, ci, cell);
       return;
     }

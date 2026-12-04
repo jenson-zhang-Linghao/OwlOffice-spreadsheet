@@ -204,8 +204,8 @@ export class SheetPainter {
     for (const { ri, ci, x, y, width, height, style } of cells) {
       const cell = sheet.getCell(ri, ci);
       paintCellBorders(draw, x, y, width, height, paintableBorder(sheet, ri, ci));
-      const control = sheet.getCellControl(ri, ci);
-      if (control?.kind === "switch") {
+      const control = sheet.getCellControlKind(ri, ci);
+      if (control === "switch") {
         const track = switchBox(width, height);
         draw.switchControl(x + track.x, y + track.y, track.width, track.height, isSwitchOn(cellEditText(cell, style)));
       } else {
@@ -213,11 +213,12 @@ export class SheetPainter {
         const text = showFormula ? cell?.text : cellDisplay(cell, style);
         if (text) {
           const markReserve = cellMarkBadgeReserve(width, height, sheet.displayCellMark(ri, ci));
-          const dropdownReserve = control?.kind === "dropdown" ? dropdownBox(width, height).width : 0;
+          const dropdownReserve = control === "dropdown" ? dropdownBox(width, height).width : 0;
           const textWidth = Math.max(0, width - Math.max(markReserve, dropdownReserve));
-          paintCellText(draw, text, x, y, textWidth, height, style, showFormula ? "left" : sheet.cellAlign(ri, ci));
+          const textStyle = cell?.hyperlink ? { ...style, underline: true, color: style.color === DEFAULT_STYLE.color ? "#0563c1" : style.color } : style;
+          paintCellText(draw, text, x, y, textWidth, height, textStyle, showFormula ? "left" : sheet.cellAlign(ri, ci));
         }
-        if (control?.kind === "dropdown") {
+        if (control === "dropdown") {
           draw.cellDropdown(x, y, width, height);
         }
       }

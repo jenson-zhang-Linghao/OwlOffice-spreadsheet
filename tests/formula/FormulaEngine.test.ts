@@ -2,9 +2,36 @@ import { describe, expect, it } from "vitest";
 import { FormulaEngine } from "../../src/formula/FormulaEngine";
 import { shiftFormula } from "../../src/formula/shiftRefs";
 import { Sheet } from "../../src/model/Sheet";
+import { CellRange } from "../../src/model/CellRange";
 import { Workbook } from "../../src/model/Workbook";
 
 describe("formula engine", () => {
+  it("spills UNIQUE results by row or column, handles blockers, and shrinks after edits", () => {
+    const sheet = new Sheet("数据");
+    const engine = new FormulaEngine();
+    for (const [ri, value] of ["A", "a", "B"].entries()) sheet.rows.setCellText(ri, 0, value);
+    sheet.rows.setCellText(0, 2, "=UNIQUE(A1:A3)");
+    sheet.rows.setCellText(1, 2, "挡住");
+    engine.recalculate(sheet);
+    expect(sheet.getCell(0, 2)?.value).toBe("#SPILL!");
+    expect(sheet.getCell(1, 2)?.text).toBe("挡住");
+    sheet.rows.setCellText(1, 2, "");
+    engine.recalculateAt([{ sheet, ri: 1, ci: 2 }]);
+    expect(sheet.getCell(1, 2)?.value).toBe("B");
+    expect(sheet.spills.blocks(CellRange.cell(1, 2))).toBe(true);
+    sheet.rows.setCellText(2, 0, "a");
+    engine.recalculateAt([{ sheet, ri: 2, ci: 0 }]);
+    expect(sheet.getCell(1, 2)).toBeUndefined();
+
+    sheet.rows.setCellText(0, 1, "B");
+    sheet.rows.setCellText(1, 1, "C");
+    sheet.rows.setCellText(0, 2, "=UNIQUE(A1:B2,TRUE,TRUE)");
+    engine.recalculateAt([{ sheet, ri: 0, ci: 2 }]);
+    expect(sheet.getCell(1, 3)?.value).toBe("C");
+    sheet.rows.setCellText(0, 2, "");
+    engine.recalculateAt([{ sheet, ri: 0, ci: 2 }]);
+    expect(sheet.getCell(1, 3)).toBeUndefined();
+  });
   it("evaluates arithmetic and functions", () => {
     const sheet = new Sheet("s");
     sheet.rows.setCellText(0, 0, "1");

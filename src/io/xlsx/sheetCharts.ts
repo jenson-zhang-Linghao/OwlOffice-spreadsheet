@@ -16,6 +16,8 @@ import {
 import { applyManualRowVisibility, manualHiddenOverlap, readManualRowVisibility, writeManualRowVisibility } from "./manualRowVisibility";
 import { excelValueFilterColumns, readExcelValueFilters, writeExcelValueFilters } from "./valueFilters";
 import { pageBreaksXml, printNamesXml, readPageBreaks, readPrintAreaNames } from "./pageLayout";
+import { applyNativeLinks, definedNamesXml, nativeLinkExtras, nativeLinksXml, nativeValidationsXml, readDefinedNames, readNativeLinks, readNativeValidations } from "./nativeMetadata";
+import { ARRAY_METADATA_CONTENT_TYPE, ARRAY_METADATA_PATH, arrayMetadataXml, markArrayAnchors } from "./dynamicArrays";
 
 const EMU_PER_PX = 9525;
 const CHART_TYPE = "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
@@ -23,14 +25,17 @@ const DRAWING_TYPE = "application/vnd.openxmlformats-officedocument.drawing+xml"
 const SPREADSHEET = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
 export async function writeXlsxSheetParts(bytes: ArrayBuffer, book: Workbook): Promise<ArrayBuffer> {
-  const names = book.sheets.map((sheet, index) => printNamesXml(sheet.name, sheet.pageLayout, index)).join("");
+  const names = book.sheets.map((sheet, index) => printNamesXml(sheet.name, sheet.pageLayout, index)).join("") + definedNamesXml(book);
   const protectionAttrs = Object.entries(readWorkbookProtection(book.protection))
     .map(([name, value]) => ` ${name}="${xmlEscape(value)}"`).join("");
   const comments = book.sheets.map(sheetComments);
   const manualRows = book.sheets.map(manualHiddenOverlap);
   const filterColumns = book.sheets.map((sheet) => excelValueFilterColumns(sheet.captureFilter()));
+  const linkExtras = book.sheets.map(nativeLinkExtras);
+  const dynamicArrays = book.sheets.some((sheet) => sheet.spills.active);
   if (!names && !protectionAttrs && !manualRows.some((rows) => rows.length) && !filterColumns.some(Boolean) && !comments.some((entries) => entries.length) && !book.sheets.some((sheet) =>
-    sheet.charts.length || sheet.showFormulas || sheet.pageLayout.rowBreaks.length || sheet.pageLayout.columnBreaks.length)) return bytes;
+    sheet.charts.length || sheet.showFormulas || sheet.dataValidations.length || sheet.pageLayout.rowBreaks.length || sheet.pageLayout.columnBreaks.length)
+    && !linkExtras.some((links) => links.size) && !dynamicArrays) return bytes;
   const zip = await JSZip.loadAsync(bytes);
   let workbook = await text(zip, "xl/workbook.xml");
   const parts = await workbookParts(zip, workbook);
@@ -62,9 +67,17 @@ export async function writeXlsxSheetParts(bytes: ArrayBuffer, book: Workbook): P
     }
     const layout = sheet.pageLayout;
     const breaks = pageBreaksXml(layout.rowBreaks, "row") + pageBreaksXml(layout.columnBreaks, "col");
-    if (breaks || sheet.showFormulas || filterColumns[index] || manualRows[index].length) {
+    const validations = nativeValidationsXml(sheet.dataValidations);
+    if (breaks || sheet.showFormulas || filterColumns[index] || manualRows[index].length || validations || linkExtras[index].size || sheet.spills.active) {
       let xml = await text(zip, worksheet);
+      if (sheet.spills.active) xml = markArrayAnchors(xml, sheet);
       if (sheet.showFormulas) xml = xml.replace(/<sheetView(?=[\s/>])/, '<sheetView showFormulas="1"');
+      if (validations || linkExtras[index].size) {
+        const links = nativeLinksXml(xml, linkExtras[index]);
+        // Validation and hyperlinks precede printing and drawing elements in worksheet XML.
+        xml = links.xml.replace(/<(?:printOptions|pageMargins|pageSetup|headerFooter|rowBreaks|colBreaks|drawing|legacyDrawing|tableParts|extLst|\/worksheet)(?=[\s/>])/,
+          (next) => validations + links.block + next);
+      }
       if (breaks) {
         const offset = worksheetDrawingOffset(xml, true);
         xml = xml.slice(0, offset) + breaks + xml.slice(offset);
@@ -112,6 +125,11 @@ export async function writeXlsxSheetParts(bytes: ArrayBuffer, book: Workbook): P
     zip.file(COMMENT_PERSON_PART.path, commentPeopleXml(people));
     overrides.push(contentType(COMMENT_PERSON_PART.path, COMMENT_PERSON_PART.contentType));
     await appendRelationship(zip, "xl/workbook.xml", COMMENT_PERSON_PART.relationship, "persons/person.xml");
+  }
+  if (dynamicArrays) {
+    zip.file(ARRAY_METADATA_PATH, arrayMetadataXml);
+    overrides.push(contentType(ARRAY_METADATA_PATH, ARRAY_METADATA_CONTENT_TYPE));
+    await appendRelationship(zip, "xl/workbook.xml", `${REL}/sheetMetadata`, "metadata.xml");
   }
   if (overrides.length) {
     const types = await text(zip, "[Content_Types].xml");
@@ -161,7 +179,9 @@ export async function openXlsxArchive(bytes: ArrayBuffer): Promise<{
   return {
     input: changed ? await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" }) : bytes,
     readSheetParts: async (book) => {
-      book.protection = readWorkbookProtection(child(parseXml(workbook), "workbookProtection")?.attrs);
+      const workbookModel = parseXml(workbook);
+      book.protection = readWorkbookProtection(child(workbookModel, "workbookProtection")?.attrs);
+      book.definedNames = readDefinedNames(workbookModel);
       const areas = readPrintAreaNames(workbook);
       const annotations = await readAnnotationThreads(zip, worksheets, notes);
       for (const sheet of book.sheets) {
@@ -169,6 +189,8 @@ export async function openXlsxArchive(bytes: ArrayBuffer): Promise<{
         if (!part) continue;
         const options = sheetOptions.get(part);
         if (!options) continue;
+        sheet.dataValidations = options.validations;
+        applyNativeLinks(sheet, options.links);
         applyExcelNotes(sheet, notes.get(part) ?? []);
         let filters = options.filters;
         if (!filters && sheet.autoFilter.active() && sheet.styledTables.length) {
@@ -204,6 +226,8 @@ export async function openXlsxArchive(bytes: ArrayBuffer): Promise<{
 
 function readWorksheetOptions(xml: string) {
   return {
+    validations: readNativeValidations(xml),
+    links: readNativeLinks(xml),
     filters: readExcelValueFilters(xml),
     manualHiddenRows: readManualRowVisibility(xml),
     showFormulas: /<(?:[\w.-]+:)?sheetView\b[^>]*\bshowFormulas\s*=\s*(["'])(?:1|true)\1/.test(xml),

@@ -63,6 +63,7 @@ export const FORMULA_ITEMS: FormulaItem[] = [
   { name: "MATCH", label: "查找位置", group: "查找" },
   { name: "VLOOKUP", label: "列查找", group: "查找" },
   { name: "XLOOKUP", label: "查找引用", group: "查找" },
+  { name: "UNIQUE", label: "提取唯一值", group: "查找" },
   { name: "ROUND", label: "四舍五入", group: "数学" },
   { name: "ROUNDUP", label: "向上取整", group: "数学" },
   { name: "ROUNDDOWN", label: "向下取整", group: "数学" },

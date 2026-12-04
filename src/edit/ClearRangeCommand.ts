@@ -51,7 +51,7 @@ export class ClearRangeCommand implements EditCommand {
     }
     for (const range of this.ranges) {
       range.each((ri, ci) => {
-        const cell = cloneCell(sheet.getCell(ri, ci));
+        const cell = cloneCell(sheet.rows.getCell(ri, ci));
         if (!cell) {
           return;
         }
@@ -59,6 +59,8 @@ export class ClearRangeCommand implements EditCommand {
           delete cell.text;
           delete cell.value;
           delete cell.formulaResult;
+          delete cell.hyperlink;
+          delete cell.hyperlinkTooltip;
         }
         if (this.mode === "notes" || this.mode === "all") delete cell.note;
         if (this.mode === "notes" || this.mode === "all" || this.mode === "cut") delete cell.comment;

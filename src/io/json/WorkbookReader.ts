@@ -24,6 +24,7 @@ export class WorkbookReader {
       return book;
     }
     book.protection = readWorkbookProtection(list[0].workbookProtection);
+    book.definedNames = list[0].definedNames ?? [];
     book.sheets = list.map((item) => this.readSheet(item));
     book.activeIndex = 0;
     return book;
@@ -36,6 +37,7 @@ export class WorkbookReader {
     sheet.styles = (json.styles ?? []).map((style) => cloneStyle(style as CellStyle));
     sheet.conditionalRules = readConditionalRules(json.conditionalRules);
     sheet.styledTables = readStyledTables(json.styledTables);
+    sheet.dataValidations = json.dataValidations ?? [];
     sheet.merges.setData(json.merges);
     sheet.cols.setData(json.cols);
     sheet.rows.setData(json.rows);

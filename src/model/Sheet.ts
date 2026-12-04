@@ -34,6 +34,8 @@ import type { SheetChart } from "./SheetChart";
 import { SheetImages } from "./SheetImages";
 import { DEFAULT_SHEET_ZOOM } from "../shared/sheetZoom";
 import type { SheetViewMode } from "./SheetView";
+import { listValidationAt, type DataValidation } from "./WorkbookMetadata";
+import { FormulaSpills, spillRange } from "./FormulaSpills";
 
 export class Sheet {
   name: string;
@@ -43,6 +45,8 @@ export class Sheet {
   conditionalRules: ConditionalRule[] = [];
   styledTables: StyledTable[] = [];
   charts: SheetChart[] = [];
+  dataValidations: DataValidation[] = [];
+  readonly spills = new FormulaSpills();
   pageLayout = createPageLayout();
   viewZoom = DEFAULT_SHEET_ZOOM;
   /** Round-trip the view preference stored by Excel. */
@@ -68,7 +72,9 @@ export class Sheet {
   }
 
   getCell(ri: number, ci: number): Cell | undefined {
-    return this.rows.getCell(ri, ci);
+    const cell = this.rows.getCell(ri, ci);
+    const spill = this.spills.get(ri, ci);
+    return spill && cell ? { ...cell, ...spill } : spill ?? cell;
   }
 
   getCellStyle(ri: number, ci: number): CellStyle {
@@ -149,7 +155,7 @@ export class Sheet {
   snapshotCells(range: CellRange): Map<string, Cell | undefined> {
     const map = new Map<string, Cell | undefined>();
     range.each((ri, ci) => {
-      map.set(`${ri},${ci}`, cloneCell(this.getCell(ri, ci)));
+      map.set(`${ri},${ci}`, cloneCell(this.rows.getCell(ri, ci)));
     });
     return map;
   }
@@ -372,6 +378,10 @@ export class Sheet {
 
   getCellControl(ri: number, ci: number): CellControl | undefined {
     return this.cellControls.get(checkmarkKey(ri, ci));
+  }
+
+  getCellControlKind(ri: number, ci: number): CellControl["kind"] | undefined {
+    return this.getCellControl(ri, ci)?.kind ?? (listValidationAt(this.dataValidations, ri, ci) ? "dropdown" : undefined);
   }
 
   setCellControl(ri: number, ci: number, control: CellControl | undefined): void {
@@ -622,6 +632,11 @@ export class Sheet {
       eri = Math.max(eri, range.eri);
       eci = Math.max(eci, range.eci);
     });
+    for (const entry of this.spills.entries()) {
+      const range = spillRange(entry);
+      eri = Math.max(eri, range.eri);
+      eci = Math.max(eci, range.eci);
+    }
     const floatingBounds = [
       ...this.images.list().map((image) => {
         const rect = imageRect(image);

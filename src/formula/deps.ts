@@ -22,14 +22,14 @@ export type RangeWatch = {
   formulaKey: string;
 };
 
-export function collectFormulaPrecedents(formula: string): Precedent[] {
+export function collectFormulaPrecedents(formula: string, resolveName?: (name: string, scope?: string) => Ast | undefined): Precedent[] {
   if (!isFormula(formula)) {
     return [];
   }
   try {
     const ast = new Parser(new Lexer(formula.slice(1)).tokenize()).parse();
     const found: Precedent[] = [];
-    walkAst(ast, found);
+    walkAst(ast, found, resolveName, new Set());
     return found;
   } catch {
     return [];
@@ -56,20 +56,31 @@ export function refreshLiteralValue(sheet: Sheet, ri: number, ci: number): void 
   syncLiteralValue(cell, sheet.getCellStyle(ri, ci).numFmt);
 }
 
-function walkAst(ast: Ast, out: Precedent[]): void {
+function walkAst(ast: Ast, out: Precedent[], resolveName: ((name: string, scope?: string) => Ast | undefined) | undefined, visiting: Set<string>): void {
   switch (ast.kind) {
     case "ref":
+    case "spill":
       pushPoint(out, ast.value, ast.sheet);
       return;
     case "range":
       pushRange(out, ast.start, ast.end, ast.sheet);
       return;
+    case "name": {
+      const key = `${ast.sheet ?? ""}!${ast.value}`;
+      if (visiting.has(key)) return;
+      const reference = resolveName?.(ast.value, ast.sheet);
+      if (!reference) return;
+      visiting.add(key);
+      walkAst(reference, out, resolveName, visiting);
+      visiting.delete(key);
+      return;
+    }
     case "unary":
-      walkAst(ast.expr, out);
+      walkAst(ast.expr, out, resolveName, visiting);
       return;
     case "binary":
-      walkAst(ast.left, out);
-      walkAst(ast.right, out);
+      walkAst(ast.left, out, resolveName, visiting);
+      walkAst(ast.right, out, resolveName, visiting);
       return;
     case "call":
       if (ast.name === "SUMIF" || ast.name === "AVERAGEIF") {
@@ -88,7 +99,7 @@ function walkAst(ast: Ast, out: Precedent[]): void {
         }
       }
       for (const arg of ast.args) {
-        walkAst(arg, out);
+        walkAst(arg, out, resolveName, visiting);
       }
       return;
     default:

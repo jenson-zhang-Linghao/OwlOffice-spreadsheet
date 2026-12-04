@@ -94,13 +94,14 @@ export class Parser {
     if (location) {
       return location;
     }
-    if (sheet) {
-      throw new Error("expected REF after sheet name");
-    }
-    if (token.type === "NAME") {
+    const name = this.peek();
+    if (name.type === "NAME") {
       this.next();
-      if (this.peek().type !== "LPAREN" && (token.value === "TRUE" || token.value === "FALSE")) {
-        return { kind: "call", name: token.value, args: [] };
+      if (this.peek().type !== "LPAREN" || sheet) {
+        if (!sheet && (name.value === "TRUE" || name.value === "FALSE")) {
+          return { kind: "call", name: name.value, args: [] };
+        }
+        return { kind: "name", value: name.value, sheet };
       }
       this.expect("LPAREN");
       const args: Ast[] = [];
@@ -112,8 +113,11 @@ export class Parser {
         }
       }
       this.expect("RPAREN");
-      return { kind: "call", name: token.value.replace(/^_XLFN\.(?:_XLWS\.)?/, ""), args };
+      const fn = name.value.replace(/^_XLFN\.(?:_XLWS\.)?/, "");
+      if (fn === "ANCHORARRAY" && args.length === 1 && args[0].kind === "ref") return { ...args[0], kind: "spill" };
+      return { kind: "call", name: fn, args };
     }
+    if (sheet) throw new Error("expected reference after sheet name");
     if (token.type === "LPAREN") {
       this.next();
       const inner = this.compare();
@@ -130,6 +134,10 @@ export class Parser {
   private tryRefOrColumnRange(sheet?: string): Ast | undefined {
     if (this.peek().type === "REF") {
       const ref = this.next();
+      if (this.peek().type === "HASH") {
+        this.next();
+        return { kind: "spill", value: ref.value, sheet };
+      }
       if (this.peek().type === "COLON") {
         this.next();
         const end = this.expect("REF");

@@ -1,0 +1,57 @@
+import { describe, expect, it } from "vitest";
+import ExcelJS from "exceljs";
+import { parseCsvWorkbook } from "../../src/io/csv/readCsvWorkbook";
+import { XlsxWriter } from "../../src/io/xlsx/XlsxWriter";
+import { cellDisplay } from "../../src/model/Cell";
+
+const bytes = (text: string): ArrayBuffer => new TextEncoder().encode(text).buffer;
+
+describe("CSV open", () => {
+  it("reads BOM, commas, escaped quotes, and line breaks inside fields", () => {
+    const book = parseCsvWorkbook(bytes('\uFEFF名称,备注,数量\r\n"张,三","第一行\r\n第二行 ""引号""",12.5\r\n,,\r\n李四,,3'), "名单.CSV");
+    const sheet = book.active();
+    expect(sheet.name).toBe("名单");
+    expect(sheet.getCell(1, 0)?.text).toBe("张,三");
+    expect(sheet.getCell(1, 1)?.text).toBe('第一行\r\n第二行 "引号"');
+    expect(sheet.getCellStyle(1, 1).textwrap).toBe(true);
+    expect(sheet.rows.getHeight(1)).toBeGreaterThan(sheet.rows.height);
+    expect(sheet.getCell(1, 2)?.value).toBe(12.5);
+    expect(sheet.rows.get(2)).toBeUndefined();
+    expect(sheet.getCell(3, 0)?.text).toBe("李四");
+  });
+
+  it("opens Chinese GBK and BOM-marked UTF-16 CSV", () => {
+    const gbk = Uint8Array.from([0xd0, 0xd5, 0xc3, 0xfb, 0x2c, 0xd5, 0xc5, 0xc8, 0xfd]).buffer;
+    expect(parseCsvWorkbook(gbk).active().getCell(0, 1)?.text).toBe("张三");
+    const utf16 = Uint8Array.from([0xff, 0xfe, 0xd3, 0x59, 44, 0, 0x20, 0x5f]).buffer;
+    expect(parseCsvWorkbook(utf16).active().getCell(0, 1)?.text).toBe("张");
+  });
+
+  it("opens alternate separators while preserving empty fields and comma CSV", () => {
+    const semicolon = parseCsvWorkbook(bytes('sep=;\r\n商品;"价格;每件";数量\r\n苹果;1,25;5')).active();
+    expect(semicolon.getCell(0, 1)?.text).toBe("价格;每件");
+    expect(semicolon.getCell(1, 1)?.text).toBe("1,25");
+    expect(semicolon.getCell(1, 2)?.value).toBe(5);
+    expect(parseCsvWorkbook(bytes("商品\t数量\n苹果\t2")).active().getCell(1, 1)?.value).toBe(2);
+    const ragged = parseCsvWorkbook(bytes("商品,备注;单位\n苹果,,元;每件\n梨,"));
+    expect(ragged.active().getCell(1, 1)).toBeUndefined();
+    expect(ragged.active().getCell(1, 2)?.text).toBe("元;每件");
+  });
+
+  it("keeps IDs and formula-like fields as text after saving to XLSX", async () => {
+    const book = parseCsvWorkbook(bytes('00123,123456789012345678,=2+2,42, 17 ,0x10'), "__so_editables.csv");
+    const sheet = book.active();
+    expect(sheet.name).toBe("Sheet1");
+    expect(cellDisplay(sheet.getCell(0, 2), sheet.getCellStyle(0, 2))).toBe("=2+2");
+    const excel = new ExcelJS.Workbook();
+    await excel.xlsx.load(await new XlsxWriter().write(book));
+    const row = excel.getWorksheet("Sheet1")!.getRow(1);
+    expect(row.values).toEqual([, "00123", "123456789012345678", "=2+2", 42, " 17 ", "0x10"]);
+  });
+
+  it("accepts empty CSV and reports malformed quotes or out-of-bounds data", () => {
+    expect(parseCsvWorkbook(bytes("")).active().usedRange()).toBeUndefined();
+    expect(() => parseCsvWorkbook(bytes('正常,"未闭合'))).toThrow("第 1 行第 2 列");
+    expect(() => parseCsvWorkbook(bytes(",".repeat(16384)))).toThrow("16,384 列");
+  });
+});
