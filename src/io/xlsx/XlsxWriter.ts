@@ -25,6 +25,11 @@ const COL_CHAR_PX = 8;
 export class XlsxWriter {
   async write(book: Workbook, persistedCheckmarksOnly = false): Promise<ArrayBuffer> {
     const excel = new ExcelJS.Workbook();
+    const firstSheet = book.sheets.findIndex(({ visibility }) => visibility === "visible");
+    excel.views = [{
+      x: 0, y: 0, width: 16000, height: 9000, visibility: "visible",
+      firstSheet: Math.max(0, firstSheet), activeTab: book.activeIndex,
+    }];
     const tableNames = new Set<string>();
     for (const sheet of book.sheets) {
       this.writeSheet(excel, sheet, tableNames);
@@ -37,7 +42,7 @@ export class XlsxWriter {
   }
 
   private writeSheet(excel: ExcelJS.Workbook, sheet: Sheet, tableNames: Set<string>): void {
-    const worksheet = excel.addWorksheet(sheet.name || "Sheet1");
+    const worksheet = excel.addWorksheet(sheet.name || "Sheet1", { state: sheet.visibility });
     const layout = sheet.pageLayout;
     writePageLayout(excel, worksheet, layout);
     sheet.rows.each((ri, row) => {
@@ -61,7 +66,7 @@ export class XlsxWriter {
     writeColumns(worksheet, sheet);
     for (const ref of sheet.merges.getData()) {
       if (ref.includes(":")) {
-        worksheet.mergeCells(ref);
+        worksheet.mergeCellsWithoutStyle(ref);
       }
     }
     writeExcelImages(excel, worksheet, sheet);
@@ -107,6 +112,8 @@ function writeCell(worksheet: ExcelJS.Worksheet, sheet: Sheet, ri: number, ci: n
     const result = formulaResult(cell);
     excelCell.value = array ? { formula, result, shareType: "array", ref: spillRange(array).toString() } as ExcelJS.CellFormulaValue
       : { formula, result };
+  } else if ((cell.formulaResult === "boolean" || cell.formulaResult === "error") && cell.value !== undefined) {
+    excelCell.value = formulaResult(cell);
   } else if (typeof cell.value === "number" && Number.isFinite(cell.value)) {
     excelCell.value = cell.value;
   } else if (text !== "") {
@@ -148,11 +155,14 @@ function excelFormula(formula: string, sheetName: string): string {
       }
     }
   }
-  return formula.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'|\b(?:_xlfn\.(?:_xlws\.)?)?(XLOOKUP|IFS|IFNA|SWITCH|XOR|CONCAT|TEXTJOIN|UNIQUE)(?=\s*\()/gi,
+  return formula.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'|\b(?:_xlfn\.(?:_xlws\.)?)?(XLOOKUP|IFS|IFNA|SWITCH|XOR|CONCAT|TEXTJOIN|UNIQUE|SEQUENCE)(?=\s*\()/gi,
     (match, name?: string) => name ? `_xlfn.${name.toUpperCase()}` : match);
 }
 
 function applyStyle(excelCell: ExcelJS.Cell, style: CellStyle): void {
+  if (style.locked === false || style.hidden) {
+    excelCell.protection = { locked: style.locked !== false, hidden: style.hidden === true };
+  }
   if (style.font || style.color || style.underline || style.strike) {
     excelCell.font = {
       name: style.font?.name,
@@ -200,6 +210,14 @@ function excelBorder(border: BorderStyle): Partial<ExcelJS.Borders> {
       color: { argb: cssToArgb(item[1] || "#000000") },
     };
   });
+  const diagonal = border.diagonal;
+  if (diagonal && (diagonal.up || diagonal.down)) {
+    out.diagonal = {
+      up: diagonal.up, down: diagonal.down,
+      style: (diagonal.stroke[0] as ExcelJS.BorderStyle) || "thin",
+      color: { argb: cssToArgb(diagonal.stroke[1] || "#000000") },
+    };
+  }
   return out;
 }
 

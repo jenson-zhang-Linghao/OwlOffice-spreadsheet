@@ -3,17 +3,25 @@ import type { Hit } from "../../selection/HitTester";
 import { FORMULA_REF_CURSORS, FormulaRefHitTester, type FormulaRefHit } from "../../selection/FormulaRefHitTester";
 import { IMAGE_CURSORS, ImageHitTester, type ImageHit } from "../../selection/ImageHitTester";
 import { hitFillHandle, hitFillTarget, resolveFillDest, type FillAxis } from "../../selection/FillHandle";
-import type { CellRange } from "../../model/CellRange";
+import { CellRange } from "../../model/CellRange";
+import type { BorderEdge } from "../../model/CellStyle";
+import type { BorderTool } from "../../model/BorderLines";
+import { expandBorderRange } from "../../edit/ApplyBorderCommand";
+import type { Sheet } from "../../model/Sheet";
 import { MIN_IMAGE_SIZE } from "../../shared/constants";
 import { resizeFormulaRange } from "../../formula/formulaEdit";
 import type { Workspace } from "../workspace/Workspace";
+
+type BorderHit = { ri: number; ci: number; edge?: BorderEdge };
 
 export class PointerController {
   private drag: { kind: Hit["kind"]; sri: number; sci: number; index?: number; start: number; frozen?: boolean } | null = null;
   private formulaDrag: { index: number; handle: ImageHandle } | null = null;
   private fillDrag: { source: CellRange; dest?: CellRange; axis?: FillAxis } | null = null;
+  private borderDrag: { tool: BorderTool; sheet: Sheet; start: BorderHit; end: BorderHit } | null = null;
   private readonly formulaHit = new FormulaRefHitTester();
   private imageDrag: {
+    sheet: Sheet;
     id: number;
     mode: "move" | "resize";
     handle?: ImageHandle;
@@ -33,11 +41,34 @@ export class PointerController {
     el.addEventListener("contextmenu", this.onMenu);
   }
 
+  cancelGesture(): void {
+    const image = this.imageDrag;
+    if (image) image.sheet.images.setOptions(image.id, image.start);
+    this.imageDrag = null;
+    this.drag = null;
+    this.formulaDrag = null;
+    this.fillDrag = null;
+    this.borderDrag = null;
+    this.workspace.fillPreview = undefined;
+    window.removeEventListener("mousemove", this.onDrag);
+    window.removeEventListener("mouseup", this.onUp);
+  }
+
   private onDown = (event: MouseEvent): void => {
     if (event.button !== 0) {
       return;
     }
     const ws = this.workspace;
+    if (ws.borderTool) {
+      const hit = this.borderHit(event);
+      if (!hit) return;
+      event.preventDefault();
+      this.borderDrag = { tool: ws.borderTool, sheet: ws.sheet(), start: hit, end: hit };
+      window.addEventListener("mousemove", this.onDrag);
+      window.addEventListener("mouseup", this.onUp);
+      this.previewBorder(event);
+      return;
+    }
     if (ws.isFormulaEditing()) {
       event.preventDefault();
       const formulaHit = this.formulaHitOf(event);
@@ -61,6 +92,7 @@ export class PointerController {
     ws.hideNoteTip();
     const imageHit = this.imageHitOf(event);
     if (imageHit) {
+      if (!ws.canMutateStructure()) return;
       if (ws.editing) {
         ws.commitEdit("none");
       }
@@ -70,6 +102,7 @@ export class PointerController {
         return;
       }
       this.imageDrag = {
+        sheet: ws.sheet(),
         id: imageHit.id,
         mode: imageHit.kind === "image-resize" ? "resize" : "move",
         handle: imageHit.handle,
@@ -208,6 +241,10 @@ export class PointerController {
   };
 
   private onDrag = (event: MouseEvent): void => {
+    if (this.borderDrag) {
+      this.previewBorder(event);
+      return;
+    }
     const imageDrag = this.imageDrag;
     if (imageDrag) {
       this.previewImage(event, imageDrag);
@@ -277,7 +314,9 @@ export class PointerController {
     }
   };
 
-  private onUp = (): void => {
+  private onUp = (event: MouseEvent): void => {
+    const border = this.borderDrag;
+    this.borderDrag = null;
     const imageDrag = this.imageDrag;
     this.imageDrag = null;
     this.formulaDrag = null;
@@ -287,6 +326,23 @@ export class PointerController {
     this.drag = null;
     window.removeEventListener("mousemove", this.onDrag);
     window.removeEventListener("mouseup", this.onUp);
+    if (border) {
+      const ws = this.workspace;
+      ws.fillPreview = undefined;
+      if (ws.sheet() !== border.sheet || ws.borderTool !== border.tool) {
+        ws.render();
+        return;
+      }
+      const end = this.borderHit(event) ?? border.end;
+      const range = this.borderDragRange(border.start, end);
+      const edge = border.start.edge;
+      const aligned = edge === end.edge && (edge === "top" || edge === "bottom"
+        ? border.start.ri === end.ri : border.start.ci === end.ci);
+      if (border.tool === "grid") ws.applyDrawnBorder(range, "all");
+      else if (edge && aligned) ws.applyDrawnBorder(range, { [edge]: border.tool === "erase" ? null : ws.borderStroke() });
+      else ws.applyDrawnBorder(range, border.tool === "erase" ? "none" : "outside");
+      return;
+    }
     if (imageDrag) {
       this.workspace.finishImageDrag(imageDrag.id, imageDrag.start);
       return;
@@ -312,7 +368,11 @@ export class PointerController {
   };
 
   private onMove = (event: MouseEvent): void => {
-    if (this.imageDrag || this.drag || this.formulaDrag || this.fillDrag) {
+    if (this.imageDrag || this.drag || this.formulaDrag || this.fillDrag || this.borderDrag) {
+      return;
+    }
+    if (this.workspace.borderTool) {
+      this.workspace.scroll.style.cursor = this.borderHit(event) ? "crosshair" : "default";
       return;
     }
     if (this.workspace.isFormulaEditing()) {
@@ -322,7 +382,8 @@ export class PointerController {
         return;
       }
     }
-    const imageHit = this.imageHitOf(event);
+    const structureEditable = this.workspace.canMutateStructure();
+    const imageHit = structureEditable ? this.imageHitOf(event) : undefined;
     const el = this.workspace.scroll;
     if (imageHit?.kind === "image-resize" && imageHit.handle) {
       el.style.cursor = IMAGE_CURSORS[imageHit.handle];
@@ -337,15 +398,15 @@ export class PointerController {
       return;
     }
     const hit = this.hitOf(event);
-    if (hit?.kind === "col-resize") {
+    if (hit?.kind === "col-resize" && structureEditable) {
       el.style.cursor = "col-resize";
-    } else if (hit?.kind === "row-resize") {
+    } else if (hit?.kind === "row-resize" && structureEditable) {
       el.style.cursor = "row-resize";
     } else if (hit?.kind === "cell") {
       el.style.cursor = "cell";
       this.workspace.showNoteTip(hit.ri, hit.ci, event.clientX, event.clientY);
       return;
-    } else if (hit?.kind === "filter-button") {
+    } else if (hit?.kind === "filter-button" && !this.workspace.isReadOnly() && !this.workspace.sheet().protected) {
       el.style.cursor = "pointer";
     } else {
       el.style.cursor = "default";
@@ -358,6 +419,7 @@ export class PointerController {
   };
 
   private onDbl = (event: MouseEvent): void => {
+    if (this.workspace.borderTool) return;
     if (this.imageHitOf(event)) {
       return;
     }
@@ -374,6 +436,7 @@ export class PointerController {
   private onMenu = (event: MouseEvent): void => {
     event.preventDefault();
     const ws = this.workspace;
+    ws.clearBorderTool();
     ws.formulaBarCommit?.();
     ws.commitEdit("none");
     const imageHit = this.imageHitOf(event);
@@ -461,6 +524,7 @@ export class PointerController {
   }
 
   private fillHandleHit(event: MouseEvent): boolean {
+    if (this.workspace.isReadOnly() || this.workspace.sheet().protected) return false;
     const ws = this.workspace;
     if (ws.selectedImageId !== undefined) {
       return false;
@@ -474,6 +538,41 @@ export class PointerController {
       ws.scrollX(),
       ws.scrollY(),
     );
+  }
+
+  private borderHit(event: MouseEvent): BorderHit | undefined {
+    const ws = this.workspace;
+    const view = ws.scroll.getBoundingClientRect();
+    if (event.clientX < view.left || event.clientX >= view.right || event.clientY < view.top || event.clientY >= view.bottom) return;
+    const hit = this.hitOf(event);
+    if (hit?.kind !== "cell") return;
+    const { ri, ci } = ws.sheet().mergeOrigin(hit.ri, hit.ci);
+    const box = ws.cellScreenRect(ri, ci);
+    const { x, y } = ws.pointerInGrid(event.clientX, event.clientY);
+    const distances: Array<[BorderEdge, number]> = [
+      ["top", Math.abs(y - box.y)], ["right", Math.abs(x - box.x - box.width)],
+      ["bottom", Math.abs(y - box.y - box.height)], ["left", Math.abs(x - box.x)],
+    ];
+    const [edge, distance] = distances.reduce((nearest, candidate) => candidate[1] < nearest[1] ? candidate : nearest);
+    const tolerance = Math.min(6 / ws.zoomFactor(), box.width / 3, box.height / 3);
+    return { ri, ci, edge: distance <= tolerance ? edge : undefined };
+  }
+
+  private borderDragRange(from: BorderHit, to: BorderHit): CellRange {
+    return expandBorderRange(this.workspace.sheet(), new CellRange(from.ri, from.ci, to.ri, to.ci));
+  }
+
+  private previewBorder(event: MouseEvent): void {
+    const drag = this.borderDrag;
+    const hit = this.borderHit(event);
+    const ws = this.workspace;
+    if (!drag || !hit || drag.sheet !== ws.sheet()) return;
+    drag.end = hit;
+    const range = this.borderDragRange(drag.start, hit);
+    if (!ws.fillPreview?.equals(range)) {
+      ws.fillPreview = range;
+      ws.render();
+    }
   }
 
   private hitOf(event: MouseEvent) {

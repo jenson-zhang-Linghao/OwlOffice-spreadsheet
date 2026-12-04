@@ -4,7 +4,7 @@ import { normalizeSheetZoom } from "../../shared/sheetZoom";
 import { normalizeSheetViewMode } from "../../model/SheetView";
 import ExcelJS from "exceljs";
 import { storeFormulaValue } from "../../formula/Evaluator";
-import { isUniqueFormula } from "../../formula/unique";
+import { isSpillFormula } from "../../formula/dynamicArrays";
 import type { Cell } from "../../model/Cell";
 import { CellRange } from "../../model/CellRange";
 import { normalizeStyle, type Align, type BorderStyle, type CellStyle, type VAlign } from "../../model/CellStyle";
@@ -72,6 +72,7 @@ export class XlsxReader {
       sheet.refreshFilterView();
     }
     await archive.readSheetParts(book);
+    book.ensureVisibleActiveSheet();
     return book;
   }
 
@@ -80,6 +81,7 @@ export class XlsxReader {
     const columns = worksheet.columns ?? [];
     let colCount = Math.max(DEFAULT_COL_LEN, columns.length);
     const sheet = new Sheet(worksheet.name || "Sheet1", rowCount, colCount);
+    sheet.visibility = worksheet.state;
     sheet.pageLayout = readExcelPageLayout(excel, worksheet);
     sheet.viewZoom = normalizeSheetZoom(worksheet.views?.[0]?.zoomScale);
     sheet.viewMode = normalizeSheetViewMode(worksheet.views?.[0]?.style);
@@ -105,13 +107,13 @@ export class XlsxReader {
         const ci = colNumber - 1;
         const value = excelCell.value;
         if (value && typeof value === "object" && "formula" in value &&
-          isUniqueFormula(`=${value.formula}`) && "shareType" in value && value.shareType === "array" &&
+          isSpillFormula(`=${value.formula}`) && "shareType" in value && value.shareType === "array" &&
           "ref" in value && typeof value.ref === "string") cachedArrays.push(CellRange.valueOf(value.ref));
         const cached = cachedArrays.length > 0
           && cachedArrays.some((range) => range.includes(ri, ci) && (ri !== range.sri || ci !== range.sci));
         const text = !cached && isExcelTextCell(value);
         const native = excelCell.style;
-        const styled = native.font || native.alignment || native.border || native.fill || native.numFmt;
+        const styled = native.font || native.alignment || native.border || native.fill || native.numFmt || native.protection;
         let styleIndex = -1;
         if (styled || text) {
           const source = styled ? native : UNSTYLED;
@@ -194,6 +196,10 @@ function convertCell(excelCell: ExcelJS.Cell, value: ExcelJS.CellValue): Cell {
     cell.value = value;
     return cell;
   }
+  if (typeof value === "boolean") storeFormulaValue(cell, value);
+  if (value && typeof value === "object" && "error" in value && typeof value.error === "string") {
+    storeFormulaValue(cell, { error: value.error });
+  }
   cell.text = valueToText(value);
   if (excelCell.type === ExcelJS.ValueType.Hyperlink) cell.hyperlink = excelCell.hyperlink;
   return cell;
@@ -245,6 +251,8 @@ function preserveExcelTextStyle(style: CellStyle | undefined): CellStyle {
 
 function convertStyle(source: Partial<ExcelJS.Style>): CellStyle | undefined {
   const style: CellStyle = {};
+  if (source.protection?.locked === false) style.locked = false;
+  if (source.protection?.hidden === true) style.hidden = true;
   const font = source.font;
   if (font) {
     style.font = {
@@ -300,11 +308,18 @@ function convertBorder(border: Partial<ExcelJS.Borders> | undefined): BorderStyl
   const out: BorderStyle = {};
   (["top", "right", "bottom", "left"] as const).forEach((side) => {
     const item = border[side];
-    if (!item) {
+    if (!item?.style) {
       return;
     }
-    out[side] = [item.style ?? "thin", excelColorToCss(item.color as ExcelColor | undefined, "#000000")];
+    out[side] = [item.style, excelColorToCss(item.color as ExcelColor | undefined, "#000000")];
   });
+  const diagonal = border.diagonal;
+  if (diagonal?.style && (diagonal.up || diagonal.down)) {
+    out.diagonal = {
+      up: diagonal.up, down: diagonal.down,
+      stroke: [diagonal.style, excelColorToCss(diagonal.color as ExcelColor | undefined, "#000000")],
+    };
+  }
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -347,7 +362,8 @@ function mapVAlign(value: ExcelJS.Alignment["vertical"] | undefined): VAlign | u
 
 function isEmptyStyle(style: CellStyle): boolean {
   return !style.font && !style.align && !style.valign && !style.bgcolor && !style.color
-    && !style.textwrap && !style.indent && !style.rotation && !style.strike && !style.underline && !style.border && !style.numFmt;
+    && !style.textwrap && !style.indent && !style.rotation && !style.strike && !style.underline
+    && !style.border && !style.numFmt && style.locked !== false && !style.hidden;
 }
 
 function formatDate(date: Date): string {

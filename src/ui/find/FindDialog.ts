@@ -54,7 +54,7 @@ export class FindDialog {
   }
 
   open(tab: FindTab = "find"): void {
-    this.tab = tab;
+    this.tab = this.workspace.isReadOnly() ? "find" : tab;
     this.el.hidden = false;
     if (!this.el.isConnected) {
       document.body.append(this.el);
@@ -62,6 +62,11 @@ export class FindDialog {
     this.sync();
     this.place();
     this.focusQuery();
+  }
+
+  syncReadOnly(): void {
+    if (this.workspace.isReadOnly()) this.tab = "find";
+    if (this.isOpen()) this.sync();
   }
 
   close(): void {
@@ -97,6 +102,7 @@ export class FindDialog {
   }
 
   replaceCurrent(): void {
+    if (this.workspace.isReadOnly()) return;
     this.open("replace");
     const options = this.readOptions();
     if (!options.query) {
@@ -118,6 +124,7 @@ export class FindDialog {
   }
 
   replaceAll(): void {
+    if (this.workspace.isReadOnly()) return;
     this.open("replace");
     const options = this.readOptions();
     if (!options.query) {
@@ -166,7 +173,7 @@ export class FindDialog {
       if (!sheet) {
         continue;
       }
-      if (this.workspace.isFillLocked() && !sheet.hasEditable(hit.ri, hit.ci)) {
+      if (!this.workspace.canEditCellOnSheet(sheet, hit.ri, hit.ci)) {
         continue;
       }
       const current = cellSearchText(sheet, hit.ri, hit.ci, options.lookIn);
@@ -240,6 +247,7 @@ export class FindDialog {
     this.el.classList.toggle("is-options", this.optionsOpen);
     this.el.querySelectorAll<HTMLButtonElement>("[data-find-tab]").forEach((button) => {
       button.classList.toggle("is-on", button.dataset.findTab === this.tab);
+      button.disabled = button.dataset.findTab === "replace" && this.workspace.isReadOnly();
     });
     this.field<HTMLInputElement>("query").value = this.options.query;
     this.field<HTMLInputElement>("replace").value = this.replaceText;
@@ -358,8 +366,8 @@ export class FindDialog {
 
   private onClick = (event: Event): void => {
     const el = event.target as HTMLElement;
-    const tab = el.closest<HTMLElement>("[data-find-tab]");
-    if (tab?.dataset.findTab === "find" || tab?.dataset.findTab === "replace") {
+    const tab = el.closest<HTMLButtonElement>("[data-find-tab]");
+    if (tab && !tab.disabled && (tab.dataset.findTab === "find" || tab.dataset.findTab === "replace")) {
       this.tab = tab.dataset.findTab;
       this.sync();
       this.focusQuery();

@@ -3,6 +3,8 @@ import { cssFontFamily } from "./FontFamily";
 export type Align = "left" | "center" | "right";
 export type VAlign = "top" | "middle" | "bottom";
 export type BorderSide = [string, string];
+export const BORDER_EDGES = ["top", "right", "bottom", "left"] as const;
+export type BorderEdge = typeof BORDER_EDGES[number];
 
 export interface FontStyle {
   name?: string;
@@ -16,6 +18,7 @@ export interface BorderStyle {
   right?: BorderSide;
   bottom?: BorderSide;
   left?: BorderSide;
+  diagonal?: { stroke: BorderSide; up?: boolean; down?: boolean };
 }
 
 export interface CellStyle {
@@ -31,9 +34,11 @@ export interface CellStyle {
   font?: FontStyle;
   border?: BorderStyle;
   numFmt?: string;
+  locked?: boolean;
+  hidden?: boolean;
 }
 
-export const DEFAULT_STYLE: Required<Omit<CellStyle, "border">> & { border?: BorderStyle } = {
+export const DEFAULT_STYLE: Required<Omit<CellStyle, "border" | "locked" | "hidden">> & { border?: BorderStyle } = {
   bgcolor: "#ffffff",
   align: "left",
   valign: "middle",
@@ -75,6 +80,9 @@ export function cloneBorder(border: BorderStyle | undefined): BorderStyle | unde
     right: border.right ? [border.right[0], border.right[1]] : undefined,
     bottom: border.bottom ? [border.bottom[0], border.bottom[1]] : undefined,
     left: border.left ? [border.left[0], border.left[1]] : undefined,
+    diagonal: border.diagonal?.stroke ? {
+      stroke: [...border.diagonal.stroke], up: border.diagonal.up, down: border.diagonal.down,
+    } : undefined,
   };
 }
 
@@ -95,6 +103,8 @@ export function normalizeStyle(style: CellStyle): CellStyle {
     indent: style.indent,
     rotation: style.rotation,
     numFmt: style.numFmt,
+    locked: style.locked,
+    hidden: style.hidden,
     font: font
       ? {
           name: font.name,

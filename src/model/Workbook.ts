@@ -1,5 +1,5 @@
-import type { WorkbookProtection } from "./WorkbookProtection";
-import { Sheet } from "./Sheet";
+import type { FileSharing, WorkbookProtection } from "./WorkbookProtection";
+import { Sheet, type SheetVisibility } from "./Sheet";
 import { renameFormulaSheet } from "../formula/formulaRefs";
 import { cellIsFormula } from "./InputParse";
 import { mapChartReferences } from "./SheetChart";
@@ -40,7 +40,9 @@ export class Workbook {
   sheets: Sheet[] = [];
   activeIndex = 0;
   protection: WorkbookProtection = {};
+  fileSharing: FileSharing = {};
   definedNames: DefinedName[] = [];
+  importWarnings: string[] = [];
 
   resolveName(name: string, sheet: Sheet, explicitScope?: string): DefinedName | undefined {
     const target = name.toUpperCase();
@@ -51,6 +53,35 @@ export class Workbook {
 
   get structureProtected(): boolean {
     return this.protection.lockStructure === "1" || this.protection.lockStructure === "true";
+  }
+
+  get readOnlyRecommended(): boolean {
+    return this.fileSharing.readOnlyRecommended === "1" || this.fileSharing.readOnlyRecommended === "true";
+  }
+
+  get writeReserved(): boolean {
+    const password = this.fileSharing.reservationPassword;
+    return !!(this.fileSharing.hashValue || (password && !/^0+$/.test(password)));
+  }
+
+  visibleSheetIndices(): number[] {
+    return this.sheets.flatMap((sheet, index) => sheet.visibility === "visible" ? [index] : []);
+  }
+
+  ensureVisibleActiveSheet(): void {
+    if (this.sheets[this.activeIndex]?.visibility === "visible") return;
+    const visible = this.visibleSheetIndices();
+    this.activeIndex = visible.find((index) => index >= this.activeIndex) ?? visible.at(-1) ?? 0;
+    if (!visible.length && this.sheets.length) this.sheets[0].visibility = "visible";
+  }
+
+  setSheetVisibility(index: number, visibility: SheetVisibility): boolean {
+    const sheet = this.sheets[index];
+    if (!sheet || sheet.visibility === visibility) return false;
+    if (visibility !== "visible" && sheet.visibility === "visible" && this.visibleSheetIndices().length <= 1) return false;
+    sheet.visibility = visibility;
+    this.ensureVisibleActiveSheet();
+    return true;
   }
 
   get structurePasswordRequired(): boolean {
@@ -96,10 +127,12 @@ export class Workbook {
     if (this.sheets.length <= 1 || !Number.isInteger(index) || !this.sheets[index]) {
       return;
     }
+    if (this.sheets[index].visibility === "visible" && this.visibleSheetIndices().length <= 1) return;
     const [deleted] = this.sheets.splice(index, 1);
     this.definedNames = this.definedNames.filter(({ scope }) => scope !== deleted.name);
     if (index < this.activeIndex) this.activeIndex -= 1;
     this.activeIndex = Math.min(this.activeIndex, this.sheets.length - 1);
+    this.ensureVisibleActiveSheet();
   }
 
   moveSheet(from: number, to: number): boolean {
@@ -169,7 +202,7 @@ export class Workbook {
   }
 
   setActive(index: number): void {
-    if (index >= 0 && index < this.sheets.length) {
+    if (this.sheets[index]?.visibility === "visible") {
       this.activeIndex = index;
     }
   }

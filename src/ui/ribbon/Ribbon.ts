@@ -2,7 +2,9 @@ import type { BorderMode, FormatAction } from "../../edit/FormatAction";
 import { isChartKind, type ChartKind } from "../../model/SheetChart";
 import type { FormatState, Workspace } from "../workspace/Workspace";
 import { COMMA_FORMAT, NUMBER_FORMATS, PERCENT_FORMAT, formatPresetId } from "../../model/NumberFormat";
-import { normalizeHex, syncPaletteTheme } from "./ColorPalette";
+import { normalizeHex, swatchAttribute, syncPaletteTheme, type PaletteKind } from "./ColorPalette";
+import { BORDER_LABELS, borderIcon, borderLineSample } from "./BorderIcon";
+import { BORDER_TOOLS, isBorderLine, type BorderLine, type BorderTool } from "../../model/BorderLines";
 import { cssFontFamily } from "../../model/FontFamily";
 import { ensureFontOption } from "./Fonts";
 import { RibbonIcons, ribbonButton } from "./RibbonIcons";
@@ -15,6 +17,21 @@ import type { PagePalette } from "../../model/PageLayout";
 import { RibbonOverflow } from "./RibbonOverflow";
 import { reviewRibbonMarkup, syncReviewRibbon, type CommentRibbonState } from "./ReviewRibbon";
 import { syncViewRibbon, viewRibbonMarkup } from "./ViewRibbon";
+import { placeSubmenu } from "../contextmenu/placeMenu";
+
+const READ_ONLY_ACTIONS = new Set([
+  "new", "open", "print", "copy", "find", "go-to", "show-formula-tab",
+  "select-formulas", "select-constants", "select-blanks",
+  "review-read-only", "review-statistics", "review-comment-prev", "review-comment-next",
+  "review-comments-show", "review-note-prev", "review-note-next", "review-note-show", "review-notes-all",
+  "view-zoom", "view-zoom-reset", "view-zoom-selection",
+]);
+
+const PROTECTED_SHEET_ACTIONS = new Set([
+  ...READ_ONLY_ACTIONS, "save", "undo", "redo", "replace", "paste", "paste-text", "clear-contents",
+  "insert-sheet", "delete-sheet", "rename-sheet", "review-protect-book", "review-protect-sheet", "review-recommend-read-only",
+  "formula-insert", "formula-calculate-now", "formula-calculate-sheet",
+]);
 
 export interface RibbonActions {
   homeCommand?(command: string): void;
@@ -31,6 +48,10 @@ export interface RibbonActions {
   deleteChart?(): void;
   applyFormat(action: FormatAction): void;
   applyBorder(mode: BorderMode): void;
+  setBorderLine(line: BorderLine): void;
+  setBorderColor(color: string): void;
+  setBorderTool(tool: BorderTool): void;
+  openMoreBorders(): void;
   undo(): void;
   redo(): void;
   newBlank(): void;
@@ -60,6 +81,9 @@ export class Ribbon {
   readonly el: HTMLElement;
   private readonly templateMode: boolean;
   private readonly overflowPanels: RibbonOverflow[];
+  private readonly borderMenu: HTMLElement;
+  private borderFlyout?: { trigger: HTMLButtonElement; panel: HTMLElement };
+  private readonly disabledWhileReading = new Set<HTMLButtonElement | HTMLSelectElement | HTMLInputElement>();
   private palette: PagePalette = "office";
 
   constructor(host: HTMLElement, private readonly actions: RibbonActions, options?: { templateMode?: boolean }) {
@@ -67,6 +91,9 @@ export class Ribbon {
     this.templateMode = options?.templateMode === true;
     host.classList.add("ho-sheet-ribbon");
     host.innerHTML = this.markup();
+    this.borderMenu = host.querySelector("[data-border-menu]")!;
+    this.borderMenu.addEventListener("pointerover", this.onBorderHover);
+    this.borderMenu.addEventListener("scroll", this.onBorderScroll);
     this.overflowPanels = Array.from(host.querySelectorAll<HTMLElement>("[data-ribbon-overflow]"),
       (panel) => new RibbonOverflow(panel, () => this.closeDrops()));
     host.addEventListener("mousedown", this.onMouseDown);
@@ -74,16 +101,23 @@ export class Ribbon {
     host.addEventListener("change", this.onChange);
     document.addEventListener("keydown", this.onKeyDown, true);
     document.addEventListener("mousedown", this.onDocumentMouseDown, true);
+    window.addEventListener("resize", this.closeDrops);
     this.sync();
   }
 
   destroy(): void {
+    this.closeDrops();
+    this.borderMenu.removeEventListener("pointerover", this.onBorderHover);
+    this.borderMenu.removeEventListener("scroll", this.onBorderScroll);
+    window.removeEventListener("resize", this.closeDrops);
     for (const panel of this.overflowPanels) panel.destroy();
     document.removeEventListener("mousedown", this.onDocumentMouseDown, true);
     document.removeEventListener("keydown", this.onKeyDown, true);
   }
 
   sync(): void {
+    for (const control of this.disabledWhileReading) control.disabled = false;
+    this.disabledWhileReading.clear();
     const state = this.actions.formatState();
     syncViewRibbon(this.el, state);
     if (this.el.querySelector(".ho-sheet-ribbon-review.is-on")) {
@@ -112,7 +146,7 @@ export class Ribbon {
     this.toggle("freeze", state.freeze);
     this.toggle("paintformat", state.paintFormat);
     this.setDisabled("insert-sheet", !state.canChangeSheetTabs);
-    this.setDisabled("delete-sheet", !state.canChangeSheetTabs || state.sheetNames.length < 2);
+    this.setDisabled("delete-sheet", !state.canChangeSheetTabs || state.visibleSheetCount < 2);
     this.setDisabled("undo", !state.canUndo);
     this.setDisabled("redo", !state.canRedo);
     this.setDisabled("edit-chart", !state.hasSelectedChart);
@@ -172,6 +206,34 @@ export class Ribbon {
     this.el.querySelector("[data-swatch=fill]")?.setAttribute("fill", state.bgcolor);
     this.markSelectedSwatch("color", state.color);
     this.markSelectedSwatch("fill", state.bgcolor);
+    this.syncBorders(state);
+    if (state.readOnly || state.sheetProtected) this.disableEditingControls(state.readOnly);
+  }
+
+  private disableEditingControls(readOnly: boolean): void {
+    const disable = (control: HTMLButtonElement | HTMLSelectElement | HTMLInputElement) => {
+      if (control.disabled) return;
+      control.disabled = true;
+      this.disabledWhileReading.add(control);
+    };
+    const allowed = readOnly ? READ_ONLY_ACTIONS : PROTECTED_SHEET_ACTIONS;
+    for (const button of this.el.querySelectorAll<HTMLButtonElement>("button[data-act]")) {
+      const action = button.dataset.act!;
+      if (!allowed.has(action) && (readOnly || !action.startsWith("autosum-"))) disable(button);
+    }
+    const selectors = [
+      "select[data-select]", "[data-page-field]", "button[data-color]",
+      "button[data-fill]", "button[data-border]", "button[data-numfmt]", "button[data-more-color]",
+      "button[data-border-color]", "button[data-border-line]", "button[data-border-section]", "input[data-color-input=border]",
+    ];
+    if (readOnly) selectors.push("button[data-formula]");
+    for (const control of this.el.querySelectorAll<HTMLButtonElement | HTMLSelectElement | HTMLInputElement>(selectors.join(", "))) {
+      disable(control);
+    }
+    for (const toggle of this.el.querySelectorAll<HTMLButtonElement>("[data-drop-toggle]")) {
+      const menu = toggle.closest(".ho-sheet-drop")?.querySelector(".ho-sheet-border-menu");
+      if (menu && !menu.querySelector("button:enabled")) disable(toggle);
+    }
   }
 
   private onMouseDown = (event: MouseEvent): void => {
@@ -194,11 +256,25 @@ export class Ribbon {
     }
   };
 
-  private onClick = (event: Event): void => {
+  private onClick = (event: MouseEvent): void => {
     const el = event.target as HTMLElement;
+    if (el.closest("button:disabled")) return;
     const more = el.closest<HTMLElement>("[data-more-color]");
     if (more?.dataset.moreColor) {
-      this.openMoreColor(more.dataset.moreColor as "color" | "fill");
+      this.openMoreColor(more.dataset.moreColor as PaletteKind);
+      return;
+    }
+    const borderTrigger = el.closest<HTMLButtonElement>("[data-border-section]");
+    if (borderTrigger) {
+      this.openBorderFlyout(borderTrigger, event.detail === 0);
+      return;
+    }
+    const border = el.closest<HTMLButtonElement>("[data-border-line], [data-border-color]");
+    if (border) {
+      const { borderLine, borderColor } = border.dataset;
+      if (borderLine && isBorderLine(borderLine)) this.actions.setBorderLine(borderLine);
+      if (borderColor) this.actions.setBorderColor(borderColor);
+      this.closeBorderFlyout();
       return;
     }
     const chip = el.closest<HTMLElement>("[data-color], [data-fill], [data-border]");
@@ -255,6 +331,9 @@ export class Ribbon {
         drop.classList.add("is-open");
         toggle.setAttribute("aria-expanded", "true");
         this.placeDrop(drop as HTMLElement, toggle);
+        if (event.detail === 0 && drop.contains(this.borderMenu)) {
+          this.borderMenu.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
+        }
       }
       return;
     }
@@ -274,6 +353,12 @@ export class Ribbon {
       this.actions.openFile();
     } else if (act === "save") {
       this.actions.saveFile();
+    } else if (act === "border-repeat") {
+      this.actions.applyBorder(this.actions.formatState().lastBorder);
+    } else if (act === "border-more") {
+      this.actions.openMoreBorders();
+    } else if (act?.startsWith("border-") && Object.hasOwn(BORDER_TOOLS, act.slice(7))) {
+      this.actions.setBorderTool(act.slice(7) as BorderTool);
     } else if (act === "load-template") {
       this.actions.loadTemplate?.();
     } else if (act === "print") {
@@ -345,6 +430,7 @@ export class Ribbon {
 
   private onChange = (event: Event): void => {
     const select = event.target as HTMLSelectElement | HTMLInputElement;
+    if (select.disabled) return;
     if (select.dataset.pageField) {
       const value = select instanceof HTMLInputElement && select.type === "checkbox" ? select.checked : select.value;
       this.actions.pageLayoutField?.(select.dataset.pageField, value);
@@ -367,6 +453,10 @@ export class Ribbon {
       this.actions.applyFormat({ type: "numFmt", value: select.value });
     }
     const colorInput = event.target as HTMLInputElement;
+    if (colorInput.dataset.colorInput === "border") {
+      this.actions.setBorderColor(colorInput.value);
+      this.closeBorderFlyout();
+    }
     if (colorInput.dataset.colorInput === "color" || colorInput.dataset.colorInput === "fill") {
       const value = colorInput.value;
       this.actions.applyFormat({
@@ -395,26 +485,46 @@ export class Ribbon {
     }
   }
 
-  private closeDrops(): void {
+  private closeDrops = (): void => {
+    this.closeBorderFlyout();
     this.el.querySelectorAll(".ho-sheet-drop.is-open").forEach((drop) => {
       drop.classList.remove("is-open");
       drop.querySelector("[data-drop-toggle]")?.setAttribute("aria-expanded", "false");
     });
-  }
+  };
 
   private placeDrop(drop: HTMLElement, toggle: HTMLElement): void {
-    const menu = drop.querySelector<HTMLElement>(":scope > div:last-child");
+    const menu = drop.querySelector<HTMLElement>(
+      ":scope > :is(.ho-sheet-border-menu, .ho-sheet-palette, .ho-sheet-mark-menu, .ho-sheet-mark-palette)",
+    );
     if (!menu) return;
     const anchor = toggle.getBoundingClientRect();
     const panel = this.el.getBoundingClientRect();
     const cap = Math.max(48, window.innerHeight - panel.bottom - 8);
     menu.style.maxHeight = `${cap}px`;
-    menu.style.left = `${Math.max(4, Math.min(anchor.left, window.innerWidth - menu.offsetWidth - 6))}px`;
+    const width = window.innerWidth;
+    const right = width - menu.offsetWidth - 6;
+    let left = Math.max(4, Math.min(anchor.left, right));
+    if (menu === this.borderMenu) {
+      const flyoutWidth = Math.min(242, (width - 16) / 2);
+      const rightLimit = width - menu.offsetWidth - flyoutWidth - 4;
+      const leftLimit = flyoutWidth + 4;
+      if (left > rightLimit && left < leftLimit) {
+        left = left - rightLimit <= leftLimit - left ? rightLimit : leftLimit;
+      }
+    }
+    menu.style.left = `${left}px`;
     menu.style.top = `${Math.round(anchor.bottom + 3)}px`;
   }
 
   private onKeyDown = (event: KeyboardEvent): void => {
     const open = this.el.querySelector(".ho-sheet-drop.is-open");
+    if (!open) return;
+    if (open.contains(this.borderMenu) && this.handleBorderKeys(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (event.key === "Escape" && open) {
       event.preventDefault();
       event.stopPropagation();
@@ -423,22 +533,110 @@ export class Ribbon {
     }
   };
 
-  private openMoreColor(kind: "color" | "fill"): void {
+  private openMoreColor(kind: PaletteKind): void {
     const input = this.el.querySelector<HTMLInputElement>(`[data-color-input="${kind}"]`);
     if (!input) {
       return;
     }
     const state = this.actions.formatState();
-    input.value = normalizeHex(kind === "fill" ? state.bgcolor : state.color) || "#000000";
+    input.value = normalizeHex(kind === "border" ? state.borderColor : kind === "fill" ? state.bgcolor : state.color) || "#000000";
     input.click();
   }
 
-  private markSelectedSwatch(kind: "color" | "fill", value: string): void {
-    const attr = kind === "color" ? "data-color" : "data-fill";
+  private markSelectedSwatch(kind: PaletteKind, value: string): void {
+    const attr = swatchAttribute(kind);
     const current = normalizeHex(value);
     this.el.querySelectorAll<HTMLElement>(`[${attr}]`).forEach((button) => {
       button.classList.toggle("is-selected", normalizeHex(button.getAttribute(attr) ?? "") === current);
     });
+  }
+
+  private onBorderHover = (event: PointerEvent): void => {
+    if (event.pointerType === "touch") return;
+    const target = (event.target as HTMLElement).closest<HTMLButtonElement>("button");
+    if (target?.dataset.borderSection) this.openBorderFlyout(target);
+    else if (target) this.closeBorderFlyout();
+  };
+
+  private onBorderScroll = (): void => {
+    const flyout = this.borderFlyout;
+    if (!flyout) return;
+    const anchor = flyout.trigger.getBoundingClientRect();
+    const menu = this.borderMenu.getBoundingClientRect();
+    if (anchor.bottom <= menu.top || anchor.top >= menu.bottom) this.closeBorderFlyout();
+    else placeSubmenu(flyout.panel, this.borderMenu, flyout.trigger);
+  };
+
+  private openBorderFlyout(trigger: HTMLButtonElement, focus = false): void {
+    if (trigger.disabled || !this.borderMenu.closest(".ho-sheet-drop.is-open")) return;
+    const panel = this.el.querySelector<HTMLElement>(`[data-border-panel="${trigger.dataset.borderSection}"]`);
+    if (!panel) return;
+    if (this.borderFlyout?.trigger !== trigger) {
+      this.closeBorderFlyout();
+      this.borderFlyout = { trigger, panel };
+      trigger.setAttribute("aria-expanded", "true");
+      panel.hidden = false;
+      placeSubmenu(panel, this.borderMenu, trigger);
+    }
+    if (focus) panel.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
+  }
+
+  private closeBorderFlyout(restoreFocus = false): void {
+    const flyout = this.borderFlyout;
+    if (!flyout) return;
+    this.borderFlyout = undefined;
+    if (restoreFocus || flyout.panel.contains(document.activeElement)) flyout.trigger.focus({ preventScroll: true });
+    flyout.panel.hidden = true;
+    flyout.trigger.setAttribute("aria-expanded", "false");
+  }
+
+  private handleBorderKeys(event: KeyboardEvent): boolean {
+    const active = document.activeElement;
+    const flyout = this.borderFlyout;
+    const inside = flyout?.panel.contains(active);
+    if (flyout && (event.key === "Escape" || (event.key === "ArrowLeft" && inside))) {
+      this.closeBorderFlyout(true);
+      return true;
+    }
+    if (event.key === "ArrowRight" && active instanceof HTMLButtonElement && active.dataset.borderSection) {
+      this.openBorderFlyout(active, true);
+      return true;
+    }
+    if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return false;
+    const items = [...(inside ? flyout!.panel : this.borderMenu).querySelectorAll<HTMLButtonElement>("button:enabled")];
+    if (!items.length) return false;
+    if (!inside) this.closeBorderFlyout();
+    const index = items.indexOf(active as HTMLButtonElement);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+      : event.key === "ArrowDown" ? (index + 1) % items.length
+        : index <= 0 ? items.length - 1 : index - 1;
+    items[next].focus();
+    return true;
+  }
+
+  private syncBorders(state: FormatState): void {
+    const repeat = this.el.querySelector<HTMLButtonElement>("[data-act=border-repeat]")!;
+    if (repeat.dataset.borderMode !== state.lastBorder) {
+      repeat.dataset.borderMode = state.lastBorder;
+      repeat.innerHTML = borderIcon(state.lastBorder);
+      repeat.title = `应用${BORDER_LABELS[state.lastBorder]}`;
+      repeat.setAttribute("aria-label", repeat.title);
+    }
+    const sample = this.el.querySelector<HTMLElement>("[data-border-line-sample]")!;
+    if (sample.dataset.line !== state.borderLine) {
+      sample.dataset.line = state.borderLine;
+      sample.innerHTML = borderLineSample(state.borderLine);
+    }
+    this.el.querySelector<HTMLElement>("[data-border-swatch]")!.style.background = state.borderColor;
+    this.markSelectedSwatch("border", state.borderColor);
+    for (const line of this.el.querySelectorAll<HTMLElement>("[data-border-line]")) {
+      line.setAttribute("aria-pressed", String(line.dataset.borderLine === state.borderLine));
+    }
+    for (const tool of Object.keys(BORDER_TOOLS)) {
+      const button = this.el.querySelector(`[data-act="border-${tool}"]`)!;
+      button.setAttribute("aria-pressed", String(state.borderTool === tool));
+      button.classList.toggle("is-on", state.borderTool === tool);
+    }
   }
 
   private toggle(act: string, on: boolean): void {

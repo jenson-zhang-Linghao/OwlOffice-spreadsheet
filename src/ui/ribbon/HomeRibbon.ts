@@ -1,6 +1,6 @@
 import { CURRENCY_FORMATS, NUMBER_FORMATS } from "../../model/NumberFormat";
 import { CELL_STYLE_PRESETS, TABLE_STYLE_PRESETS } from "../../model/HomeStyles";
-import { borderIcon, borderItem } from "./BorderIcon";
+import { borderDropdownMarkup } from "./BorderIcon";
 import { colorPaletteMarkup } from "./ColorPalette";
 import { fontSelectMarkup } from "./Fonts";
 import { overflowRibbonMarkup } from "./RibbonOverflow";
@@ -43,10 +43,7 @@ export function homeRibbonMarkup(): string {
             ${iconButton("underline", "下划线", icons.underline)}
             ${menu("下划线选项", "", item("underline-single", "单下划线") + item("underline-double", "双下划线") + item("underline-none", "取消下划线"), "icon")}
             ${divider}
-            ${menu("边框", borderIcon("all"), [
-              ["bottom", "下框线"], ["top", "上框线"], ["left", "左框线"], ["right", "右框线"],
-              ["none", "无框线"], ["all", "所有框线"], ["outside", "外侧框线"], ["inside", "内部框线"],
-            ].map(([mode, label]) => borderItem(mode as Parameters<typeof borderItem>[0], label)).join(""), "icon")}
+            ${borderDropdownMarkup()}
             ${colorMenu("fill", "填充颜色", icons.fill)}
             ${colorMenu("color", "字体颜色", icons.color)}
             ${iconButton("strike", "删除线", icons.strike)}
@@ -92,6 +89,7 @@ export function homeRibbonMarkup(): string {
           ${menu("条件格式", icons.conditionalFormat, [
             ["condition-greaterThan", "大于…"], ["condition-lessThan", "小于…"], ["condition-between", "介于…"],
             ["condition-equal", "等于…"], ["condition-text", "文本包含…"], ["condition-duplicate", "重复值"],
+            ["condition-color-scale", "红黄绿色阶"],
             ["condition-clear-selection", "清除选区规则"], ["condition-clear-all", "清除整张表的规则"],
           ].map(([act, label]) => item(act, label)).join(""), "large")}
           ${menu("套用表格格式", icons.tableFormat, TABLE_STYLE_PRESETS.map((style) => `<button type="button" data-act="table-${style.id}" class="ho-home-table-style" style="--style-bg:${style.header};--style-fg:#fff">${style.label}</button>`).join(""), "large")}

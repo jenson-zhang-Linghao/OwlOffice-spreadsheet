@@ -366,8 +366,12 @@ function formatDateTime(serial: number, fmt: string): string {
 
 function replaceQuoted(fmt: string, apply: (token: string) => string): string {
   return fmt
-    .split(/(".*?")/)
-    .map((part) => (part.startsWith('"') && part.endsWith('"') ? part.slice(1, -1) : apply(part)))
+    .split(/(".*?"|\\.)/)
+    .map((part) => {
+      if (part.startsWith('"') && part.endsWith('"')) return part.slice(1, -1);
+      if (part.startsWith("\\") && part.length === 2) return part.slice(1);
+      return apply(part);
+    })
     .join("");
 }
 

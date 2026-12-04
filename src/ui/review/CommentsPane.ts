@@ -87,7 +87,7 @@ export class CommentsPane {
     const entries = this.workspace.commentsOnSheet();
     const selected = this.workspace.commentSelection();
     const active = xy2expr(selected.ci, selected.ri);
-    const editable = !this.workspace.isFillLocked();
+    const editable = !sheet.protected && !this.workspace.isFillLocked() && !this.workspace.isReadOnly();
     let draft = this.drafts.get(sheet);
     if (draft?.rootId) {
       const anchor = entries.find(({ thread }) => thread.root.id === draft?.rootId);
@@ -107,8 +107,9 @@ export class CommentsPane {
     if (prior?.sheet === sheet && prior.entries === entries && prior.active === active &&
       prior.draft === draft && prior.editable === editable) return;
     this.rendered = { sheet, entries, active, editable, draft };
-    const items = entries.map((entry) => this.threadCard(sheet, entry, active, draft));
-    if (draft && !draft.rootId) items.unshift(this.composer(sheet, draft));
+    const visibleDraft = sheet.protected || this.workspace.isReadOnly() ? undefined : draft;
+    const items = entries.map((entry) => this.threadCard(sheet, entry, active, visibleDraft));
+    if (visibleDraft && !visibleDraft.rootId) items.unshift(this.composer(sheet, visibleDraft));
     if (!items.length) {
       const empty = document.createElement("p");
       empty.className = "ho-sheet-comments-empty";
@@ -125,7 +126,7 @@ export class CommentsPane {
 
   private threadCard(sheet: Sheet, entry: AnchoredComment, active: string, draft?: Draft): HTMLElement {
     const { ri, ci, ref, thread } = entry;
-    const editAllowed = this.workspace.canEditCell(ri, ci);
+    const editAllowed = !sheet.protected && this.workspace.canEditCell(ri, ci);
     const article = document.createElement("article");
     article.className = "ho-sheet-comment-card";
     article.classList.toggle("is-selected", ref === active);

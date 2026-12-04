@@ -30,7 +30,7 @@ export function openWorkbookStatistics(workspace: Workspace): void {
 
 export function protectWorkbookStructure(workspace: Workspace): void {
   const book = workspace.workbook;
-  if (!workspace.canMutateStructure() || book.structurePasswordRequired) return;
+  if (workspace.isReadOnly() || workspace.isFillLocked() || book.structurePasswordRequired) return;
   if (book.structureProtected) {
     workspace.setWorkbookStructureProtection(false);
     return;

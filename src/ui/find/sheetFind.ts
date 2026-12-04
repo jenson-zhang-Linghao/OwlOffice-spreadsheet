@@ -41,7 +41,7 @@ export const DEFAULT_FIND_OPTIONS: FindOptions = {
 };
 
 export function isSearchableSheet(sheet: Sheet): boolean {
-  return !sheet.name.trim().startsWith("__");
+  return sheet.visibility === "visible" && !sheet.name.trim().startsWith("__");
 }
 
 export function cellSearchText(sheet: Sheet, ri: number, ci: number, lookIn: FindLookIn): string {
@@ -50,7 +50,7 @@ export function cellSearchText(sheet: Sheet, ri: number, ci: number, lookIn: Fin
     return cellNoteText(cell);
   }
   if (lookIn === "formulas") {
-    return cell?.text ?? "";
+    return sheet.isCellContentHidden(ri, ci) ? "" : cell?.text ?? "";
   }
   return cellDisplay(cell, sheet.getCellStyle(ri, ci));
 }

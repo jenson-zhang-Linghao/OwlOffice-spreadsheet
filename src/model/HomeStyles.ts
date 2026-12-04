@@ -18,13 +18,26 @@ export const TABLE_STYLE_PRESETS = [
 
 export type ConditionalRule = {
   ref: string;
-  kind: "greaterThan" | "lessThan" | "equal" | "between" | "text" | "duplicate";
+  kind: "greaterThan" | "lessThan" | "equal" | "between" | "text" | "duplicate" | "colorScale";
   first?: number | string;
   second?: number;
   scope?: string;
   color?: string;
   fill?: string;
+  stops?: ColorScaleStop[];
 };
+
+type ColorScaleStop = {
+  type: "min" | "max" | "num" | "percent" | "percentile";
+  value?: number;
+  color: string;
+};
+
+export const DEFAULT_COLOR_SCALE: ColorScaleStop[] = [
+  { type: "min", color: "#f8696b" },
+  { type: "percentile", value: 50, color: "#ffeb84" },
+  { type: "max", color: "#63be7b" },
+];
 
 export type StyledTable = {
   ref: string;
@@ -44,6 +57,7 @@ export function displayStyleForSheet(sheet: Sheet): (ri: number, ci: number) => 
     rule,
     range: CellRange.valueOf(rule.ref),
     counts: undefined as Map<string, number> | undefined,
+    scale: undefined as Array<{ value: number; color: string }> | undefined,
   }));
   return (ri, ci) => {
     const style = sheet.getCellStyle(ri, ci);
@@ -63,6 +77,14 @@ export function displayStyleForSheet(sheet: Sheet): (ri: number, ci: number) => 
     const cell = sheet.getCell(ri, ci);
     for (const entry of rules) {
       if (!entry.range.includes(ri, ci) || !cell) continue;
+      if (entry.rule.kind === "colorScale") {
+        if (typeof cell.value !== "number" || !entry.rule.stops) continue;
+        entry.scale ??= colorScaleThresholds(sheet, entry.range, entry.rule.stops);
+        const shade = colorScaleFill(cell.value, entry.scale);
+        if (!shade) continue;
+        style.bgcolor = shade;
+        break;
+      }
       if (entry.rule.kind === "duplicate") {
         const scope = entry.rule.scope ? CellRange.valueOf(entry.rule.scope) : entry.range;
         entry.counts ??= duplicateCounts(sheet, scope);
@@ -75,6 +97,61 @@ export function displayStyleForSheet(sheet: Sheet): (ri: number, ci: number) => 
     }
     return style;
   };
+}
+
+function colorScaleThresholds(sheet: Sheet, range: CellRange, stops: ColorScaleStop[]) {
+  let min = Infinity;
+  let max = -Infinity;
+  const values: number[] = [];
+  const percentiles = stops.some(({ type }) => type === "percentile");
+  const add = (cell: Cell, ri: number, ci: number) => {
+    if (!range.includes(ri, ci) || typeof cell.value !== "number" || !Number.isFinite(cell.value)) return;
+    min = Math.min(min, cell.value);
+    max = Math.max(max, cell.value);
+    if (percentiles) values.push(cell.value);
+  };
+  sheet.rows.each((ri, row) => {
+    if (ri < range.sri || ri > range.eri) return;
+    for (const [ci, cell] of Object.entries(row.cells ?? {})) {
+      if (!sheet.spills.get(ri, Number(ci))) add(cell, ri, Number(ci));
+    }
+  });
+  for (const { ri, ci, cells } of sheet.spills.entries()) {
+    cells.forEach((row, r) => row.forEach((cell, c) => {
+      if (r || c) add(cell, ri + r, ci + c);
+    }));
+  }
+  if (!Number.isFinite(min)) return [];
+  if (percentiles) values.sort((a, b) => a - b);
+  return stops.map(({ type, value = 0, color }) => {
+    if (type === "min") return { value: min, color };
+    if (type === "max") return { value: max, color };
+    if (type === "num") return { value, color };
+    const factor = Math.max(0, Math.min(1, value / 100));
+    if (type === "percent") return { value: min * (1 - factor) + max * factor, color };
+    const position = factor * (values.length - 1);
+    const lower = Math.floor(position);
+    const mix = position - lower;
+    return { value: values[lower] * (1 - mix) + values[Math.ceil(position)] * mix, color };
+  }).sort((a, b) => a.value - b.value);
+}
+
+function colorScaleFill(value: number, stops: Array<{ value: number; color: string }>): string | undefined {
+  if (!stops.length) return undefined;
+  const high = stops.findIndex((stop) => value <= stop.value);
+  if (high < 0) return stops.at(-1)!.color;
+  if (high === 0) return stops[0].color;
+  const from = stops[high - 1];
+  const to = stops[high];
+  const distance = to.value - from.value;
+  const fraction = Number.isFinite(distance) ? (value - from.value) / distance
+    : (value / 2 - from.value / 2) / (to.value / 2 - from.value / 2);
+  const channels = [1, 3, 5].map((index) => {
+    const left = parseInt(from.color.slice(index, index + 2), 16);
+    const right = parseInt(to.color.slice(index, index + 2), 16);
+    return Math.round(left + (right - left) * fraction).toString(16).padStart(2, "0");
+  });
+  return "#" + channels.join("");
 }
 
 function matches(rule: ConditionalRule, cell: Cell, style: CellStyle, counts?: Map<string, number>): boolean {
@@ -121,6 +198,17 @@ export function readConditionalRules(value: unknown): ConditionalRule[] {
   return value.flatMap((item): ConditionalRule[] => {
     if (!item || typeof item.ref !== "string" || !parseHomeRange(item.ref)) return [];
     const { kind, first, second } = item;
+    if (kind === "colorScale" && Array.isArray(item.stops) && [2, 3].includes(item.stops.length)) {
+      const stops: ColorScaleStop[] = [];
+      for (const stop of item.stops) {
+        if (!stop || !/^#[\da-f]{6}$/i.test(stop.color)) return [];
+        const { type, value, color } = stop;
+        if (type === "min" || type === "max") stops.push({ type, color });
+        else if (["num", "percent", "percentile"].includes(type) && Number.isFinite(value)) stops.push({ type, value, color });
+        else return [];
+      }
+      return [{ ref: item.ref, kind, stops }];
+    }
     const valid = kind === "duplicate" || (kind === "text" && typeof first === "string" && !!first)
       || (["equal", "greaterThan", "lessThan", "between"].includes(kind)
         && Number.isFinite(first) && (kind !== "between" || Number.isFinite(second)));

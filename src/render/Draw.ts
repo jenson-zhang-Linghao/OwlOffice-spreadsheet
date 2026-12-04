@@ -78,11 +78,11 @@ export class Draw {
     this.ctx.restore();
   }
 
-  line(x1: number, y1: number, x2: number, y2: number, color: string, lineWidth = 1): void {
+  line(x1: number, y1: number, x2: number, y2: number, color: string, lineWidth = 1, dash?: number[]): void {
     this.ctx.beginPath();
     this.ctx.strokeStyle = color;
     this.ctx.lineWidth = lineWidth;
-    this.ctx.setLineDash([]);
+    this.ctx.setLineDash(dash ?? []);
     this.ctx.moveTo(x1 + 0.5, y1 + 0.5);
     this.ctx.lineTo(x2 + 0.5, y2 + 0.5);
     this.ctx.stroke();

@@ -20,6 +20,8 @@ export class SheetTabs {
   private readonly addBtn: HTMLButtonElement;
   private readonly picker: SheetPicker;
   private names: string[] = [];
+  private visibleIndices: number[] = [];
+  private hiddenIndices: number[] = [];
   private activeIndex = -1;
   private editable = false;
   private menuIndex = -1;
@@ -66,6 +68,8 @@ export class SheetTabs {
       <div class="ho-sheet-contextmenu-split" role="separator"></div>
       ${menuButton("move-left", "向左移动", '<path d="M6 12h13m-9-4-4 4 4 4M3 6v12"/>')}
       ${menuButton("move-right", "向右移动", '<path d="M5 12h13m-4-4 4 4-4 4m7-10v12"/>')}
+      ${menuButton("hide", "隐藏工作表", '<path d="M4 6h16v12H4zM4 20 20 4"/>')}
+      ${menuButton("unhide", "取消隐藏工作表…", '<path d="M3 12s3-6 9-6 9 6 9 6-3 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2"/>')}
       <div class="ho-sheet-contextmenu-split" role="separator"></div>
       ${menuButton("delete", "删除工作表", '<path d="M4 7h16M7 7l1 13h8l1-13M9 7V4h6v3m-5 3v7m4-7v7"/>')}
     `;
@@ -93,37 +97,43 @@ export class SheetTabs {
   sync(): void {
     const book = this.workspace.workbook;
     const names = book.sheets.map(({ name }) => name);
+    const visible = book.visibleSheetIndices();
+    const hidden = book.sheets.flatMap((sheet, index) => sheet.visibility === "hidden" ? [index] : []);
     const editable = this.workspace.canChangeSheetTabs();
     if (book.activeIndex === this.activeIndex && editable === this.editable &&
-      names.length === this.names.length && names.every((name, index) => name === this.names[index])) return;
+      names.length === this.names.length && names.every((name, index) => name === this.names[index]) &&
+      sameIndices(visible, this.visibleIndices) && sameIndices(hidden, this.hiddenIndices)) return;
     this.hideMenu();
     this.names = names;
+    this.visibleIndices = visible;
+    this.hiddenIndices = hidden;
     this.activeIndex = book.activeIndex;
     this.editable = editable;
     this.addBtn.disabled = !editable;
-    this.renderTabs(names, this.activeIndex);
+    this.renderTabs();
     this.picker.sync();
   }
 
-  private renderTabs(names: string[], activeSheet: number): void {
+  private renderTabs(): void {
     const buttons = Array.from(this.list.querySelectorAll<HTMLButtonElement>(":scope > .ho-sheet-tab"));
-    const canDrag = this.editable && names.length > 1;
-    names.forEach((name, i) => {
-      const btn = buttons[i] ?? this.createTabButton();
-      if (!buttons[i]) {
+    const canDrag = this.editable && this.visibleIndices.length > 1;
+    this.visibleIndices.forEach((index, position) => {
+      const name = this.names[index];
+      const btn = buttons[position] ?? this.createTabButton();
+      if (!buttons[position]) {
         this.list.append(btn);
       }
-      btn.dataset.sheet = String(i);
+      btn.dataset.sheet = String(index);
       btn.draggable = canDrag;
       btn.title = name;
-      btn.classList.toggle("is-on", i === activeSheet);
-      btn.setAttribute("aria-selected", String(i === activeSheet));
-      btn.tabIndex = i === activeSheet ? 0 : -1;
+      btn.classList.toggle("is-on", index === this.activeIndex);
+      btn.setAttribute("aria-selected", String(index === this.activeIndex));
+      btn.tabIndex = index === this.activeIndex ? 0 : -1;
       if (btn.textContent !== name) {
         btn.textContent = name;
       }
     });
-    for (let i = names.length; i < buttons.length; i += 1) {
+    for (let i = this.visibleIndices.length; i < buttons.length; i += 1) {
       buttons[i].remove();
     }
     requestAnimationFrame(() => {
@@ -193,11 +203,12 @@ export class SheetTabs {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-sheet]");
     if (!button || event.altKey || event.ctrlKey || event.metaKey) return;
     const index = Number(button.dataset.sheet);
+    const position = this.visibleIndices.indexOf(index);
     let next = index;
-    if (event.key === "ArrowLeft") next = Math.max(0, index - 1);
-    else if (event.key === "ArrowRight") next = Math.min(this.names.length - 1, index + 1);
-    else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = this.names.length - 1;
+    if (event.key === "ArrowLeft") next = this.visibleIndices[position - 1] ?? index;
+    else if (event.key === "ArrowRight") next = this.visibleIndices[position + 1] ?? index;
+    else if (event.key === "Home") next = this.visibleIndices[0] ?? index;
+    else if (event.key === "End") next = this.visibleIndices.at(-1) ?? index;
     else if (event.key === "F2" && !event.shiftKey) {
       if (this.editable) this.requestRename(index);
     } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
@@ -232,14 +243,14 @@ export class SheetTabs {
       this.requestRename(index);
       return;
     }
-    if (button.dataset.act === "move-left") {
-      this.workspace.moveSheet(index, index - 1);
+    if (button.dataset.act === "move-left" || button.dataset.act === "move-right") {
+      const delta = button.dataset.act === "move-left" ? -1 : 1;
+      const target = this.visibleIndices[this.visibleIndices.indexOf(index) + delta];
+      if (target !== undefined) this.workspace.moveSheet(index, target);
       return;
     }
-    if (button.dataset.act === "move-right") {
-      this.workspace.moveSheet(index, index + 1);
-      return;
-    }
+    if (button.dataset.act === "hide") this.workspace.setSheetHidden(index, true);
+    if (button.dataset.act === "unhide") this.requestUnhide();
     if (button.dataset.act === "delete") {
       this.deleteSheet(index);
     }
@@ -370,7 +381,8 @@ export class SheetTabs {
     const name = this.names[index];
     this.menu.setAttribute("aria-label", `工作表 ${name}`);
     this.menu.querySelector(".ho-sheet-tab-menu-name")!.textContent = name;
-    const count = this.workspace.workbook.sheets.length;
+    const position = this.visibleIndices.indexOf(index);
+    const count = this.visibleIndices.length;
     const disabled = !this.editable;
     const setDisabled = (action: string, value: boolean) => {
       this.menu.querySelector<HTMLButtonElement>(`[data-act="${action}"]`)!.disabled = value;
@@ -378,8 +390,10 @@ export class SheetTabs {
     setDisabled("new-sheet", disabled);
     setDisabled("rename", disabled);
     setDisabled("delete", disabled || count <= 1);
-    setDisabled("move-left", disabled || index <= 0);
-    setDisabled("move-right", disabled || index >= count - 1);
+    setDisabled("move-left", disabled || position <= 0);
+    setDisabled("move-right", disabled || position >= count - 1);
+    setDisabled("hide", disabled || count <= 1);
+    setDisabled("unhide", disabled || !this.hiddenIndices.length);
     placeContextMenu(this.menu, x, y);
     this.menu.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
     document.addEventListener("keydown", this.onMenuKey, true);
@@ -421,6 +435,27 @@ export class SheetTabs {
     this.workspace.onRequestRenameSheet?.(index, current);
   }
 
+  private requestUnhide(): void {
+    const book = this.workspace.workbook;
+    const dialog = document.createElement("dialog");
+    dialog.className = "ho-sheet-page-dialog";
+    dialog.setAttribute("aria-label", "取消隐藏工作表");
+    dialog.innerHTML = `<form method="dialog">
+      <h2>取消隐藏工作表</h2>
+      <label>工作表 <select required></select></label>
+      <footer><button type="button" data-cancel>取消</button><button type="submit">确定</button></footer>
+    </form>`;
+    const select = dialog.querySelector("select")!;
+    for (const index of this.hiddenIndices) select.add(new Option(this.names[index], String(index)));
+    dialog.querySelector("form")!.addEventListener("submit", () => {
+      if (this.workspace.workbook === book) this.workspace.setSheetHidden(Number(select.value), false);
+    });
+    dialog.querySelector("[data-cancel]")!.addEventListener("click", () => dialog.close());
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
   private deleteSheet(index: number): void {
     if (this.workspace.workbook.sheets.length <= 1) {
       window.alert("至少保留一张工作表");
@@ -432,6 +467,10 @@ export class SheetTabs {
     }
     this.workspace.deleteSheet(index);
   }
+}
+
+function sameIndices(a: readonly number[], b: readonly number[]): boolean {
+  return a.length === b.length && a.every((index, position) => index === b[position]);
 }
 
 function menuButton(action: string, label: string, icon: string, shortcut?: string): string {

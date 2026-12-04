@@ -6,6 +6,7 @@ import {
   chartDataForKind,
   parseChartRange,
   readChartFormat,
+  readChartGrouping,
   resolveChartData,
   type ChartAxisFormat,
   type ChartData,
@@ -89,8 +90,8 @@ function chartElement(sheet: string, chart: SheetChart, data: ChartData): string
     return `<c:${kind}Chart><c:varyColors val="1"/>${series}<c:firstSliceAng val="270"/>${hole}</c:${kind}Chart>`;
   }
   if (kind === "column" || kind === "bar") {
-    return `<c:barChart><c:barDir val="${kind === "column" ? "col" : "bar"}"/><c:grouping val="clustered"/>
-      <c:varyColors val="0"/>${series}<c:gapWidth val="95"/>${ids}</c:barChart>`;
+    return `<c:barChart><c:barDir val="${kind === "column" ? "col" : "bar"}"/><c:grouping val="${chart.grouping ?? "clustered"}"/>
+      <c:varyColors val="0"/>${series}<c:gapWidth val="95"/>${chart.grouping ? '<c:overlap val="100"/>' : ""}${ids}</c:barChart>`;
   }
   if (kind === "scatter") return `<c:scatterChart><c:scatterStyle val="marker"/>${series}${ids}</c:scatterChart>`;
   if (kind === "radar") return `<c:radarChart><c:radarStyle val="marker"/><c:varyColors val="0"/>${series}${ids}</c:radarChart>`;
@@ -157,23 +158,25 @@ function axes(chart: SheetChart): string {
     : `<c:catAx><c:axId val="100"/><c:scaling><c:orientation val="${bar ? "maxMin" : "minMax"}"/></c:scaling>
       <c:delete val="0"/><c:axPos val="${pos}"/><c:tickLblPos val="nextTo"/><c:crossAx val="200"/><c:crosses val="autoZero"/>
       <c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/></c:catAx>`;
-  return category + valueAxes(200, 100, bar ? "b" : "l", true, chart.format?.valueAxis);
+  const valueFormat = chart.format?.valueAxis ?? (chart.grouping === "percentStacked" ? { numberFormat: "0%" } : undefined);
+  return category + valueAxes(200, 100, bar ? "b" : "l", true, valueFormat);
 }
 
 function axisLimit(name: "min" | "max", value: number | undefined): string {
   return value === undefined ? "" : `<c:${name} val="${value}"/>`;
 }
 
-export function decodeChartXml(xml: string, sheetName: string): (ChartSource & Pick<SheetChart, "kind" | "title" | "legend" | "format">) | undefined {
+export function decodeChartXml(xml: string, sheetName: string): (ChartSource & Pick<SheetChart, "kind" | "grouping" | "title" | "legend" | "format">) | undefined {
   const chart = child(parseXml(xml), "chart");
   const plot = child(chart, "plotArea");
   const chartTypes: Record<string, ChartKind> = { lineChart: "line", areaChart: "area", pieChart: "pie", doughnutChart: "doughnut", scatterChart: "scatter", barChart: "column", radarChart: "radar" };
   const types = plot?.children.filter((node) => node.name.endsWith("Chart"));
   if (types?.length !== 1 || !Object.hasOwn(chartTypes, types[0].name)) return undefined;
   const [main] = types;
-  const grouping = child(main, "grouping")?.attrs.val;
-  if (grouping && grouping !== "standard" && grouping !== "clustered") return undefined;
   const kind = main.name === "barChart" && child(main, "barDir")?.attrs.val === "bar" ? "bar" : chartTypes[main.name];
+  const nativeGrouping = child(main, "grouping")?.attrs.val;
+  const grouping = readChartGrouping(kind, nativeGrouping);
+  if (nativeGrouping && nativeGrouping !== "standard" && nativeGrouping !== "clustered" && !grouping) return undefined;
   const series = main.children.filter((node) => node.name === "ser");
   const bindings = series.map((entry) => readSeriesBinding(entry, kind, sheetName));
   if (!bindings.some((entry) => entry.values || entry.valueCache?.some((point) => point !== null))) return undefined;
@@ -187,7 +190,7 @@ export function decodeChartXml(xml: string, sheetName: string): (ChartSource & P
     xAxis: readAxis(xAxis), valueAxis: readAxis(valueAxes.find((node) => node !== xAxis)),
     series: series.map((entry, index) => readSeriesFormat(entry, index)),
   });
-  return { ...source, kind, legend: !!legend, title: xmlText(child(child(chart, "title"), "tx")).trim(), ...(format && { format }) };
+  return { ...source, kind, grouping, legend: !!legend, title: xmlText(child(child(chart, "title"), "tx")).trim(), ...(format && { format }) };
 }
 
 function rectangularSource(bindings: ChartSeriesBinding[]): ChartSource | undefined {

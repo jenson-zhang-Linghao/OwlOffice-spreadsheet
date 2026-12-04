@@ -18,10 +18,14 @@ const THEME_TINTS = [
 
 const STANDARD = ["#c00000", "#ff0000", "#ffc000", "#ffff00", "#92d050", "#00b050", "#00b0f0", "#0070c0", "#002060", "#7030a0"];
 
-export type PaletteKind = "color" | "fill";
+export type PaletteKind = "color" | "fill" | "border";
+
+export function swatchAttribute(kind: PaletteKind): string {
+  return kind === "border" ? "data-border-color" : `data-${kind}`;
+}
 
 export function colorPaletteMarkup(kind: PaletteKind): string {
-  const attr = kind === "color" ? "data-color" : "data-fill";
+  const attr = swatchAttribute(kind);
   const none = kind === "fill"
     ? `<button type="button" class="ho-sheet-swatch-none" data-fill="none" title="无填充"><span></span>无填充</button>`
     : "";
@@ -46,7 +50,7 @@ export function colorPaletteMarkup(kind: PaletteKind): string {
 }
 
 export function syncPaletteTheme(host: HTMLElement, theme: PagePalette): void {
-  for (const kind of ["color", "fill"] as const) {
+  for (const kind of ["color", "fill", "border"] as const) {
     const palette = host.querySelector(`[data-palette-kind="${kind}"]`);
     if (!palette) continue;
     palette.querySelector(".ho-sheet-palette-theme")!.innerHTML = themeSwatches(kind, theme, false);
@@ -55,7 +59,7 @@ export function syncPaletteTheme(host: HTMLElement, theme: PagePalette): void {
 }
 
 function themeSwatches(kind: PaletteKind, theme: PagePalette, tints: boolean): string {
-  const attr = kind === "color" ? "data-color" : "data-fill";
+  const attr = swatchAttribute(kind);
   const colors = [...BASE, ...PAGE_PALETTES.find(({ id }) => id === theme)!.colors];
   if (!tints) return colors.map((color) => swatch(attr, color)).join("");
   return THEME_TINTS[0].map((_, row) =>

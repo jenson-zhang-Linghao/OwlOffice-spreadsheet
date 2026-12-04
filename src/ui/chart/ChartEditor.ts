@@ -3,6 +3,7 @@ import {
   chartDataForKind,
   isChartKind,
   parseChartRange,
+  readChartGrouping,
   resolveChartData,
   type ChartSheetLookup,
   type SheetChart,
@@ -29,6 +30,9 @@ export class ChartEditor {
           <div class="ho-sheet-chart-fields">
             <label>图表类型 <select name="kind">${CHART_TYPES.map(({ id, label }) =>
               `<option value="${id}">${label}</option>`).join("")}</select></label>
+            <label>系列排列 <select name="grouping">
+              <option value="">簇状</option><option value="stacked">堆积</option><option value="percentStacked">百分比堆积</option>
+            </select></label>
             <label>数据区域 <input name="ref" placeholder="A1:D9" autocomplete="off" spellcheck="false" required></label>
             <label>系列按 <select name="direction"><option value="columns">列</option><option value="rows">行</option></select></label>
             <label>图表标题 <input name="title" maxlength="140" autocomplete="off"></label>
@@ -47,6 +51,7 @@ export class ChartEditor {
     const ref = form.elements.namedItem("ref") as HTMLInputElement;
     const title = form.elements.namedItem("title") as HTMLInputElement;
     const kind = form.elements.namedItem("kind") as HTMLSelectElement;
+    const grouping = form.elements.namedItem("grouping") as HTMLSelectElement;
     const direction = form.elements.namedItem("direction") as HTMLSelectElement;
     const headers = form.elements.namedItem("headers") as HTMLInputElement;
     const categories = form.elements.namedItem("categories") as HTMLInputElement;
@@ -67,6 +72,7 @@ export class ChartEditor {
     }
     title.value = chart.title;
     kind.value = chart.kind;
+    grouping.value = chart.grouping ?? "";
     direction.value = chart.direction;
     headers.checked = chart.headers;
     categories.checked = chart.categories;
@@ -74,15 +80,19 @@ export class ChartEditor {
 
     const config = (): SheetChart => {
       const range = parseChartRange(ref.value);
+      const selectedKind = isChartKind(kind.value) ? kind.value : "column";
       return {
         ...chart, title: title.value.trim(), ref: chart.bindings ? chart.ref : range?.toString() ?? "",
-        kind: isChartKind(kind.value) ? kind.value : "column",
+        kind: selectedKind,
+        grouping: readChartGrouping(selectedKind, grouping.value),
         direction: direction.value === "rows" ? "rows" : "columns",
         headers: headers.checked, categories: categories.checked, legend: legend.checked,
       };
     };
     const paint = () => {
       const value = config();
+      grouping.disabled = value.kind !== "column" && value.kind !== "bar";
+      grouping.closest("label")!.hidden = grouping.disabled;
       const range = parseChartRange(value.ref);
       const validRange = value.bindings || (range && range.eri < sheet.rows.len && range.eci < sheet.cols.len);
       const data = resolveChartData(sheet, validRange ? value : { ...value, ref: "" }, this.findSheet);

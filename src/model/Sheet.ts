@@ -13,7 +13,6 @@ import { cellLineHeight, hasExplicitBreak, measurerForStyle, wrapLines, wrappedB
 import { imageRect } from "./SheetImage";
 import { CellRange } from "./CellRange";
 import {
-  cloneBorder,
   cloneStyle,
   mergeStyle,
   resolveStyle,
@@ -36,9 +35,14 @@ import { DEFAULT_SHEET_ZOOM } from "../shared/sheetZoom";
 import type { SheetViewMode } from "./SheetView";
 import { listValidationAt, type DataValidation } from "./WorkbookMetadata";
 import { FormulaSpills, spillRange } from "./FormulaSpills";
+import type { SheetProtection } from "./WorkbookProtection";
+
+export type SheetVisibility = "visible" | "hidden" | "veryHidden";
 
 export class Sheet {
   name: string;
+  visibility: SheetVisibility = "visible";
+  protection: SheetProtection = {};
   table?: string;
   filters?: Record<string, string | number>;
   styles: CellStyle[] = [];
@@ -77,6 +81,20 @@ export class Sheet {
     return spill && cell ? { ...cell, ...spill } : spill ?? cell;
   }
 
+  get protected(): boolean {
+    return this.protection.sheet === "1" || this.protection.sheet === "true";
+  }
+
+  isCellLocked(ri: number, ci: number): boolean {
+    if (!this.protected) return false;
+    const origin = this.mergeOrigin(ri, ci);
+    return this.styles[this.rows.getCell(origin.ri, origin.ci)?.style ?? -1]?.locked !== false;
+  }
+
+  isCellContentHidden(ri: number, ci: number): boolean {
+    return this.protected && this.styles[this.rows.getCell(ri, ci)?.style ?? -1]?.hidden === true;
+  }
+
   getCellStyle(ri: number, ci: number): CellStyle {
     const index = this.getCell(ri, ci)?.style;
     const style = index === undefined ? undefined : this.styles[index];
@@ -98,15 +116,17 @@ export class Sheet {
     return index === undefined ? {} : cloneStyle(this.styles[index] ?? {});
   }
 
-  setCellBorder(ri: number, ci: number, patch: BorderStyle | undefined): void {
-    const cell = this.rows.getCellOrNew(ri, ci);
+  setCellBorder(ri: number, ci: number, border: BorderStyle | undefined): void {
     const raw = this.rawStyle(ri, ci);
-    if (patch === undefined) {
-      delete raw.border;
+    if (!border && !raw.border) return;
+    raw.border = border;
+    const cell = this.rows.getCellOrNew(ri, ci);
+    if (!Object.values(raw).some((value) => value !== undefined)) {
+      delete cell.style;
+      this.rows.setCell(ri, ci, cell);
     } else {
-      raw.border = { ...cloneBorder(raw.border), ...cloneBorder(patch) };
+      cell.style = this.addStyle(raw);
     }
-    cell.style = this.addStyle(raw);
   }
 
   findStyleIndex(style: CellStyle): number {

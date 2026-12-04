@@ -12,8 +12,113 @@ import { displayStyleForSheet } from "../../src/model/HomeStyles";
 import { CHART_TYPES, resolveChartData, type SheetChart } from "../../src/model/SheetChart";
 import { Workbook } from "../../src/model/Workbook";
 import { validationOptions } from "../../src/formula/validationOptions";
+import { ApplyBorderCommand } from "../../src/edit/ApplyBorderCommand";
+import { visibleBorder } from "../../src/render/MergeBorder";
 
 describe("xlsx import", () => {
+  it("roundtrips custom lines, diagonals and perimeter borders on merged cells", async () => {
+    const book = Workbook.blank();
+    const sheet = book.active();
+    const range = CellRange.valueOf("A1:B2");
+    sheet.merge(range);
+    sheet.rows.setCellText(0, 0, "合并");
+    new ApplyBorderCommand({ sheet: () => sheet, engine: () => new FormulaEngine(), afterChange() {} }, range, {
+      top: ["dashDot", "#ff0000"], bottom: ["double", "#0055aa"],
+      diagonalDown: ["mediumDashed", "#774400"],
+    }, "#000000").do();
+    const buffer = await new XlsxWriter().write(book);
+    const reopened = await new XlsxReader().read(buffer);
+    const actual = reopened.active();
+    expect(actual.merges.getFirstIncludes(1, 1)?.toString()).toBe("A1:B2");
+    expect(actual.rawStyle(1, 1).border?.bottom).toEqual(["double", "#0055aa"]);
+    expect(visibleBorder(actual, 0, 0)).toMatchObject({
+      top: ["dashDot", "#ff0000"], bottom: ["double", "#0055aa"],
+      diagonal: { down: true, stroke: ["mediumDashed", "#774400"] },
+    });
+  });
+
+  it("keeps read-only recommendations, hidden sheet states and native sheet protection through the worker and save", async () => {
+    const excel = new ExcelJS.Workbook();
+    const hidden = excel.addWorksheet("数据源", { state: "hidden" });
+    hidden.getCell("A1").value = 42;
+    const sheet = excel.addWorksheet("表单");
+    sheet.getCell("A1").value = { formula: "'数据源'!A1", result: 42 };
+    sheet.getCell("A1").protection = { hidden: true };
+    sheet.getCell("B1").protection = { locked: false };
+    excel.addWorksheet("后台", { state: "veryHidden" });
+    const zip = await JSZip.loadAsync(await excel.xlsx.writeBuffer());
+    const workbook = "xl/workbook.xml";
+    zip.file(workbook, (await zip.file(workbook)!.async("string")).replace(
+      "<workbookPr", '<fileSharing readOnlyRecommended="1" userName="测试 &amp; 校对"/><workbookPr',
+    ));
+    const worksheet = "xl/worksheets/sheet2.xml";
+    zip.file(worksheet, (await zip.file(worksheet)!.async("string")).replace(
+      "</sheetData>", '</sheetData><sheetProtection sheet="1" password="ABCD" sort="0"/>',
+    ));
+    const prepared = await prepareXlsxWorkbook(await zip.generateAsync({ type: "arraybuffer" }));
+    const book = await unpackWorkbook(packWorkbook(prepared), new AbortController().signal);
+    expect(book.readOnlyRecommended).toBe(true);
+    expect(book.active().name).toBe("表单");
+    expect(book.visibleSheetIndices()).toEqual([1]);
+    book.setActive(0);
+    book.deleteSheet(1);
+    expect(book.active().name).toBe("表单");
+    expect(book.setSheetVisibility(1, "hidden")).toBe(false);
+    expect(book.active().getCell(0, 0)?.value).toBe(42);
+    expect(book.active().isCellContentHidden(0, 0)).toBe(true);
+    expect(book.active().isCellLocked(0, 0)).toBe(true);
+    expect(book.active().isCellLocked(0, 1)).toBe(false);
+    const exported = await new XlsxWriter().write(book);
+    const reopened = await prepareXlsxWorkbook(exported);
+    expect(reopened.fileSharing).toEqual({ readOnlyRecommended: "1", userName: "测试 & 校对" });
+    expect(reopened.sheets.map(({ visibility }) => visibility)).toEqual(["hidden", "visible", "veryHidden"]);
+    expect(reopened.active().protection).toMatchObject({ sheet: "1", sort: "0", password: "ABCD" });
+    expect(reopened.active().isCellContentHidden(0, 0)).toBe(true);
+    expect(reopened.active().isCellLocked(0, 1)).toBe(false);
+    expect(reopened.setSheetVisibility(0, "visible")).toBe(true);
+    expect(reopened.setSheetVisibility(1, "hidden")).toBe(true);
+    expect(reopened.active().name).toBe("数据源");
+  });
+
+  it("recalculates and reopens a native SEQUENCE with spill references", async () => {
+    const excel = new ExcelJS.Workbook();
+    const input = excel.addWorksheet("序列");
+    input.getCell("A1").value = 2;
+    const array = { formula: "_xlfn.SEQUENCE(A1,2,7,-2)", shareType: "array", ref: "B1:C2", result: 7 };
+    input.getCell("B1").value = array;
+    input.getCell("C1").value = 5;
+    input.getCell("B2").value = 3;
+    input.getCell("C2").value = 1;
+    input.getCell("E1").value = { formula: "SUM(_xlfn.ANCHORARRAY(B1))", result: 16 };
+    const book = await prepareXlsxWorkbook(new Uint8Array(await excel.xlsx.writeBuffer()).buffer);
+    const sheet = book.active();
+    expect(sheet.getCell(1, 1)?.value).toBe(3);
+    expect(sheet.getCell(0, 4)?.value).toBe(16);
+    const engine = new FormulaEngine();
+    engine.attach(book, true);
+    sheet.rows.setCellText(0, 0, "3");
+    engine.recalculateAt([{ sheet, ri: 0, ci: 0 }]);
+    expect(sheet.getCell(2, 2)?.value).toBe(-3);
+    const reopened = await prepareXlsxWorkbook(await new XlsxWriter().write(book));
+    expect(reopened.active().getCell(2, 2)?.value).toBe(-3);
+    expect(reopened.active().getCell(0, 4)?.value).toBe(12);
+  });
+
+  it("keeps native color-scale rules and renders their interpolated colors", async () => {
+    const excel = new ExcelJS.Workbook();
+    const sheet = excel.addWorksheet("色阶");
+    [1, 5, 9].forEach((value, i) => { sheet.getCell(i + 1, 1).value = value; });
+    sheet.addConditionalFormatting({ ref: "A1:A3", rules: [{
+      type: "colorScale", priority: 1, cfvo: [{ type: "min" }, { type: "max" }],
+      color: [{ argb: "FFFF0000" }, { argb: "FF00FF00" }],
+    }] });
+    const book = await prepareXlsxWorkbook(new Uint8Array(await excel.xlsx.writeBuffer()).buffer);
+    const style = displayStyleForSheet(book.active());
+    expect([0, 1, 2].map((ri) => style(ri, 0).bgcolor)).toEqual(["#ff0000", "#808000", "#00ff00"]);
+    const reopened = await prepareXlsxWorkbook(new Uint8Array(await new XlsxWriter().write(book)).buffer);
+    expect(reopened.active().conditionalRules).toEqual(book.active().conditionalRules);
+  });
+
   it("roundtrips native validation, workbook names and external and internal hyperlinks", async () => {
     const excel = new ExcelJS.Workbook();
     const input = excel.addWorksheet("数据");
@@ -584,7 +689,9 @@ describe("xlsx import", () => {
     expect(chartXml).toContain("<c:v>0.95</c:v>");
     expect(chartXml).toContain('formatCode="0%"');
     expect(chartXml).toContain('<a:prstDash val="dash"/>');
-    expect((await reader.read(roundtrip)).active().charts[0]).toEqual(decoded);
+    const savedBook = await reader.read(roundtrip);
+    expect(savedBook.active().name).toBe(data.name);
+    expect(savedBook.sheets[0].charts[0]).toEqual(decoded);
   });
 
   it("roundtrips a floating image", async () => {
@@ -601,5 +708,28 @@ describe("xlsx import", () => {
     const image = loaded.sheets[0].images.list()[0];
     expect(image.url).toContain("base64");
     expect(image.options.width * (image.options.scaleX ?? 1)).toBeGreaterThan(10);
+  });
+
+  it.each(["stacked", "percentStacked"] as const)("roundtrips a native %s column chart without application metadata", async (grouping) => {
+    const book = Workbook.blank();
+    const sheet = book.active();
+    sheet.rows.setCellText(0, 0, "3");
+    sheet.rows.setCellText(0, 1, "7");
+    new FormulaEngine().recalculate(sheet);
+    sheet.charts = [{
+      id: 0, kind: "column", title: "堆积", legend: true, ref: "A1:B1",
+      direction: "columns", headers: false, categories: false, bounds: { x: 120, y: 20, width: 380, height: 225 },
+    }];
+    const zip = await JSZip.loadAsync(await new XlsxWriter().write(book));
+    const chart = "xl/charts/humpChart1.xml";
+    zip.file(chart, (await zip.file(chart)!.async("string")).replace('val="clustered"', `val="${grouping}"`));
+    const drawing = "xl/drawings/humpCharts1.xml";
+    zip.file(drawing, (await zip.file(drawing)!.async("string")).replace(/ descr="[^"]*"/g, ""));
+    const loaded = await prepareXlsxWorkbook(await zip.generateAsync({ type: "arraybuffer" }));
+    expect(loaded.active().charts[0]).toMatchObject({ kind: "column", grouping });
+    const saved = await JSZip.loadAsync(await new XlsxWriter().write(loaded));
+    const xml = await saved.file(chart)!.async("string");
+    expect(xml).toContain(`<c:grouping val="${grouping}"/>`);
+    expect(xml).toContain('<c:overlap val="100"/>');
   });
 });

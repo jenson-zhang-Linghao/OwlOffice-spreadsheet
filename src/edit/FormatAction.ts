@@ -11,4 +11,5 @@ export type FormatAction =
   | { type: "rotation"; value: number | "vertical" }
   | { type: "decimal"; value: 1 | -1 };
 
-export type BorderMode = "all" | "outside" | "none" | "top" | "bottom" | "left" | "right" | "inside";
+export type BorderMode = "all" | "outside" | "none" | "top" | "bottom" | "left" | "right" | "inside"
+  | "thickOutside" | "doubleBottom" | "thickBottom" | "topBottom" | "topThickBottom" | "topDoubleBottom";

@@ -18,6 +18,28 @@ function host(sheet: Sheet): EditHost {
 }
 
 describe("history", () => {
+  it("blocks edits and history replay while read-only and preserves the history", () => {
+    const sheet = new Sheet("数据");
+    let readOnly = false;
+    const history = new History(() => !readOnly);
+    const editHost = host(sheet);
+    history.do(new SetCellTextCommand(editHost, 0, 0, "原值"));
+    history.do(new SetCellTextCommand(editHost, 0, 0, "新值"));
+    history.undo();
+
+    readOnly = true;
+    history.do(new SetCellTextCommand(editHost, 0, 0, "越过限制"));
+    expect(history.undo()).toBe(false);
+    expect(history.redo()).toBe(false);
+    expect(sheet.getCell(0, 0)?.text).toBe("原值");
+
+    readOnly = false;
+    expect(history.redo()).toBe(true);
+    expect(sheet.getCell(0, 0)?.text).toBe("新值");
+    expect(history.undo()).toBe(true);
+    expect(sheet.getCell(0, 0)?.text).toBe("原值");
+  });
+
   it.each(["row", "column"] as const)("replays a disjoint %s resize as one operation", (axis) => {
     const sheet = new Sheet("数据");
     const other = new Sheet("其他");

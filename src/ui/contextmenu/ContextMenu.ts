@@ -18,6 +18,8 @@ export type MenuAction =
 
 export interface GridMenuState {
   kind: ContextMenuKind;
+  readOnly: boolean;
+  sheetProtected: boolean;
   editable: boolean;
   activeCellEditable: boolean;
   structureEditable: boolean;
@@ -72,7 +74,7 @@ function menuMarkup(state: GridMenuState): string {
   if (kind === "image") return item("delete-image", "删除图片", structureEditable, RibbonIcons.deleteCells);
 
   const clipboard = [
-    item("cut", "剪切", editable && canCopy, RibbonIcons.cut),
+    item("cut", "剪切", editable && canCopy && !state.sheetProtected, RibbonIcons.cut),
     item("copy", "复制", canCopy, RibbonIcons.copy),
     item("paste", "粘贴", editable && singleArea, RibbonIcons.paste),
     submenu("选择性粘贴", [
@@ -81,7 +83,7 @@ function menuMarkup(state: GridMenuState): string {
       item("paste-format", "格式", internalCopy, RibbonIcons.paint),
       item("paste-transpose", "转置", internalCopy),
       item("paste-text", "纯文本"),
-    ].join(""), editable && singleArea),
+    ].join(""), editable && singleArea && !state.sheetProtected),
   ].join("");
   const contents = item("clear-contents", "清除内容", editable, erase, "Delete");
   const format = item("format-cells", "设置单元格格式…", canFormat, RibbonIcons.cellFormat);
@@ -104,7 +106,7 @@ function menuMarkup(state: GridMenuState): string {
   const clear = submenu("清除", [
     contents,
     item("clear-formats", "清除格式", canFormat),
-    item("clear-notes", "清除批注和注释", editable),
+    item("clear-notes", "清除批注和注释", editable && !state.sheetProtected),
     item("clear-all", "清除全部", canFormat),
   ].join(""), editable, erase);
   if (kind === "sheet") return group(clipboard, clear + format,
@@ -133,16 +135,16 @@ function menuMarkup(state: GridMenuState): string {
     item("find", "查找…", true, RibbonIcons.find),
   ].join("");
   const discussion = [
-    item("cell-comment", state.hasComment ? "显示批注" : "新建批注", state.hasComment || (activeCellEditable && !state.hasNote), RibbonIcons.note),
-    state.hasComment ? item("delete-cell-comment", "删除批注", activeCellEditable) : "",
-    !state.hasComment ? item("edit-note", state.hasNote ? "编辑注释" : "新建注释", activeCellEditable) : "",
-    state.hasNote ? item("toggle-note", state.noteShown ? "隐藏注释" : "显示注释") + item("delete-note", "删除注释", activeCellEditable) : "",
+    item("cell-comment", state.hasComment ? "显示批注" : "新建批注", state.hasComment || (activeCellEditable && !state.hasNote && !state.sheetProtected), RibbonIcons.note),
+    state.hasComment ? item("delete-cell-comment", "删除批注", activeCellEditable && !state.sheetProtected) : "",
+    !state.hasComment ? item("edit-note", state.hasNote ? "编辑注释" : "新建注释", activeCellEditable && !state.sheetProtected) : "",
+    state.hasNote ? item("toggle-note", state.noteShown ? "隐藏注释" : "显示注释") + item("delete-note", "删除注释", activeCellEditable && !state.sheetProtected) : "",
   ].join("");
   const other = [
     item("merge", "合并单元格", state.canMerge),
     item("unmerge", "取消合并单元格", state.canUnmerge),
     item("insert-image", "插入图片…", structureEditable, RibbonIcons.image),
-    item("freeze", state.frozen ? "取消冻结窗格" : "冻结窗格"),
+    item("freeze", state.frozen ? "取消冻结窗格" : "冻结窗格", !state.readOnly && !state.sheetProtected),
   ].join("");
   const template = state.templateControls ? submenu("可编辑", [
     item("control-text", "文本输入"),
@@ -153,7 +155,7 @@ function menuMarkup(state: GridMenuState): string {
   return group(clipboard, dimensions, data, discussion,
     state.hasLink ? item("open-link", "打开超链接") : "",
     format + item("edit-cell", "编辑单元格", activeCellEditable, pencil, "F2") +
-    submenu("标记", noteMarkMenuMarkup(false)) + submenu("其他操作", other) + template);
+    submenu("标记", noteMarkMenuMarkup(false), !state.readOnly) + submenu("其他操作", other, !state.readOnly) + template);
 }
 
 export class ContextMenu {

@@ -1,7 +1,7 @@
 import type { RowData } from "../model/Rows";
 import type { SheetJson } from "../model/SheetJson";
 import { Workbook } from "../model/Workbook";
-import type { WorkbookProtection } from "../model/WorkbookProtection";
+import type { FileSharing, WorkbookProtection } from "../model/WorkbookProtection";
 import type { DefinedName } from "../model/WorkbookMetadata";
 import type { SpillEntry } from "../model/FormulaSpills";
 import { WorkbookReader } from "./json/WorkbookReader";
@@ -12,6 +12,8 @@ type RowEntry = [number, RowData];
 export interface WorkbookTransfer {
   activeIndex: number;
   protection: WorkbookProtection;
+  fileSharing: FileSharing;
+  importWarnings: string[];
   definedNames: DefinedName[];
   keepEditables: boolean;
   editControlConfigured: boolean;
@@ -31,6 +33,8 @@ export function packWorkbook(book: Workbook): WorkbookTransfer {
   return {
     activeIndex: book.activeIndex,
     protection: book.protection,
+    fileSharing: book.fileSharing,
+    importWarnings: book.importWarnings,
     definedNames: book.definedNames,
     keepEditables: book.keepEditables,
     editControlConfigured: book.editControlConfigured,
@@ -86,5 +90,6 @@ export async function unpackWorkbook(packed: WorkbookTransfer, signal: AbortSign
     for (const entry of spills) sheet.spills.set(entry);
     book.sheets.push(sheet);
   }
+  book.ensureVisibleActiveSheet();
   return book;
 }

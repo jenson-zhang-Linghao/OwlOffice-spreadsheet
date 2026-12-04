@@ -3,15 +3,17 @@ import { NUMBER_FORMATS, formatCellValue } from "../../model/NumberFormat";
 import { fontSelectMarkup } from "../ribbon/Fonts";
 import { normalizeHex } from "../ribbon/ColorPalette";
 import type { Workspace } from "./Workspace";
+import { borderPanelMarkup, setupBorderPanel } from "./BorderPanel";
 
 const sections = [
   ["number", "数字"],
   ["alignment", "对齐"],
   ["font", "字体"],
+  ["border", "边框"],
   ["fill", "填充"],
 ] as const;
 
-export function openCellFormatDialog(workspace: Workspace): void {
+export function openCellFormatDialog(workspace: Workspace, initialTab = "number"): void {
   workspace.formulaBarCommit?.();
   workspace.commitEdit("none");
   const sheet = workspace.sheet();
@@ -58,6 +60,7 @@ export function openCellFormatDialog(workspace: Workspace): void {
         <label><input name="fillEnabled" type="checkbox"> 填充颜色</label>
         <label>背景颜色<input name="bgcolor" type="color" aria-label="背景颜色"></label>
       `)}
+      ${panel("border", borderPanelMarkup())}
       <p class="ho-sheet-page-error" role="alert" hidden></p>
       <footer><button type="button" data-cancel>取消</button><button type="submit">确定</button></footer>
     </form>
@@ -67,6 +70,7 @@ export function openCellFormatDialog(workspace: Workspace): void {
   const input = (name: string) => form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
   const feedback = form.querySelector<HTMLElement>(".ho-sheet-page-error")!;
   const changed = new Set<string>();
+  const borders = setupBorderPanel(form, sheet, ranges[0], workspace.borderStroke());
   const code = input("numFmt");
   code.value = style.numFmt ?? "General";
   const preset = select("preset");
@@ -106,7 +110,7 @@ export function openCellFormatDialog(workspace: Workspace): void {
       tabs[next].focus();
     });
   }
-  showTab("number");
+  showTab(initialTab);
   const refreshPreview = () => {
     form.querySelector<HTMLElement>("[data-custom-format]")!.hidden = preset.value !== "custom";
     form.querySelector("output")!.textContent = formatCellValue(cell?.value ?? cell?.text ?? 1234.56, code.value);
@@ -161,7 +165,7 @@ export function openCellFormatDialog(workspace: Workspace): void {
     }
     if (Object.keys(font).length) patch.font = font;
     dialog.close();
-    if (Object.keys(patch).length) workspace.applyCellStyle(patch);
+    workspace.applyBorderFormat(patch, borders);
   });
   form.querySelector("[data-cancel]")!.addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => {
@@ -170,7 +174,8 @@ export function openCellFormatDialog(workspace: Workspace): void {
   }, { once: true });
   document.body.append(dialog);
   dialog.showModal();
-  preset.focus();
+  if (initialTab === "border") select("borderLine").focus();
+  else preset.focus();
 }
 
 function panel(id: string, controls: string): string {

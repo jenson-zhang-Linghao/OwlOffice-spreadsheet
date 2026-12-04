@@ -49,7 +49,7 @@ export class SheetPicker {
     const book = this.workbook();
     const query = this.search.value.trim().toLowerCase();
     const items = book.sheets.flatMap((sheet, index) => {
-      if (!sheet.name.toLowerCase().includes(query)) return [];
+      if (sheet.visibility !== "visible" || !sheet.name.toLowerCase().includes(query)) return [];
       const item = document.createElement("button");
       item.type = "button";
       item.dataset.sheetIndex = String(index);

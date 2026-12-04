@@ -1,4 +1,4 @@
-import { cloneCell, type Cell } from "../model/Cell";
+import { cellDisplay, cloneCell, type Cell } from "../model/Cell";
 import { CellRange } from "../model/CellRange";
 import type { Sheet } from "../model/Sheet";
 
@@ -25,6 +25,10 @@ export class Clipboard {
       for (let ci = box.sci; ci <= box.eci; ci += 1) {
         const selected = ranges.some((item) => item.includes(ri, ci));
         const cell = selected ? cloneCell(sheet.getCell(ri, ci)) : undefined;
+        if (cell && sheet.isCellContentHidden(ri, ci)) {
+          row.push({ text: cellDisplay(cell, sheet.getCellStyle(ri, ci)) });
+          continue;
+        }
         const anchor = cell && sheet.spills.childAnchor(ri, ci);
         if (cell && anchor) {
           cell.text = String(cell.value ?? "");

@@ -10,6 +10,7 @@ export class WorkbookWriter {
   write(book: Workbook): WorkbookJson {
     const sheets = book.sheets.map((sheet) => this.writeSheet(sheet));
     if (sheets.length && Object.keys(book.protection).length) sheets[0].workbookProtection = { ...book.protection };
+    if (sheets.length && Object.keys(book.fileSharing).length) sheets[0].fileSharing = { ...book.fileSharing };
     if (sheets.length && book.definedNames.length) sheets[0].definedNames = book.definedNames;
     return sheets;
   }
@@ -17,6 +18,8 @@ export class WorkbookWriter {
   writeSheet(sheet: Sheet, includeRows = true): SheetJson {
     return {
       name: sheet.name,
+      visibility: sheet.visibility === "visible" ? undefined : sheet.visibility,
+      sheetProtection: Object.keys(sheet.protection).length ? { ...sheet.protection } : undefined,
       table: sheet.table,
       filters: sheet.filters,
       styles: sheet.styles.map((style) => cloneStyle(style)),

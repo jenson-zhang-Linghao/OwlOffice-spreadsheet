@@ -6,7 +6,10 @@ export class History {
   onPersist?: () => void;
   onStackChange?: () => void;
 
+  constructor(private readonly canEdit: () => boolean = () => true) {}
+
   do(command: EditCommand): void {
+    if (!this.canEdit()) return;
     command.do();
     this.undoStack.push(command);
     this.redoStack = [];
@@ -43,10 +46,10 @@ export class History {
   }
 
   canUndo(): boolean {
-    return this.undoStack.length > 0 && this.undoStack.at(-1)?.canReplay?.() !== false;
+    return this.canEdit() && this.undoStack.length > 0 && this.undoStack.at(-1)?.canReplay?.() !== false;
   }
 
   canRedo(): boolean {
-    return this.redoStack.length > 0 && this.redoStack.at(-1)?.canReplay?.() !== false;
+    return this.canEdit() && this.redoStack.length > 0 && this.redoStack.at(-1)?.canReplay?.() !== false;
   }
 }

@@ -11,6 +11,7 @@ const showComments = ribbonOutline(bubble + '<path d="M7 8h10M7 12h7"/>');
 const statistics = ribbonOutline('<rect x="3.5" y="3.5" width="17" height="17" rx="1.5"/><path d="M4 8h16M8 17v-3m4 3v-6m4 6v-4"/>');
 const note = ribbonOutline('<path d="M4 4.5h16v11l-5 5H4zM15 20.5v-5h5M7.5 9h9m-9 3.5h7"/>');
 const protect = ribbonOutline('<path d="M13 19H4V4h16v6M4 8h16M4 13h8m-3-5v11m7-3v-2a2.5 2.5 0 0 1 5 0v2"/><rect x="14.5" y="16" width="8" height="6" rx="1"/>');
+const lock = ribbonOutline('<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/>');
 
 export function reviewRibbonMarkup(): string {
   return overflowRibbonMarkup("review", `
@@ -39,7 +40,8 @@ export function reviewRibbonMarkup(): string {
         </div>
       </div>
     `)}
-    ${group("保护", command("protect-book", "保护工作簿", protect))}
+    ${group("保护", command("protect-sheet", "保护工作表", protect) + command("protect-book", "保护工作簿", protect)
+      + command("read-only", "只读模式", lock) + command("recommend-read-only", "建议只读打开", lock))}
   `);
 }
 
@@ -51,6 +53,22 @@ export function syncReviewRibbon(
   const panel = host.querySelector(".ho-sheet-ribbon-review.is-on");
   if (!panel) return;
   const button = (command: string) => panel.querySelector<HTMLButtonElement>(`[data-act="review-${command}"]`)!;
+  const readOnly = button("read-only");
+  readOnly.classList.toggle("is-on", state.readOnly);
+  readOnly.setAttribute("aria-pressed", String(state.readOnly));
+  readOnly.disabled = state.writeReserved;
+  readOnly.title = state.writeReserved ? "此文件设置了修改密码，请在 Excel 中进行编辑" : state.readOnly ? "退出只读模式" : "进入只读模式";
+  const recommendation = button("recommend-read-only");
+  recommendation.classList.toggle("is-on", state.readOnlyRecommended);
+  recommendation.setAttribute("aria-pressed", String(state.readOnlyRecommended));
+  recommendation.title = "保存后建议以只读方式打开此工作簿";
+  const sheet = button("protect-sheet");
+  sheet.classList.toggle("is-on", state.sheetProtected);
+  sheet.setAttribute("aria-pressed", String(state.sheetProtected));
+  const sheetLabel = state.sheetProtected ? "取消保护工作表" : "保护工作表";
+  sheet.querySelector("span")!.textContent = sheetLabel;
+  sheet.disabled = state.templateLocked || state.sheetPasswordRequired;
+  sheet.title = state.sheetPasswordRequired ? "请在 Excel 中输入密码取消工作表保护" : sheetLabel;
   const protection = button("protect-book");
   protection.classList.toggle("is-on", state.structureProtected);
   protection.setAttribute("aria-pressed", String(state.structureProtected));

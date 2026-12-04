@@ -15,6 +15,12 @@ export function readHomeStyles(worksheet: ExcelJS.Worksheet, sheet: Sheet): void
   const tables = worksheet.getTables() as unknown as { model: ExcelTableModel }[];
   const rules = conditionalFormattings.flatMap(({ ref, rules }) => rules.flatMap<ConditionalRule & { priority: number }>((rule) => {
     if (!parseHomeRange(ref)) return [];
+    if (rule.type === "colorScale") {
+      const stops = rule.cfvo?.map(({ type, value }, i) => ({
+        type, value, color: excelColorToCss(rule.color?.[i], "#ffffff"),
+      }));
+      return readConditionalRules([{ ref, kind: "colorScale", stops }]).map((entry) => ({ ...entry, priority: rule.priority }));
+    }
     const style = rule.style;
     const color = style?.font?.color ? excelColorToCss(style.font.color, "#992037") : undefined;
     const fill = style?.fill?.type === "pattern" && style.fill.fgColor ? excelColorToCss(style.fill.fgColor, "#fce0e4") : undefined;
@@ -60,9 +66,11 @@ export function readHomeStyles(worksheet: ExcelJS.Worksheet, sheet: Sheet): void
 export function writeHomeStyles(worksheet: ExcelJS.Worksheet, sheet: Sheet, tableNames: Set<string>): Set<string> {
   for (const [index, rule] of sheet.conditionalRules.entries()) {
     const range = CellRange.valueOf(rule.ref);
+    const native = writeRule(rule, range, index + 1);
+    if (!native) continue;
     worksheet.addConditionalFormatting({
       ref: rule.ref,
-      rules: [writeRule(rule, range, index + 1)],
+      rules: [native],
     });
   }
   const tableFilters = new Set<string>();
@@ -98,7 +106,15 @@ export function writeHomeStyles(worksheet: ExcelJS.Worksheet, sheet: Sheet, tabl
   return tableFilters;
 }
 
-function writeRule(rule: ConditionalRule, range: CellRange, priority: number): ExcelJS.ConditionalFormattingRule {
+function writeRule(rule: ConditionalRule, range: CellRange, priority: number): ExcelJS.ConditionalFormattingRule | undefined {
+  if (rule.kind === "colorScale") {
+    if (!rule.stops) return undefined;
+    return {
+      type: "colorScale", priority,
+      cfvo: rule.stops.map(({ type, value }) => ({ type, value })),
+      color: rule.stops.map(({ color }) => ({ argb: cssToArgb(color) })),
+    };
+  }
   const style: Partial<ExcelJS.Style> = {
     font: { color: { argb: cssToArgb(rule.color ?? "#992037") } },
     fill: { type: "pattern", pattern: "solid", fgColor: { argb: cssToArgb(rule.fill ?? "#fce0e4") } },

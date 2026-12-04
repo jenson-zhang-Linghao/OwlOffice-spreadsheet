@@ -29,8 +29,8 @@ export class PasteCommand implements EditCommand {
         const ri = this.originRi + r;
         const ci = this.originCi + c;
         const incoming = row[c];
-        if (incoming && incoming.style === undefined && incoming.value === undefined && incoming.text) {
-          const parsed = parseTypedInput(incoming.text, sheet.getCellStyle(ri, ci).numFmt);
+        if (sheet.protected || (incoming && incoming.style === undefined && incoming.value === undefined && incoming.text)) {
+          const parsed = parseTypedInput(incoming?.text ?? "", sheet.getCellStyle(ri, ci).numFmt);
           writeParsedInput(sheet, ri, ci, parsed);
         } else {
           const next = cloneCell(incoming) ?? {};

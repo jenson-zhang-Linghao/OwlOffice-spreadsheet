@@ -1,46 +1,30 @@
-import type { BorderStyle } from "../model/CellStyle";
+import { borderLine } from "../model/BorderLines";
+import type { BorderSide, BorderStyle } from "../model/CellStyle";
 import type { Draw } from "./Draw";
 
-/** 边画在格子交界上，共用边才能接上。 */
 export function paintCellBorders(
-  draw: Draw,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  border: BorderStyle | undefined,
+  draw: Draw, x: number, y: number, width: number, height: number, border: BorderStyle | undefined,
 ): void {
-  if (!border) {
-    return;
-  }
-  const top = y;
-  const bottom = y + height;
-  const left = x;
+  if (!border) return;
   const right = x + width;
-  if (border.top) {
-    const weight = borderWidth(border.top[0]);
-    draw.fillRect(left, top, right - left + weight, weight, border.top[1]);
-  }
-  if (border.right) {
-    const weight = borderWidth(border.right[0]);
-    draw.fillRect(right, top, weight, bottom - top + weight, border.right[1]);
-  }
-  if (border.bottom) {
-    const weight = borderWidth(border.bottom[0]);
-    draw.fillRect(left, bottom, right - left + weight, weight, border.bottom[1]);
-  }
-  if (border.left) {
-    const weight = borderWidth(border.left[0]);
-    draw.fillRect(left, top, weight, bottom - top + weight, border.left[1]);
-  }
+  const bottom = y + height;
+  if (border.top) stroke(draw, border.top, x, y, right, y);
+  if (border.right) stroke(draw, border.right, right, y, right, bottom);
+  if (border.bottom) stroke(draw, border.bottom, x, bottom, right, bottom);
+  if (border.left) stroke(draw, border.left, x, y, x, bottom);
+  if (border.diagonal?.down) stroke(draw, border.diagonal.stroke, x, y, right, bottom);
+  if (border.diagonal?.up) stroke(draw, border.diagonal.stroke, x, bottom, right, y);
 }
 
-function borderWidth(style: string): number {
-  if (style === "medium") {
-    return 2;
+function stroke(draw: Draw, [style, color]: BorderSide, x1: number, y1: number, x2: number, y2: number): void {
+  const { width, dash } = borderLine(style);
+  if (style === "double") {
+    const length = Math.hypot(x2 - x1, y2 - y1) || 1;
+    const nx = (y2 - y1) / length;
+    const ny = (x1 - x2) / length;
+    draw.line(x1 - nx, y1 - ny, x2 - nx, y2 - ny, color, width);
+    draw.line(x1 + nx, y1 + ny, x2 + nx, y2 + ny, color, width);
+  } else {
+    draw.line(x1, y1, x2, y2, color, width, dash);
   }
-  if (style === "thick") {
-    return 3;
-  }
-  return 1;
 }

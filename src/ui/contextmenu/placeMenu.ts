@@ -27,8 +27,8 @@ export function placeContextMenu(el: HTMLElement, x: number, y: number): void {
   el.style.top = `${Math.round(top)}px`;
 }
 
-export function placeSubmenu(panel: HTMLElement, menu: HTMLElement): void {
-  const trigger = panel.previousElementSibling!.getBoundingClientRect();
+export function placeSubmenu(panel: HTMLElement, menu: HTMLElement, anchor = panel.previousElementSibling!): void {
+  const trigger = anchor.getBoundingClientRect();
   const root = menu.getBoundingClientRect();
   const { width, height } = panel.getBoundingClientRect();
   const right = root.right - 1;

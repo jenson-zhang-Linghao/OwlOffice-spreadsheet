@@ -6,7 +6,7 @@ import { readPageLayout } from "../../model/PageLayout";
 import { Sheet } from "../../model/Sheet";
 import { readSheetCharts } from "../../model/SheetChart";
 import type { SheetJson } from "../../model/SheetJson";
-import { readWorkbookProtection } from "../../model/WorkbookProtection";
+import { readFileSharing, readSheetProtection, readWorkbookProtection } from "../../model/WorkbookProtection";
 import { Workbook } from "../../model/Workbook";
 import { expr2xy } from "../../shared/alphabet";
 import { normalizeSheetZoom } from "../../shared/sheetZoom";
@@ -24,14 +24,17 @@ export class WorkbookReader {
       return book;
     }
     book.protection = readWorkbookProtection(list[0].workbookProtection);
+    book.fileSharing = readFileSharing(list[0].fileSharing);
     book.definedNames = list[0].definedNames ?? [];
     book.sheets = list.map((item) => this.readSheet(item));
-    book.activeIndex = 0;
+    book.ensureVisibleActiveSheet();
     return book;
   }
 
   readSheet(json: SheetJson, prepareFilter = true): Sheet {
     const sheet = new Sheet(json.name || "Sheet1");
+    if (json.visibility === "hidden" || json.visibility === "veryHidden") sheet.visibility = json.visibility;
+    sheet.protection = readSheetProtection(json.sheetProtection);
     sheet.table = json.table;
     sheet.filters = json.filters;
     sheet.styles = (json.styles ?? []).map((style) => cloneStyle(style as CellStyle));

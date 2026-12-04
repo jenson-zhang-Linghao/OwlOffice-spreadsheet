@@ -111,7 +111,7 @@ export class InputController {
     }
     if (key === "Escape") {
       event.preventDefault();
-      if (!ws.cancelResize()) ws.clearClipboard();
+      if (!ws.clearBorderTool() && !ws.cancelResize()) ws.clearClipboard();
       return;
     }
     if (this.handleNavigation(event, meta, key)) {
@@ -230,11 +230,13 @@ export class InputController {
     }
     if (lower === "x") {
       event.preventDefault();
+      if (ws.isReadOnly()) return true;
       void copyText(ws.cut());
       return true;
     }
     if (lower === "v") {
       event.preventDefault();
+      if (ws.isReadOnly()) return true;
       const sheet = ws.sheet();
       const { ri, ci } = ws.selection;
       void pasteText().then((text) => {

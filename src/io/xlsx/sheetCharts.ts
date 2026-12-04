@@ -5,7 +5,7 @@ import type { Sheet } from "../../model/Sheet";
 import { parseChartRange, readSheetCharts, type SheetChart } from "../../model/SheetChart";
 import type { ImageRect } from "../../model/SheetImage";
 import type { Workbook } from "../../model/Workbook";
-import { readWorkbookProtection } from "../../model/WorkbookProtection";
+import { readFileSharing, readSheetProtection, readWorkbookProtection } from "../../model/WorkbookProtection";
 import { readPageLayout } from "../../model/PageLayout";
 import { CHART, CHART_META, DRAWING, DRAWING_SHEET, PACKAGE_REL, REL, chartXml, child, decodeChartXml, parseXml, xmlEscape, type XmlNode } from "./chartXml";
 import { applyExcelNotes, readExcelNotes, type ExcelNote } from "./cellNote";
@@ -26,14 +26,16 @@ const SPREADSHEET = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
 export async function writeXlsxSheetParts(bytes: ArrayBuffer, book: Workbook): Promise<ArrayBuffer> {
   const names = book.sheets.map((sheet, index) => printNamesXml(sheet.name, sheet.pageLayout, index)).join("") + definedNamesXml(book);
-  const protectionAttrs = Object.entries(readWorkbookProtection(book.protection))
-    .map(([name, value]) => ` ${name}="${xmlEscape(value)}"`).join("");
+  const workbookProtection = metadataElement("workbookProtection", readWorkbookProtection(book.protection));
+  const fileSharing = metadataElement("fileSharing", readFileSharing(book.fileSharing));
+  const sheetProtections = book.sheets.map((sheet) => metadataElement("sheetProtection", readSheetProtection(sheet.protection)));
   const comments = book.sheets.map(sheetComments);
   const manualRows = book.sheets.map(manualHiddenOverlap);
   const filterColumns = book.sheets.map((sheet) => excelValueFilterColumns(sheet.captureFilter()));
   const linkExtras = book.sheets.map(nativeLinkExtras);
   const dynamicArrays = book.sheets.some((sheet) => sheet.spills.active);
-  if (!names && !protectionAttrs && !manualRows.some((rows) => rows.length) && !filterColumns.some(Boolean) && !comments.some((entries) => entries.length) && !book.sheets.some((sheet) =>
+  if (!names && !workbookProtection && !fileSharing && !sheetProtections.some(Boolean)
+    && !manualRows.some((rows) => rows.length) && !filterColumns.some(Boolean) && !comments.some((entries) => entries.length) && !book.sheets.some((sheet) =>
     sheet.charts.length || sheet.showFormulas || sheet.dataValidations.length || sheet.pageLayout.rowBreaks.length || sheet.pageLayout.columnBreaks.length)
     && !linkExtras.some((links) => links.size) && !dynamicArrays) return bytes;
   const zip = await JSZip.loadAsync(bytes);
@@ -46,10 +48,13 @@ export async function writeXlsxSheetParts(bytes: ArrayBuffer, book: Workbook): P
         ? workbook.replace("<definedNames/>", `<definedNames>${names}</definedNames>`)
         : workbook.replace("</sheets>", `</sheets><definedNames>${names}</definedNames>`);
   }
-  if (protectionAttrs) {
-    workbook = workbook.replace(/<(?:bookViews|sheets)(?=[\s/>])/, (next) => `<workbookProtection${protectionAttrs}/>${next}`);
+  if (fileSharing) {
+    workbook = workbook.replace(/<(?:workbookPr|bookViews|sheets)(?=[\s/>])/, (next) => fileSharing + next);
   }
-  if (names || protectionAttrs) zip.file("xl/workbook.xml", workbook);
+  if (workbookProtection) {
+    workbook = workbook.replace(/<(?:bookViews|sheets)(?=[\s/>])/, (next) => workbookProtection + next);
+  }
+  if (names || workbookProtection || fileSharing) zip.file("xl/workbook.xml", workbook);
   const overrides: string[] = [];
   const people = new Map<string, CommentAuthor>();
   let chartNumber = 0;
@@ -68,8 +73,10 @@ export async function writeXlsxSheetParts(bytes: ArrayBuffer, book: Workbook): P
     const layout = sheet.pageLayout;
     const breaks = pageBreaksXml(layout.rowBreaks, "row") + pageBreaksXml(layout.columnBreaks, "col");
     const validations = nativeValidationsXml(sheet.dataValidations);
-    if (breaks || sheet.showFormulas || filterColumns[index] || manualRows[index].length || validations || linkExtras[index].size || sheet.spills.active) {
+    const protection = sheetProtections[index];
+    if (protection || breaks || sheet.showFormulas || filterColumns[index] || manualRows[index].length || validations || linkExtras[index].size || sheet.spills.active) {
       let xml = await text(zip, worksheet);
+      if (protection) xml = xml.replace(/<sheetData\s*\/>|<\/sheetData>/, (tag) => tag + protection);
       if (sheet.spills.active) xml = markArrayAnchors(xml, sheet);
       if (sheet.showFormulas) xml = xml.replace(/<sheetView(?=[\s/>])/, '<sheetView showFormulas="1"');
       if (validations || linkExtras[index].size) {
@@ -181,6 +188,12 @@ export async function openXlsxArchive(bytes: ArrayBuffer): Promise<{
     readSheetParts: async (book) => {
       const workbookModel = parseXml(workbook);
       book.protection = readWorkbookProtection(child(workbookModel, "workbookProtection")?.attrs);
+      book.fileSharing = readFileSharing(child(workbookModel, "fileSharing")?.attrs);
+      const view = child(child(workbookModel, "bookViews"), "workbookView");
+      const tab = Number(view?.attrs.activeTab ?? 0);
+      const name = child(workbookModel, "sheets")?.children[tab]?.attrs.name;
+      const active = book.sheets.findIndex((sheet) => sheet.name === name);
+      if (active >= 0) book.activeIndex = active;
       book.definedNames = readDefinedNames(workbookModel);
       const areas = readPrintAreaNames(workbook);
       const annotations = await readAnnotationThreads(zip, worksheets, notes);
@@ -189,6 +202,7 @@ export async function openXlsxArchive(bytes: ArrayBuffer): Promise<{
         if (!part) continue;
         const options = sheetOptions.get(part);
         if (!options) continue;
+        sheet.protection = options.protection;
         sheet.dataValidations = options.validations;
         applyNativeLinks(sheet, options.links);
         applyExcelNotes(sheet, notes.get(part) ?? []);
@@ -225,7 +239,9 @@ export async function openXlsxArchive(bytes: ArrayBuffer): Promise<{
 }
 
 function readWorksheetOptions(xml: string) {
+  const protection = /<(?:[\w.-]+:)?sheetProtection\b[^>]*>/.exec(xml)?.[0];
   return {
+    protection: readSheetProtection(protection ? parseXml(protection.replace(/\/?\s*>$/, "/>"))?.attrs : undefined),
     validations: readNativeValidations(xml),
     links: readNativeLinks(xml),
     filters: readExcelValueFilters(xml),
@@ -234,6 +250,11 @@ function readWorksheetOptions(xml: string) {
     rowBreaks: readPageBreaks(xml, "row"),
     columnBreaks: readPageBreaks(xml, "col"),
   };
+}
+
+function metadataElement(name: string, attrs: Record<string, string>): string {
+  const values = Object.entries(attrs).map(([key, value]) => ` ${key}="${xmlEscape(value)}"`).join("");
+  return values ? `<${name}${values}/>` : "";
 }
 
 async function readAnnotationThreads(zip: JSZip, parts: ReadonlyMap<string, string>, notes: ReadonlyMap<string, ExcelNote[]>):

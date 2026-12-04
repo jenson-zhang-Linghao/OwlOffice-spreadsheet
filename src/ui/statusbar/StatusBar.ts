@@ -1,3 +1,4 @@
+import { BORDER_TOOLS } from "../../model/BorderLines";
 import { xy2expr } from "../../shared/alphabet";
 import { MAX_SHEET_ZOOM, MIN_SHEET_ZOOM } from "../../shared/sheetZoom";
 import { placeContextMenu } from "../contextmenu/placeMenu";
@@ -80,8 +81,8 @@ export class StatusBar {
     });
     for (const button of this.metrics) button.addEventListener("click", () => void this.copyValue(button));
     this.zoomSlider.addEventListener("input", () => workspace.setSheetZoom(this.zoomSlider.valueAsNumber));
-    this.zoomOut.addEventListener("click", () => workspace.setSheetZoom(workspace.sheet().viewZoom - 10));
-    this.zoomIn.addEventListener("click", () => workspace.setSheetZoom(workspace.sheet().viewZoom + 10));
+    this.zoomOut.addEventListener("click", () => workspace.setSheetZoom(workspace.sheetZoom() - 10));
+    this.zoomIn.addEventListener("click", () => workspace.setSheetZoom(workspace.sheetZoom() + 10));
     this.zoomLevel.addEventListener("click", () => openZoomDialog(workspace));
     this.sync();
   }
@@ -94,7 +95,7 @@ export class StatusBar {
   sync(): void {
     const ws = this.workspace;
     const sheet = ws.sheet();
-    const zoom = sheet.viewZoom;
+    const zoom = ws.sheetZoom();
     this.zoomSlider.value = String(zoom);
     this.zoomSlider.setAttribute("aria-valuetext", `${zoom}%`);
     this.zoomLevel.textContent = `${zoom}%`;
@@ -103,17 +104,23 @@ export class StatusBar {
     this.zoomIn.disabled = zoom >= MAX_SHEET_ZOOM;
     const { ri, ci } = ws.selection;
     const fillLocked = ws.isFillLocked();
-    const locked = fillLocked && !ws.canEditCell();
-    const editable = (fillLocked || ws.editControlEnabled()) && sheet.hasEditable(ri, ci);
+    const readOnly = ws.isReadOnly();
+    const sheetLocked = sheet.isCellLocked(ri, ci);
+    const locked = sheetLocked || (fillLocked && !ws.canEditCell());
+    const editable = !readOnly && !locked && (fillLocked || ws.editControlEnabled()) && sheet.hasEditable(ri, ci);
     const control = editable ? sheet.getCellControl(ri, ci)?.kind : undefined;
-    this.modeEl.textContent = ws.formulaSession?.mode === "point" ? "输入"
+    this.modeEl.textContent = readOnly ? "只读"
+      : ws.borderTool ? BORDER_TOOLS[ws.borderTool] : ws.formulaSession?.mode === "point" ? "输入"
       : ws.editing || ws.formulaSession ? "编辑"
-        : locked ? "模版锁定"
+        : sheetLocked ? "工作表保护"
+          : locked ? "模版锁定"
           : control === "dropdown" ? "下拉"
             : control === "switch" ? "开关" : editable ? "可编辑" : "就绪";
-    this.modeEl.classList.toggle("is-locked", locked);
+    this.modeEl.classList.toggle("is-locked", readOnly || locked);
     this.modeEl.classList.toggle("is-editable", editable);
-    this.modeEl.title = locked ? "此格由模版锁定，不可修改" : "";
+    this.modeEl.title = readOnly ? "当前工作簿处于只读模式"
+      : ws.borderTool ? "按 Esc 退出边框工具"
+        : sheetLocked ? "此格由 Excel 工作表保护锁定" : locked ? "此格由模版锁定，不可修改" : "";
     const ranges = ws.selection.ranges();
     const first = ranges[0];
     const address = first.multiple() ? first.toString() : xy2expr(ci, ri);

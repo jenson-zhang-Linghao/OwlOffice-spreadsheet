@@ -7,6 +7,7 @@ import type { Workbook } from "../model/Workbook";
 import { spillRange, type SpillEntry } from "../model/FormulaSpills";
 import type { Ast } from "./Ast";
 import { resolveNamedReference } from "./definedNames";
+import { isSpillFunction } from "./dynamicArrays";
 import { arrayError, uniqueMatrix } from "./unique";
 import { FormulaError } from "./FormulaError";
 import {
@@ -81,6 +82,9 @@ export class Evaluator {
         return null;
       }
       if (textFormat) return text;
+      if ((cell?.formulaResult === "boolean" || cell?.formulaResult === "error") && cell.value !== undefined) {
+        return cachedFormulaValue(cell.value, cell.formulaResult);
+      }
       if (typeof cell?.value === "number" && Number.isFinite(cell.value)) {
         return cell.value;
       }
@@ -96,8 +100,8 @@ export class Evaluator {
     this.visiting.add(key);
     try {
       const ast = this.parseAst ? this.parseAst(text.slice(1)) : new Parser(new Lexer(text.slice(1)).tokenize()).parse();
-      const value = ast.kind === "call" && ast.name === "UNIQUE"
-        ? this.spillUnique(ri, ci, this.callUnique(ast.args)) : this.evaluate(ast);
+      const value = ast.kind === "call" && isSpillFunction(ast.name)
+        ? this.spillArray(ri, ci, this.arrayFunction(ast.name, ast.args)) : this.evaluate(ast);
       if (cell) storeFormulaValue(cell, value);
       this.cachePolicy?.computed.add(key);
       return value;
@@ -115,7 +119,7 @@ export class Evaluator {
     if (ast.kind === "range") {
       return this.rangeValues(ast.start, ast.end, ast.sheet);
     }
-    if (ast.kind === "name" || ast.kind === "spill" || (ast.kind === "call" && ast.name === "UNIQUE")) {
+    if (ast.kind === "name" || ast.kind === "spill" || (ast.kind === "call" && isSpillFunction(ast.name))) {
       return this.argMatrix(ast).flat();
     }
     return [this.visit(ast)];
@@ -195,7 +199,7 @@ export class Evaluator {
   }
 
   private call(name: string, args: Ast[]): FormulaValue {
-    if (name === "UNIQUE") return this.callUnique(args)[0][0];
+    if (isSpillFunction(name)) return this.arrayFunction(name, args)[0][0];
     if (name === "IF") return this.callIf(args);
     if (name === "IFS") return this.callIfs(args);
     if (name === "IFERROR") return this.callIfError(args);
@@ -317,7 +321,7 @@ export class Evaluator {
     }
     if (ast.kind === "name") return this.withName(ast, (value) => this.argMatrix(value), (code) => [[errorValue(code)]]);
     if (ast.kind === "spill") return this.spillMatrix(ast.value, ast.sheet);
-    if (ast.kind === "call" && ast.name === "UNIQUE") return this.callUnique(ast.args);
+    if (ast.kind === "call" && isSpillFunction(ast.name)) return this.arrayFunction(ast.name, ast.args);
     return [[this.visit(ast)]];
   }
 
@@ -343,7 +347,30 @@ export class Evaluator {
     return uniqueMatrix(this.argMatrix(args[0]), byColumn, exactlyOnce);
   }
 
-  private spillUnique(ri: number, ci: number, values: FormulaValue[][]): FormulaValue {
+  private arrayFunction(name: string, args: Ast[]): FormulaValue[][] {
+    if (name === "UNIQUE") return this.callUnique(args);
+    if (!args[0] || args[0].kind === "missing" || args.length > 4) return [[errorValue("#VALUE!")]];
+    const params = [0, 1, 2, 3].map((index) => {
+      const arg = args[index];
+      return arg && arg.kind !== "missing" ? this.scalar(arg) : 1;
+    });
+    const failure = params.find(isErrorValue);
+    if (failure) return [[failure]];
+    const numbers = params.map(asNumber);
+    if (numbers.some((number) => number === null)) return [[errorValue("#VALUE!")]];
+    const [rowCount, columnCount, start, step] = numbers as number[];
+    const rows = Math.trunc(rowCount);
+    const cols = Math.trunc(columnCount);
+    if (rows < 1 || cols < 1) return [[errorValue("#VALUE!")]];
+    if (rows > 1048576 || cols > 16384) return [[errorValue("#SPILL!")]];
+    if (rows * cols > 1048576) return [[errorValue("#NUM!")]];
+    return Array.from({ length: rows }, (_, ri) => Array.from({ length: cols }, (_, ci) => {
+      const value = start + (ri * cols + ci) * step;
+      return Number.isFinite(value) ? value : errorValue("#NUM!");
+    }));
+  }
+
+  private spillArray(ri: number, ci: number, values: FormulaValue[][]): FormulaValue {
     const entry: SpillEntry = { ri, ci, cells: [] };
     const sheet = this.sheet;
     if (arrayError(values)) {

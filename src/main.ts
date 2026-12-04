@@ -32,7 +32,7 @@ app.className = "ho-sheet-app";
 app.innerHTML = `
   <div id="ribbon"></div>
   <div id="formulabar"></div>
-  <input id="file-xlsx" type="file" accept=".xlsx,.csv" hidden />
+  <input id="file-xlsx" type="file" accept=".xlsx,.xls,.csv" hidden />
   <div class="ho-sheet-body">
     <div id="workspace"></div>
     <aside id="comments-pane" hidden></aside>
@@ -105,6 +105,9 @@ const ribbon = new Ribbon(ribbonHost, {
       case "note-show": workspace.toggleCurrentNote(); break;
       case "notes-all": workspace.toggleAllNotes(); break;
       case "protect-book": protectWorkbookStructure(workspace); break;
+      case "protect-sheet": workspace.toggleSheetProtection(); break;
+      case "read-only": workspace.setReadOnly(!workspace.isReadOnly()); break;
+      case "recommend-read-only": workspace.toggleReadOnlyRecommendation(); break;
     }
   },
   viewCommand: (command) => {
@@ -125,6 +128,10 @@ const ribbon = new Ribbon(ribbonHost, {
   deleteChart: () => workspace.deleteSelectedChart(),
   applyFormat: (action) => workspace.applyFormat(action),
   applyBorder: (mode) => workspace.applyBorder(mode),
+  setBorderLine: (line) => workspace.setBorderLine(line),
+  setBorderColor: (color) => workspace.setBorderColor(color),
+  setBorderTool: (tool) => workspace.setBorderTool(tool),
+  openMoreBorders: () => workspace.openCellFormat("border"),
   undo: () => {
     workspace.history.undo();
     workspace.emitUi();
@@ -188,8 +195,8 @@ workbookInput.addEventListener("change", async () => {
   const file = workbookInput.files?.[0];
   workbookInput.value = "";
   if (!file) return;
-  if (!/\.(xlsx|csv)$/i.test(file.name)) {
-    window.alert("请选择 .xlsx 或 .csv 文件。");
+  if (!/\.(xlsx|xls|csv)$/i.test(file.name)) {
+    window.alert("请选择 .xlsx、.xls 或 .csv 文件。");
     return;
   }
   const request = ++openRequest;
@@ -197,6 +204,9 @@ workbookInput.addEventListener("change", async () => {
   statusBar.setSaveStatus(/\.csv$/i.test(file.name) ? "正在打开 CSV…" : "正在打开 Excel…");
   try {
     await workspace.loadFile(file);
+    if (request === openRequest && workspace.workbook.importWarnings.length) {
+      window.alert(`已打开旧版 Excel 工作簿。以下内容在查看或保存为 .xlsx 时可能有变化：\n\n${workspace.workbook.importWarnings.join("\n")}`);
+    }
   } catch (error) {
     if (request === openRequest && !(error instanceof DOMException && error.name === "AbortError")) {
       window.alert(error instanceof Error ? error.message : "打开工作簿失败。");
@@ -280,9 +290,10 @@ function askDropdownOptions(current: string[], apply: (options: string[]) => voi
 }
 
 async function saveWorkbook(): Promise<void> {
+  if (workspace.isReadOnly()) return;
   formulaBar.commitIfEditing();
   workspace.commitEdit("none");
-  const name = workspace.caption.replace(/\.(xlsx|csv)$/i, "") + ".xlsx";
+  const name = workspace.caption.replace(/\.(xlsx|xls|csv)$/i, "") + ".xlsx";
   const request = ++saveRequest;
   statusBar.setSaveStatus("正在生成 Excel…");
   try {

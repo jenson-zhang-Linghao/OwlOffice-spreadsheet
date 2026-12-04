@@ -85,6 +85,8 @@ export class ChartLayer {
     const zoomChanged = this.zoom !== zoom;
     this.zoom = zoom;
     this.element.classList.toggle("is-formula-editing", formulaEditing);
+    const editable = this.canEdit();
+    this.element.classList.toggle("is-editable", editable);
     const visibleIds = new Set(sheet.charts.map((chart) => chart.id));
     for (const [id, card] of this.cards) {
       if (visibleIds.has(id)) continue;
@@ -105,13 +107,17 @@ export class ChartLayer {
         card.frame.setAttribute("aria-label", chart.title || CHART_TYPES.find((entry) => entry.id === chart.kind)!.label);
       }
       if (changed || wasResized || zoomChanged) this.repaint(card, chart, bounds, zoomChanged);
-      for (const button of card.frame.querySelectorAll<HTMLButtonElement>("button")) button.disabled = !this.canEdit();
+      for (const button of card.frame.querySelectorAll<HTMLButtonElement>("button")) button.disabled = !editable;
     }
     this.markSelected();
   }
 
-  clear(): void {
+  cancelDrag(): void {
     this.drag = undefined;
+  }
+
+  clear(): void {
+    this.cancelDrag();
     this.selected = undefined;
     this.cards.clear();
     this.element.replaceChildren();

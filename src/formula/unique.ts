@@ -1,7 +1,5 @@
 import { errorValue, isErrorValue, type FormulaValue } from "./functions";
 
-export const isUniqueFormula = (text: string): boolean => /^=\s*\(*\s*(?:_xlfn\.(?:_xlws\.)?)?unique\s*\(/i.test(text);
-
 export function uniqueMatrix(input: FormulaValue[][], byColumn: boolean, exactlyOnce: boolean): FormulaValue[][] {
   const rows = byColumn ? transpose(input) : input;
   const counts = new Map<string, { row: FormulaValue[]; count: number }>();

@@ -6,7 +6,7 @@ import { scanFormulaRefs } from "../../formula/formulaRefs";
 import { compareFilterValue, type AutoFilterJson } from "../../model/AutoFilter";
 import { cellDisplay, cloneCell, isFormula, type Cell } from "../../model/Cell";
 import { CellRange } from "../../model/CellRange";
-import { CELL_STYLE_PRESETS, TABLE_STYLE_PRESETS, clearRulesInRanges, parseHomeRange, type ConditionalRule, type StyledTable } from "../../model/HomeStyles";
+import { CELL_STYLE_PRESETS, DEFAULT_COLOR_SCALE, TABLE_STYLE_PRESETS, clearRulesInRanges, parseHomeRange, type ConditionalRule, type StyledTable } from "../../model/HomeStyles";
 import { cellIsFormula } from "../../model/InputParse";
 import { isTextFormat } from "../../model/NumberFormat";
 import type { Sheet } from "../../model/Sheet";
@@ -170,7 +170,7 @@ export class HomeCommands {
         ws.insertFunction(name);
         return;
       }
-      if (!this.canEdit(range)) return;
+      if (!ws.canEditCell()) return;
       ws.rememberFunction(name);
       const formula = formulaStub(name, guess);
       const start = formula.indexOf("(") + 1;
@@ -212,7 +212,7 @@ export class HomeCommands {
 
   private condition(kind: string): void {
     const ws = this.workspace;
-    if (!ws.canEditSelection()) {
+    if (ws.sheet().protected || !ws.canEditSelection()) {
       ws.onLockedEdit?.();
       return;
     }
@@ -225,6 +225,10 @@ export class HomeCommands {
       next = [];
     } else if (kind === "clear-selection") {
       next = clearRulesInRanges(previous, ranges);
+    } else if (kind === "color-scale") {
+      next = [...ranges.map((range): ConditionalRule => ({
+        kind: "colorScale", ref: range.toString(), stops: DEFAULT_COLOR_SCALE,
+      })), ...previous];
     } else {
       let first: number | string | undefined;
       let second: number | undefined;
@@ -513,7 +517,7 @@ export class HomeCommands {
       return;
     }
     const workbook = ws.workbook;
-    if (workbook.sheets.length <= 1 || !window.confirm(`删除工作表“${ws.sheet().name}”？`)) return;
+    if (workbook.visibleSheetIndices().length <= 1 || !window.confirm(`删除工作表“${ws.sheet().name}”？`)) return;
     const index = workbook.activeIndex;
     const sheet = ws.sheet();
     this.change(() => {
@@ -529,7 +533,7 @@ export class HomeCommands {
   }
 
   private canEdit(range: CellRange): boolean {
-    if (this.workspace.canEditRange(range)) return true;
+    if (!this.workspace.sheet().protected && this.workspace.canEditRange(range)) return true;
     this.workspace.onLockedEdit?.();
     return false;
   }

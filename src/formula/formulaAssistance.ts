@@ -37,6 +37,7 @@ const signatures: Record<string, string> = {
   VLOOKUP: "查找值, 数据区域, 返回列号, [近似匹配]",
   XLOOKUP: "查找值, 查找区域, 返回区域, [找不到时的值], [匹配模式], [搜索模式]",
   UNIQUE: "数组, [按列比较], [仅出现一次]",
+  SEQUENCE: "行数, [列数], [起始值], [步长]",
   ROUND: "数值, 位数",
   ROUNDUP: "数值, 位数",
   ROUNDDOWN: "数值, 位数",

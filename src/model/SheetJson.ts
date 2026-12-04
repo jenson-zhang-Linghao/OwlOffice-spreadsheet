@@ -5,7 +5,8 @@ import type { PageLayout } from "./PageLayout";
 import type { SheetViewMode } from "./SheetView";
 import type { CellStyle } from "./CellStyle";
 import type { SheetChart } from "./SheetChart";
-import type { WorkbookProtection } from "./WorkbookProtection";
+import type { FileSharing, SheetProtection, WorkbookProtection } from "./WorkbookProtection";
+import type { SheetVisibility } from "./Sheet";
 import type { SheetImage } from "./SheetImage";
 import type { DataValidation, DefinedName } from "./WorkbookMetadata";
 
@@ -26,6 +27,9 @@ export interface SheetJson {
   viewMode?: SheetViewMode;
   showFormulas?: boolean;
   workbookProtection?: WorkbookProtection;
+  fileSharing?: FileSharing;
+  visibility?: SheetVisibility;
+  sheetProtection?: SheetProtection;
   definedNames?: DefinedName[];
   dataValidations?: DataValidation[];
   autofilter?: AutoFilterJson;

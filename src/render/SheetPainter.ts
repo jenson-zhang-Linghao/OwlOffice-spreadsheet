@@ -209,7 +209,7 @@ export class SheetPainter {
         const track = switchBox(width, height);
         draw.switchControl(x + track.x, y + track.y, track.width, track.height, isSwitchOn(cellEditText(cell, style)));
       } else {
-        const showFormula = sheet.showFormulas && cellIsFormula(cell, style);
+        const showFormula = sheet.showFormulas && cellIsFormula(cell, style) && !sheet.isCellContentHidden(ri, ci);
         const text = showFormula ? cell?.text : cellDisplay(cell, style);
         if (text) {
           const markReserve = cellMarkBadgeReserve(width, height, sheet.displayCellMark(ri, ci));

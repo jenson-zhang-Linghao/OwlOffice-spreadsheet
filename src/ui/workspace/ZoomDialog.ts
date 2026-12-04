@@ -6,6 +6,7 @@ const presets = [200, 100, 75, 50, 25];
 export function openZoomDialog(workspace: Workspace): void {
   const dialog = document.createElement("dialog");
   const sheet = workspace.sheet();
+  const zoom = workspace.sheetZoom();
   dialog.className = "ho-sheet-page-dialog ho-sheet-zoom-dialog";
   dialog.setAttribute("aria-label", "缩放");
   dialog.innerHTML = `
@@ -14,12 +15,12 @@ export function openZoomDialog(workspace: Workspace): void {
       <fieldset>
         <legend>缩放比例</legend>
         ${presets.map((percent) => `
-          <label><input type="radio" name="mode" value="${percent}"${percent === sheet.viewZoom ? " checked" : ""}> ${percent}%</label>
+          <label><input type="radio" name="mode" value="${percent}"${percent === zoom ? " checked" : ""}> ${percent}%</label>
         `).join("")}
         <label><input type="radio" name="mode" value="selection"> 缩放到所选比例</label>
         <div class="ho-sheet-zoom-custom">
-          <label><input type="radio" name="mode" value="custom"${presets.includes(sheet.viewZoom) ? "" : " checked"}> 自定义</label>
-          <input type="number" name="percent" min="${MIN_SHEET_ZOOM}" max="${MAX_SHEET_ZOOM}" step="1" value="${sheet.viewZoom}" aria-label="自定义缩放比例"> %
+          <label><input type="radio" name="mode" value="custom"${presets.includes(zoom) ? "" : " checked"}> 自定义</label>
+          <input type="number" name="percent" min="${MIN_SHEET_ZOOM}" max="${MAX_SHEET_ZOOM}" step="1" value="${zoom}" aria-label="自定义缩放比例"> %
         </div>
       </fieldset>
       <p class="ho-sheet-page-error" role="status"></p>

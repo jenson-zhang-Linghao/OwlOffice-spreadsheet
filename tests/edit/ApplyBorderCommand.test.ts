@@ -16,6 +16,48 @@ function host(sheet: Sheet): EditHost {
 }
 
 describe("ApplyBorderCommand", () => {
+  it("applies the latest line to a shared edge and restores both sides on undo", () => {
+    const sheet = new Sheet("s");
+    const h = host(sheet);
+    new ApplyBorderCommand(h, CellRange.valueOf("A1"), "thickBottom", "#111111").do();
+    const next = new ApplyBorderCommand(h, CellRange.valueOf("A2"), "top", "#f20000", "dashed");
+    next.do();
+    expect(visibleBorder(sheet, 0, 0)?.bottom).toEqual(["dashed", "#f20000"]);
+    expect(visibleBorder(sheet, 1, 0)?.top).toEqual(["dashed", "#f20000"]);
+    next.undo();
+    expect(visibleBorder(sheet, 0, 0)?.bottom).toEqual(["thick", "#111111"]);
+    expect(sheet.rows.getCell(1, 0)).toBeUndefined();
+  });
+
+  it("combines a thin top and a double bottom without changing the left edge", () => {
+    const sheet = new Sheet("s");
+    const h = host(sheet);
+    const range = CellRange.valueOf("A1:B2");
+    new ApplyBorderCommand(h, range, "left", "#222222").do();
+    new ApplyBorderCommand(h, range, "topDoubleBottom", "#008000", "dotted").do();
+    expect(visibleBorder(sheet, 0, 0)).toMatchObject({
+      top: ["thin", "#008000"], left: ["thin", "#222222"],
+    });
+    expect(visibleBorder(sheet, 1, 1)?.bottom).toEqual(["double", "#008000"]);
+  });
+
+  it("clears a shared border and diagonal sparsely without changing fill", () => {
+    const sheet = new Sheet("s", 1048576);
+    const h = host(sheet);
+    const range = CellRange.valueOf("A2");
+    sheet.applyStylePatch(range, { bgcolor: "#ffff00" });
+    new ApplyBorderCommand(h, CellRange.valueOf("A1"), "bottom", "#111111").do();
+    new ApplyBorderCommand(h, range, { diagonalUp: ["double", "#0000ff"] }, "#000000").do();
+    const clear = new ApplyBorderCommand(h, CellRange.valueOf("A2:B1048576"), "none", "#000000");
+    clear.do();
+    expect(sheet.rows.getCell(0, 0)).toBeUndefined();
+    expect(visibleBorder(sheet, 1, 0)).toBeUndefined();
+    expect(sheet.getCellStyle(1, 0).bgcolor).toBe("#ffff00");
+    clear.undo();
+    expect(visibleBorder(sheet, 1, 0)?.diagonal?.up).toBe(true);
+    expect(visibleBorder(sheet, 0, 0)?.bottom).toEqual(["thin", "#111111"]);
+  });
+
   it("puts all four sides on a single cell", () => {
     const sheet = new Sheet("s");
     new ApplyBorderCommand(host(sheet), CellRange.cell(0, 0), "all", "#111111").do();

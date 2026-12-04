@@ -9,7 +9,7 @@ const tickFormat = new Intl.NumberFormat("zh-CN", { notation: "compact", maximum
 
 type Plot = { x: number; y: number; w: number; h: number };
 type Axis = { low: number; high: number; factor: number; locate: (value: number) => number };
-type ChartAppearance = Pick<SheetChart, "kind" | "title" | "legend" | "format">;
+type ChartAppearance = Pick<SheetChart, "kind" | "grouping" | "title" | "legend" | "format">;
 
 export function paintChart(
   ctx: CanvasRenderingContext2D,
@@ -135,11 +135,13 @@ function paintPie(ctx: CanvasRenderingContext2D, data: ChartData, kind: "pie" | 
 }
 
 function paintCartesian(ctx: CanvasRenderingContext2D, chart: ChartAppearance, data: ChartData, p: Plot): void {
-  const { kind, format } = chart;
+  const { kind, format, grouping } = chart;
   const horizontal = kind === "bar";
   const scatter = kind === "scatter";
   const percentTrend = kind === "line" && format?.valueAxis?.numberFormat?.includes("%");
-  const yScale = axis(data.series.flatMap((entry) => entry.values), !scatter && !percentTrend, format?.valueAxis);
+  const stacks = grouping ? stackedBars(data, grouping === "percentStacked") : undefined;
+  const valueFormat = format?.valueAxis ?? (grouping === "percentStacked" ? { numberFormat: "0%" } : undefined);
+  const yScale = axis(stacks?.limits ?? data.series.flatMap((entry) => entry.values), !scatter && !percentTrend, valueFormat);
   const xValues = scatter ? data.series.flatMap((entry) => entry.categoryNumbers ?? data.categoryNumbers) : [];
   const numericX = xValues.some((value) => value !== null);
   const xScale = numericX ? axis(xValues, false, format?.xAxis) : undefined;
@@ -162,11 +164,11 @@ function paintCartesian(ctx: CanvasRenderingContext2D, chart: ChartAppearance, d
     if (horizontal) {
       const x = p.x + p.w * ratio;
       line(ctx, x, p.y, x, p.y + p.h);
-      label(ctx, formatTick(value, format?.valueAxis), x, p.y + p.h + 15, 48, "center", MUTED);
+      label(ctx, formatTick(value, valueFormat), x, p.y + p.h + 15, 48, "center", MUTED);
     } else {
       const y = p.y + p.h * (1 - ratio);
       line(ctx, p.x, y, p.x + p.w, y);
-      label(ctx, formatTick(value, format?.valueAxis), p.x - 6, y, 46, "right", MUTED);
+      label(ctx, formatTick(value, valueFormat), p.x - 6, y, 46, "right", MUTED);
     }
     if (xScale) {
       const x = p.x + p.w * ratio;
@@ -194,13 +196,17 @@ function paintCartesian(ctx: CanvasRenderingContext2D, chart: ChartAppearance, d
   data.series.forEach((series, index) => {
     const color = colorAt(index, format);
     if (kind === "column" || kind === "bar") {
-      const bar = band * 0.76 / data.series.length;
+      const bar = band * 0.76 / (stacks ? 1 : data.series.length);
       series.values.forEach((value, point) => {
         if (value === null) return;
-        const loc = category(point) - band * 0.38 + bar * index;
+        const loc = category(point) - band * 0.38 + (stacks ? 0 : bar * index);
+        const stack = stacks?.series[index][point];
+        const position = horizontal ? valueX : valueY;
+        const start = stack ? position(stack.start) : base;
+        const end = position(stack ? stack.end : value);
         ctx.fillStyle = color;
-        if (horizontal) ctx.fillRect(Math.min(base, valueX(value)), loc, Math.abs(base - valueX(value)), Math.max(0.5, bar - 1));
-        else ctx.fillRect(loc, Math.min(base, valueY(value)), Math.max(0.5, bar - 1), Math.abs(base - valueY(value)));
+        if (horizontal) ctx.fillRect(Math.min(start, end), loc, Math.abs(start - end), Math.max(0.5, bar - 1));
+        else ctx.fillRect(loc, Math.min(start, end), Math.max(0.5, bar - 1), Math.abs(start - end));
       });
       return;
     }
@@ -246,6 +252,24 @@ function paintCartesian(ctx: CanvasRenderingContext2D, chart: ChartAppearance, d
     }
   });
   ctx.restore();
+}
+
+function stackedBars(data: ChartData, percent: boolean) {
+  const positive = new Array<number>(data.labels.length).fill(0);
+  const negative = new Array<number>(data.labels.length).fill(0);
+  const maxima = percent ? data.labels.map((_, point) =>
+    data.series.reduce((max, entry) => Math.max(max, Math.abs(entry.values[point] ?? 0)), 0) || 1) : [];
+  const totals = percent ? maxima.map((max, point) =>
+    data.series.reduce((sum, entry) => sum + Math.abs(entry.values[point] ?? 0) / max, 0) || 1) : [];
+  const series = data.series.map((entry) => entry.values.map((value, point) => {
+    if (value === null) return undefined;
+    const group = value < 0 ? negative : positive;
+    const start = group[point];
+    const end = start + (percent ? value / maxima[point] / totals[point] : value);
+    group[point] = end;
+    return { start, end };
+  }));
+  return { series, limits: [...negative, ...positive] };
 }
 
 function paintRadar(ctx: CanvasRenderingContext2D, data: ChartData, p: Plot, format?: ChartFormat): void {

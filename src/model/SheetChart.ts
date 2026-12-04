@@ -18,6 +18,12 @@ export const CHART_TYPES = [
 
 export type ChartKind = typeof CHART_TYPES[number]["id"];
 export type ChartDirection = "columns" | "rows";
+export type ChartGrouping = "stacked" | "percentStacked";
+
+export function readChartGrouping(kind: ChartKind, value: unknown): ChartGrouping | undefined {
+  if ((kind === "bar" || kind === "column") && (value === "stacked" || value === "percentStacked")) return value;
+  return undefined;
+}
 
 export interface ChartSource {
   ref: string;
@@ -64,6 +70,7 @@ export interface ChartFormat {
 export interface SheetChart extends ChartSource {
   id: number;
   kind: ChartKind;
+  grouping?: ChartGrouping;
   title: string;
   legend: boolean;
   bounds: ImageRect;
@@ -216,9 +223,11 @@ export function readSheetCharts(value: unknown): SheetChart[] {
     used.add(chart.id);
     const bindings = readBindings(chart.bindings);
     const format = readChartFormat(chart.format);
+    const grouping = readChartGrouping(chart.kind, chart.grouping);
     return [{
       id: chart.id,
       kind: chart.kind,
+      ...(grouping && { grouping }),
       ref: ref?.toString() ?? "",
       direction: chart.direction === "rows" ? "rows" : "columns",
       title: typeof chart.title === "string" ? chart.title : "",

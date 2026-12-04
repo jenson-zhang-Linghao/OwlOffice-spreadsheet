@@ -10,8 +10,10 @@ it("opens the status bar Easter egg on the fifth rapid click and resets after a 
   const sheet = new Sheet("工作表");
   const workspace = {
     sheet: () => sheet,
+    sheetZoom: () => sheet.viewZoom,
     selection: new Selection(),
     isFillLocked: () => false,
+    isReadOnly: () => false,
     editControlEnabled: () => false,
   } as Workspace;
   const host = document.body.appendChild(document.createElement("div"));
