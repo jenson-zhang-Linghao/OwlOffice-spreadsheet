@@ -191,7 +191,7 @@ window.addEventListener("keydown", (event) => {
   }
 });
 
-workbookInput.addEventListener("change", async () => {
+workbookInput.addEventListener("change", () => {
   const file = workbookInput.files?.[0];
   workbookInput.value = "";
   if (!file) return;
@@ -199,10 +199,24 @@ workbookInput.addEventListener("change", async () => {
     window.alert("请选择 .xlsx、.xls 或 .csv 文件。");
     return;
   }
+  void openWorkbook(file, /\.csv$/i.test(file.name) ? "正在打开 CSV…" : "正在打开 Excel…");
+});
+
+if (new URLSearchParams(window.location.search).get("demo") === "sales") {
+  void openWorkbook(async () => {
+    const response = await fetch(`${import.meta.env.BASE_URL}demo/sales-overview.xlsx`);
+    if (!response.ok) throw new Error("示例工作簿加载失败，请刷新页面重试。");
+    return new File([await response.blob()], "年度销售示例.xlsx");
+  }, "正在打开示例工作簿…");
+}
+
+async function openWorkbook(source: File | (() => Promise<File>), loadingMessage: string): Promise<void> {
   const request = ++openRequest;
   const statusRequest = ++saveRequest;
-  statusBar.setSaveStatus(/\.csv$/i.test(file.name) ? "正在打开 CSV…" : "正在打开 Excel…");
+  statusBar.setSaveStatus(loadingMessage);
   try {
+    const file = typeof source === "function" ? await source() : source;
+    if (request !== openRequest) return;
     await workspace.loadFile(file);
     if (request === openRequest && workspace.workbook.importWarnings.length) {
       window.alert(`已打开旧版 Excel 工作簿。以下内容在查看或保存为 .xlsx 时可能有变化：\n\n${workspace.workbook.importWarnings.join("\n")}`);
@@ -214,7 +228,7 @@ workbookInput.addEventListener("change", async () => {
   } finally {
     if (statusRequest === saveRequest) statusBar.setSaveStatus("");
   }
-});
+}
 
 function askAppendRows(): void {
   const raw = window.prompt("在选区下方追加的行数", "1");
