@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · English
 
-hump-office Spreadsheet is an open-source online spreadsheet and Excel editor. Open local XLSX, Excel 97–2003 XLS, and CSV files, work with formulas, formatting, charts, and multiple sheets, then download an Excel workbook. File processing takes place in the browser.
+hump-office Spreadsheet is an open-source online Excel editor. View and edit XLSX, unencrypted Excel 97–2003 XLS, and CSV files in your browser. Work with Excel formulas, charts, formatting, and multiple sheets, then download your workbook as XLSX.
 
 ## Online demo
 
@@ -23,7 +23,7 @@ The language button in the upper right switches between English and Simplified C
 | Files and sheets | Open `.xlsx`, unencrypted Excel 97–2003 BIFF8 `.xls`, and `.csv`. Save as `.xlsx`. Add, find, rename, hide, delete, and reorder sheets. |
 | Editing | Undo and redo, paste special, format painter, fill handle, merge and unmerge cells, resize or hide selected rows and columns, sort and filter, and find or replace across sheets. |
 | Formatting | Set fonts, alignment, wrapping, number formats, and conditional formatting. Apply table styles and cell styles, choose border colors and line styles, and draw or erase borders. |
-| Formulas | Use functions including `SUM`, `IF`, `XLOOKUP`, `SUMIFS`, and `TEXTJOIN`. Work with spilled arrays, autocomplete, argument hints, cross-sheet references, and manual recalculation. |
+| Excel formulas | Use functions including `SUM`, `IF`, `XLOOKUP`, `SUMIFS`, and `TEXTJOIN`. Work with spilled arrays, autocomplete, argument hints, cross-sheet references, and manual recalculation. |
 | Charts and pictures | Create column, bar, line, area, pie, doughnut, scatter, and radar charts. Column and bar charts support stacked and 100% stacked layouts. Charts update when their source data changes and save with the workbook. Insert and position floating pictures. |
 | Review and protection | Review workbook statistics, add notes and threaded comments, switch to read-only mode, and preserve sheet protection and visibility settings. |
 | View and print | Zoom the grid, freeze panes, see selection statistics, and show or hide gridlines and headings. Set margins, orientation, print areas, page breaks, and repeated titles before previewing pages. |
