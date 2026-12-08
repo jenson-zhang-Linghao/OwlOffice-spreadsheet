@@ -10,9 +10,11 @@ import type { Workspace } from "../workspace/Workspace";
 import { PageSetupDialog } from "./PageSetupDialog";
 
 export class PageLayoutCommands {
-  private readonly dialog = new PageSetupDialog();
+  private readonly dialog: PageSetupDialog;
 
-  constructor(private readonly workspace: Workspace) {}
+  constructor(private readonly workspace: Workspace) {
+    this.dialog = new PageSetupDialog(workspace.overlayHost);
+  }
 
   run(command: string): void {
     const ws = this.workspace;

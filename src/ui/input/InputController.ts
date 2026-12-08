@@ -60,7 +60,7 @@ export class InputController {
 
   private onKey = (event: KeyboardEvent): void => {
     const ws = this.workspace;
-    if (event.defaultPrevented) return;
+    if (event.defaultPrevented || !ws.ownsInteraction(event.target)) return;
     if (event.target instanceof HTMLElement && event.target.closest(".ho-sheet-chart-card")) {
       if (["z", "y"].includes(event.key.toLowerCase())) this.handleMeta(event, event.metaKey || event.ctrlKey, event.key);
       return;
@@ -133,25 +133,11 @@ export class InputController {
   };
 
   private onFindKey = (event: KeyboardEvent): void => {
-    if (!this.shouldHandleFind(event)) {
+    if (!this.workspace.ownsInteraction(event.target)) {
       return;
     }
     this.handleFind(event, event.metaKey || event.ctrlKey, event.key);
   };
-
-  private shouldHandleFind(event: KeyboardEvent): boolean {
-    const target = event.target;
-    if (!(target instanceof HTMLElement)) {
-      return true;
-    }
-    if (target.closest(".ho-sheet-find, .ho-sheet-app, .ho-sheet-workspace, .ho-sheet-ribbon, .ho-sheet-formulabar, .so-sheet-host")) {
-      return true;
-    }
-    if (target.closest("input, textarea, select, [contenteditable], dialog, .ant-modal")) {
-      return false;
-    }
-    return this.workspace.root.contains(target) || target === document.body;
-  }
 
   private handleFind(event: KeyboardEvent, meta: boolean, key: string): boolean {
     if (this.workspace.editing && event.target === this.workspace.editor && !meta && key !== "F3") {

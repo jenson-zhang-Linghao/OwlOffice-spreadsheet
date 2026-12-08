@@ -26,7 +26,7 @@ export function openWorkbookStatistics(workspace: Workspace): void {
       <footer><button type="submit" autofocus>${t("关闭")}</button></footer>
     </form>
   `;
-  showDialog(dialog);
+  showDialog(dialog, workspace.overlayHost);
 }
 
 export function protectWorkbookStructure(workspace: Workspace): void {
@@ -54,7 +54,7 @@ export function protectWorkbookStructure(workspace: Workspace): void {
     dialog.close();
     if (workspace.workbook === book) workspace.setWorkbookStructureProtection(true);
   });
-  showDialog(dialog);
+  showDialog(dialog, workspace.overlayHost);
 }
 
 function section(heading: string, metrics: Array<[string, number | string]>): string {
@@ -63,8 +63,8 @@ function section(heading: string, metrics: Array<[string, number | string]>): st
   ).join("")}</dl></section>`;
 }
 
-function showDialog(dialog: HTMLDialogElement): void {
+function showDialog(dialog: HTMLDialogElement, host: HTMLElement): void {
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
-  document.body.append(dialog);
+  host.append(dialog);
   dialog.showModal();
 }

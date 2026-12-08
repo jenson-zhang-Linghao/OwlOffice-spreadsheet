@@ -15,6 +15,7 @@ it("opens the status bar Easter egg on the fifth rapid click and resets after a 
     isFillLocked: () => false,
     isReadOnly: () => false,
     editControlEnabled: () => false,
+    overlayHost: document.body,
   } as Workspace;
   const host = document.body.appendChild(document.createElement("div"));
   new StatusBar(host, workspace);

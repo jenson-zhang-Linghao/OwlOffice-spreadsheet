@@ -20,6 +20,7 @@ export class SheetTabs {
   private readonly nextBtn: HTMLButtonElement;
   private readonly addBtn: HTMLButtonElement;
   private readonly picker: SheetPicker;
+  private readonly resizeObserver: ResizeObserver;
   private names: string[] = [];
   private visibleIndices: number[] = [];
   private hiddenIndices: number[] = [];
@@ -61,7 +62,7 @@ export class SheetTabs {
       }
       this.list.setAttribute("aria-label", t("工作表"));
     });
-    this.picker = new SheetPicker(pickerButton, () => this.workspace.workbook, (index) => this.activateTab(index));
+    this.picker = new SheetPicker(pickerButton, () => this.workspace.workbook, (index) => this.activateTab(index), workspace.overlayHost);
 
     this.menu = document.createElement("div");
     this.menu.className = "ho-sheet-contextmenu ho-sheet-tab-menu";
@@ -98,8 +99,16 @@ export class SheetTabs {
     this.list.addEventListener("scroll", this.syncScrollButtons);
     this.list.addEventListener("wheel", this.onWheel, { passive: false });
     document.addEventListener("mousedown", this.onDocDown);
-    new ResizeObserver(this.syncScrollButtons).observe(this.list);
+    this.resizeObserver = new ResizeObserver(this.syncScrollButtons);
+    this.resizeObserver.observe(this.list);
     this.sync();
+  }
+
+  destroy(): void {
+    this.hideMenu();
+    this.picker.close();
+    this.resizeObserver.disconnect();
+    document.removeEventListener("mousedown", this.onDocDown);
   }
 
   sync(): void {
@@ -402,7 +411,7 @@ export class SheetTabs {
     setDisabled("move-right", disabled || position >= count - 1);
     setDisabled("hide", disabled || count <= 1);
     setDisabled("unhide", disabled || !this.hiddenIndices.length);
-    placeContextMenu(this.menu, x, y);
+    placeContextMenu(this.menu, x, y, this.workspace.overlayHost);
     this.menu.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
     document.addEventListener("keydown", this.onMenuKey, true);
   }
@@ -460,7 +469,7 @@ export class SheetTabs {
     });
     dialog.querySelector("[data-cancel]")!.addEventListener("click", () => dialog.close());
     dialog.addEventListener("close", () => dialog.remove(), { once: true });
-    document.body.append(dialog);
+    this.workspace.overlayHost.append(dialog);
     dialog.showModal();
   }
 

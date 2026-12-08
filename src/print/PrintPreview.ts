@@ -17,7 +17,7 @@ export class PrintPreview {
   private sheet: Sheet | undefined;
   private onSetupChange?: (patch: PageLayoutPatch) => void;
 
-  constructor(findSheet?: ChartSheetLookup) {
+  constructor(findSheet?: ChartSheetLookup, private readonly overlayHost = document.body) {
     this.painter = new PrintPainter(findSheet);
     this.el = document.createElement("div");
     this.el.className = "ho-sheet-print";
@@ -76,7 +76,7 @@ export class PrintPreview {
     this.sheet = sheet;
     this.onSetupChange = onSetupChange;
     this.el.hidden = false;
-    document.body.append(this.el);
+    this.overlayHost.append(this.el);
     this.refresh();
   }
 
@@ -114,8 +114,8 @@ export class PrintPreview {
     iframe.style.width = "0";
     iframe.style.height = "0";
     iframe.style.border = "0";
-    document.querySelector("iframe[name=ho-sheet-print-frame]")?.remove();
-    document.body.append(iframe);
+    this.overlayHost.querySelector("iframe[name=ho-sheet-print-frame]")?.remove();
+    this.overlayHost.append(iframe);
     const doc = iframe.contentDocument;
     const win = iframe.contentWindow;
     if (!doc || !win) {
@@ -136,7 +136,7 @@ export class PrintPreview {
       doc.body.append(img);
       return img;
     });
-    void Promise.allSettled(images.map((image) => image.decode())).then(() => win.print());
+    void Promise.allSettled(images.map((image) => image.decode())).then(() => { if (iframe.isConnected) win.print(); });
   }
 
   private render(): void {

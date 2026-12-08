@@ -11,6 +11,7 @@ export class SheetPicker {
     private readonly button: HTMLButtonElement,
     private readonly workbook: () => Workbook,
     private readonly select: (index: number) => void,
+    private readonly overlayHost = document.body,
   ) {
     this.panel.className = "ho-sheet-contextmenu ho-sheet-sheet-picker";
     mountLocalized(this.panel, () => {
@@ -39,9 +40,9 @@ export class SheetPicker {
     this.search.value = "";
     const rect = this.button.getBoundingClientRect();
     this.button.setAttribute("aria-expanded", "true");
-    document.body.append(this.panel);
+    this.overlayHost.append(this.panel);
     this.sync();
-    placeContextMenu(this.panel, rect.left, rect.top - 3);
+    placeContextMenu(this.panel, rect.left, rect.top - 3, this.overlayHost);
     this.search.focus({ preventScroll: true });
     document.addEventListener("pointerdown", this.onPointerDown);
     document.addEventListener("keydown", this.onKeyDown, true);

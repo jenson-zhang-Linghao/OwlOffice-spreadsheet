@@ -16,7 +16,7 @@ import { paintChart } from "../../render/paintChart";
 export class ChartEditor {
   private dialog?: HTMLDialogElement;
 
-  constructor(private readonly findSheet?: ChartSheetLookup) {}
+  constructor(private readonly findSheet?: ChartSheetLookup, private readonly overlayHost = document.body) {}
 
   open(sheet: Sheet, chart: SheetChart, existing: boolean, save: (chart: SheetChart) => void): void {
     this.close();
@@ -47,7 +47,7 @@ export class ChartEditor {
         <footer><button type="button" data-cancel>${t("取消")}</button><button type="submit">${existing ? t("保存") : t("插入")}</button></footer>
       </form>
     `;
-    document.body.append(dialog);
+    this.overlayHost.append(dialog);
     const form = dialog.querySelector<HTMLFormElement>("form")!;
     const ref = form.elements.namedItem("ref") as HTMLInputElement;
     const title = form.elements.namedItem("title") as HTMLInputElement;

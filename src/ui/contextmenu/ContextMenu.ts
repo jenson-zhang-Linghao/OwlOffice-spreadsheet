@@ -164,7 +164,7 @@ export class ContextMenu {
   private openSubmenu?: HTMLElement;
   private previousFocus?: HTMLElement;
 
-  constructor(private readonly onAction: (action: MenuAction, value?: string) => void) {
+  constructor(private readonly onAction: (action: MenuAction, value?: string) => void, private readonly overlayHost = document.body) {
     this.el.className = "ho-sheet-contextmenu ho-sheet-grid-menu";
     this.el.hidden = true;
     this.el.setAttribute("role", "menu");
@@ -187,7 +187,7 @@ export class ContextMenu {
       button.setAttribute("role", "menuitem");
       button.tabIndex = -1;
     }
-    placeContextMenu(this.el, x, y);
+    placeContextMenu(this.el, x, y, this.overlayHost);
     this.el.scrollTop = 0;
     this.el.focus({ preventScroll: true });
     if (keyboard) this.items(this.el)[0]?.focus();

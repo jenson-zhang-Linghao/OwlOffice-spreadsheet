@@ -290,6 +290,7 @@
   "已存在同名工作表": "A sheet with that name already exists",
   "已完成 {0} 处替换。": "Replaced {0} occurrence(s).",
   "已开始下载": "Download started",
+  "已保存": "Saved",
   "已打开旧版 Excel 工作簿。以下内容在查看或保存为 .xlsx 时可能有变化：\n\n{0}": "The legacy Excel workbook was opened. These items may change when viewing it or saving as .xlsx:\n\n{0}",
   "已解决": "Resolved",
   "常规": "General",

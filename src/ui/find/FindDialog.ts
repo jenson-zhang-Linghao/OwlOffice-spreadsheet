@@ -61,7 +61,7 @@ export class FindDialog {
     this.tab = this.workspace.isReadOnly() ? "find" : tab;
     this.el.hidden = false;
     if (!this.el.isConnected) {
-      document.body.append(this.el);
+      this.workspace.overlayHost.append(this.el);
     }
     this.sync();
     this.place();
@@ -332,7 +332,7 @@ export class FindDialog {
   }
 
   private onKey = (event: KeyboardEvent): void => {
-    if (!this.isOpen()) {
+    if (!this.isOpen() || !this.workspace.ownsInteraction(event.target)) {
       return;
     }
     if (event.key === "Escape") {

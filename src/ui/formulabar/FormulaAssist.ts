@@ -15,7 +15,7 @@ export class FormulaAssist {
   private dismissedKey?: string;
   private composing = false;
 
-  constructor() {
+  constructor(private readonly overlayHost: HTMLElement = document.body) {
     this.popup.className = "ho-sheet-formula-assist";
     this.popup.addEventListener("mousedown", (event) => event.preventDefault());
     this.popup.addEventListener("click", (event) => {
@@ -149,7 +149,7 @@ export class FormulaAssist {
       this.popup.remove();
       return;
     }
-    document.body.append(this.popup);
+    this.overlayHost.append(this.popup);
     this.place(field);
   }
 

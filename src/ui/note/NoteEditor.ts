@@ -8,7 +8,7 @@ export class NoteEditor {
   onSave?: (ri: number, ci: number, text: string) => void;
   onDelete?: (ri: number, ci: number) => void;
 
-  constructor() {
+  constructor(private readonly overlayHost: HTMLElement = document.body) {
     this.el = document.createElement("div");
     this.el.className = "ho-sheet-note-editor";
     this.el.hidden = true;
@@ -45,7 +45,7 @@ export class NoteEditor {
     this.textarea.value = text;
     this.el.querySelector<HTMLButtonElement>("[data-act=delete]")!.hidden = !text;
     this.el.hidden = false;
-    document.body.append(this.el);
+    this.overlayHost.append(this.el);
     this.move(left, top);
     this.ignoreOutside = true;
     window.setTimeout(() => {

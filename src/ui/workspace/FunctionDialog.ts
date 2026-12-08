@@ -68,6 +68,6 @@ export function openFunctionDialog(workspace: Workspace): void {
   dialog.querySelector("[data-cancel]")!.addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
   updateList();
-  document.body.append(dialog);
+  workspace.overlayHost.append(dialog);
   dialog.showModal();
 }

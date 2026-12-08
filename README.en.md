@@ -16,6 +16,36 @@ The language button in the upper right switches between English and Simplified C
 
 ![English sales workbook with a formula bar, worksheet tabs, and a stacked column chart](docs/screenshots/workbook-en.png)
 
+## Embed with npm
+
+```bash
+npm install @hump-office/spreadsheet
+```
+
+```html
+<div id="spreadsheet" style="height: 680px"></div>
+```
+
+```ts
+import { createSpreadsheet } from "@hump-office/spreadsheet";
+import "@hump-office/spreadsheet/style.css";
+
+const editor = createSpreadsheet(document.querySelector<HTMLElement>("#spreadsheet")!, {
+  locale: "en",
+  onChange: () => console.log("Workbook changed"),
+});
+
+// file is a File from a file picker.
+await editor.open(file);
+const savedFile = await editor.exportFile();
+```
+
+Create the editor in a browser after its container mounts and give the container a height. In React or Vue, call `editor.destroy()` during unmount. Version 0.1 supports one mounted editor per page.
+
+- `open(file)` accepts XLSX, unencrypted Excel 97–2003 XLS, and CSV. Import errors reject the promise. Use `onImportWarnings` to receive legacy Excel compatibility warnings.
+- `exportFile()` returns a browser `File`. For CSV it keeps the filename and writes the active sheet's values. Excel workbooks save as XLSX.
+- Call `setReadOnly(true)` or `setLocale("zh-CN")` to update the editor. Provide `onSave(file)` to handle the toolbar Save action in the host application.
+
 ## Features
 
 | Area | Capabilities |

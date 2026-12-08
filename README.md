@@ -24,6 +24,36 @@ hump-office Spreadsheet 是一款开源的在线 Excel 表格编辑器，支持�
 
 两张截图均来自项目实际运行界面，使用同一份示例工作簿。
 
+## npm 接入
+
+```bash
+npm install @hump-office/spreadsheet
+```
+
+```html
+<div id="spreadsheet" style="height: 680px"></div>
+```
+
+```ts
+import { createSpreadsheet } from "@hump-office/spreadsheet";
+import "@hump-office/spreadsheet/style.css";
+
+const editor = createSpreadsheet(document.querySelector<HTMLElement>("#spreadsheet")!, {
+  locale: "zh-CN",
+  onChange: () => console.log("工作簿已更改"),
+});
+
+// file 是由文件选择器获得的 File。
+await editor.open(file);
+const savedFile = await editor.exportFile();
+```
+
+在浏览器中挂载到有高度的容器。React 或 Vue 应在容器挂载后创建编辑器，并在组件卸载时调用 `editor.destroy()`。0.1 版每个页面同时挂载一个编辑器实例。
+
+- `open(file)` 支持 XLSX、未加密的 Excel 97–2003 XLS 和 CSV。导入错误通过 Promise 拒绝返回，旧版 Excel 导入警告可由 `onImportWarnings` 接收。
+- `exportFile()` 返回浏览器 `File`。CSV 保留原文件名并保存当前工作表的值。Excel 工作簿保存为 XLSX。
+- `setReadOnly(true)` 和 `setLocale("en")` 可更新编辑器的只读状态和语言。宿主可提供 `onSave(file)` 接管工具栏的保存操作。
+
 ## 产品功能
 
 | 功能 | 支持内容 |

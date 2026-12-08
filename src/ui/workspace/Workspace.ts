@@ -122,7 +122,6 @@ import { InputController } from "../input/InputController";
 import { PointerController } from "../pointer/PointerController";
 import { editorBoxSize } from "./editorBox";
 
-const editorMeasure = document.createElement("canvas").getContext("2d")!;
 
 export type PasteMode = "all" | "values" | "formulas" | "format" | "transpose";
 
@@ -144,8 +143,11 @@ export class Workspace implements EditHost {
   formulaBarCancel: (() => void) | null = null;
   formulaBarExpand: (() => void) | null = null;
   formulaSession: FormulaEditState | null = null;
-  readonly formulaAssist = new FormulaAssist();
+  readonly formulaAssist: FormulaAssist;
   readonly root: HTMLElement;
+  readonly editorHost: HTMLElement;
+  readonly overlayHost: HTMLElement;
+  private readonly editorMeasure = document.createElement("canvas").getContext("2d")!;
   readonly scroll: HTMLElement;
   private readonly grid: HTMLElement;
   private readonly sizer: HTMLElement;
@@ -153,7 +155,7 @@ export class Workspace implements EditHost {
   private readonly hbar: SheetScrollbar;
   private readonly canvas: HTMLCanvasElement;
   private readonly chartLayer: ChartLayer;
-  private readonly chartEditor = new ChartEditor((name) => this.workbook.sheetNamed(name));
+  private readonly chartEditor: ChartEditor;
   private chartDataRevision = 0;
   readonly editor: HTMLTextAreaElement;
   readonly capture: HTMLInputElement;
@@ -169,14 +171,14 @@ export class Workspace implements EditHost {
   private openingWorkbook?: AbortController;
   private readonly menu: ContextMenu;
   readonly templateMode: boolean;
-  private readonly filterMenu = new FilterDropdown();
-  private readonly cellSelect = new CellSelectDropdown();
+  private readonly filterMenu: FilterDropdown;
+  private readonly cellSelect: CellSelectDropdown;
   private commentList?: { sheet: Sheet; revision: number; entries: AnchoredComment[] };
   onRequestComment: ((compose: boolean) => void) | null = null;
-  private readonly noteEditor = new NoteEditor();
+  private readonly noteEditor: NoteEditor;
   private readonly noteLayer: NoteLayer;
-  private readonly noteTip = new NoteTip();
-  private readonly printUi = new PrintPreview((name) => this.workbook.sheetNamed(name));
+  private readonly noteTip: NoteTip;
+  private readonly printUi: PrintPreview;
   formulaBarVisible = true;
   private readonly recentFunctions: string[] = [];
   private readonly stopImageReady: () => void;
@@ -205,10 +207,20 @@ export class Workspace implements EditHost {
   private borderColor = "#000000";
   private lastBorder: BorderMode = "all";
 
-  constructor(host: HTMLElement, options?: { templateMode?: boolean }) {
+  constructor(host: HTMLElement, options?: { templateMode?: boolean; overlayHost?: HTMLElement; editorHost?: HTMLElement }) {
     this.templateMode = options?.templateMode === true;
-    this.menu = new ContextMenu((action, value) => this.onMenu(action, value));
     this.root = host;
+    this.editorHost = options?.editorHost ?? host;
+    this.overlayHost = options?.overlayHost ?? document.body;
+    this.menu = new ContextMenu((action, value) => this.onMenu(action, value), this.overlayHost);
+    const findSheet = (name: string) => this.workbook.sheetNamed(name);
+    this.chartEditor = new ChartEditor(findSheet, this.overlayHost);
+    this.printUi = new PrintPreview(findSheet, this.overlayHost);
+    this.filterMenu = new FilterDropdown(this.overlayHost);
+    this.cellSelect = new CellSelectDropdown(this.overlayHost);
+    this.formulaAssist = new FormulaAssist(this.overlayHost);
+    this.noteEditor = new NoteEditor(this.overlayHost);
+    this.noteTip = new NoteTip(this.overlayHost);
     host.classList.add("ho-sheet-workspace");
     host.innerHTML = `
       <div class="ho-sheet-viewport">
@@ -544,15 +556,27 @@ export class Workspace implements EditHost {
     }
   }
 
-  destroy(): void {
+  ownsInteraction(target: EventTarget | null): boolean {
+    return target instanceof Node &&
+      (this.editorHost.contains(target) || (this.overlayHost !== document.body && this.overlayHost.contains(target)));
+  }
+
+  cancelOpen(): void {
     this.openingWorkbook?.abort();
+  }
+
+  destroy(): void {
+    this.cancelOpen();
+    this.pointer.cancelGesture();
+    this.vbar.destroy();
+    this.hbar.destroy();
     this.cancelResize();
     this.clearBorderTool(false);
     this.stopImageReady();
     this.formulaAssist.hide();
     this.menu.destroy();
     this.printUi.destroy();
-    this.filterMenu.hide();
+    this.filterMenu.destroy();
     this.findUi.destroy();
     this.input.detach();
     this.cellSelect.destroy();
@@ -2810,7 +2834,7 @@ export class Workspace implements EditHost {
     const { width } = editorBoxSize({ ...sized, lineCount: 1 });
     const lines = wrapping
       ? wrapLines(
-        { measureText: (text) => editorMeasure.measureText(text || " ").width },
+        { measureText: (text) => this.editorMeasure.measureText(text || " ").width },
         this.editor.value,
         Math.max(1, width - 12),
         !!style.textwrap,
@@ -2824,10 +2848,10 @@ export class Workspace implements EditHost {
 
   private measureEditorTextWidth(text: string): number {
     const style = getComputedStyle(this.editor);
-    editorMeasure.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    this.editorMeasure.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
     let max = 0;
     for (const line of text.split("\n")) {
-      max = Math.max(max, editorMeasure.measureText(line || " ").width);
+      max = Math.max(max, this.editorMeasure.measureText(line || " ").width);
     }
     return max;
   }

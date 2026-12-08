@@ -1,7 +1,7 @@
 export class NoteTip {
   readonly el: HTMLElement;
 
-  constructor() {
+  constructor(private readonly overlayHost: HTMLElement = document.body) {
     this.el = document.createElement("div");
     this.el.className = "ho-sheet-note-tip";
     this.el.hidden = true;
@@ -16,7 +16,7 @@ export class NoteTip {
     this.el.textContent = text;
     this.el.style.left = `${left}px`;
     this.el.style.top = `${top}px`;
-    document.body.append(this.el);
+    this.overlayHost.append(this.el);
   }
 
   hide(): void {

@@ -93,6 +93,11 @@ export class StatusBar {
     this.sync();
   }
 
+  destroy(): void {
+    this.closeSettings();
+    window.clearTimeout(this.feedbackTimer);
+  }
+
   setSaveStatus(message: string, failed = false): void {
     this.saveStatus = message;
     this.saveEl.textContent = t(message);
@@ -172,7 +177,7 @@ export class StatusBar {
       </form>
     `;
     dialog.addEventListener("close", () => dialog.remove(), { once: true });
-    document.body.append(dialog);
+    this.workspace.overlayHost.append(dialog);
     dialog.showModal();
   };
 
@@ -187,7 +192,7 @@ export class StatusBar {
 
   private openSettings(x: number, y: number): void {
     this.settings.setAttribute("aria-expanded", "true");
-    placeContextMenu(this.menu, x, y);
+    placeContextMenu(this.menu, x, y, this.workspace.overlayHost);
     this.menu.querySelector("input")?.focus({ preventScroll: true });
     document.addEventListener("pointerdown", this.onPointerDown);
     document.addEventListener("keydown", this.onKeyDown, true);
@@ -207,7 +212,7 @@ export class StatusBar {
   };
 
   private onKeyDown = (event: KeyboardEvent): void => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || !this.workspace.ownsInteraction(event.target)) return;
     event.preventDefault();
     event.stopPropagation();
     this.closeSettings();

@@ -11,6 +11,8 @@ const MARGIN_FIELDS = [
 export class PageSetupDialog {
   private dialog?: HTMLDialogElement;
 
+  constructor(private readonly overlayHost = document.body) {}
+
   open(sheet: Sheet, focus: "paper" | "top" | "repeatRows", apply: (patch: PageLayoutPatch) => void): void {
     this.close();
     const dialog = document.createElement("dialog");
@@ -43,7 +45,7 @@ export class PageSetupDialog {
         <p class="ho-sheet-page-error" role="status" aria-live="polite"></p>
         <footer><button type="button" data-cancel>${t("取消")}</button><button type="submit">${t("应用")}</button></footer>
       </form>`;
-    document.body.append(dialog);
+    this.overlayHost.append(dialog);
 
     const form = dialog.querySelector<HTMLFormElement>("form")!;
     const field = (name: string) => form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement;

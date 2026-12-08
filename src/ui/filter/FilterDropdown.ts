@@ -37,7 +37,7 @@ export class FilterDropdown {
   private iconsDirty = false;
   onOk?: (ci: number, order: "asc" | "desc" | undefined, values: string[]) => void;
 
-  constructor() {
+  constructor(private readonly overlayHost: HTMLElement = document.body) {
     this.el = document.createElement("div");
     this.el.className = "ho-sheet-sort-filter";
     this.el.hidden = true;
@@ -63,7 +63,7 @@ export class FilterDropdown {
 
   show(left: number, top: number): void {
     this.el.hidden = false;
-    document.body.append(this.el);
+    this.overlayHost.append(this.el);
     const pad = 8;
     const maxHeight = Math.max(240, window.innerHeight - pad * 2);
     this.el.style.maxHeight = `${maxHeight}px`;
@@ -80,6 +80,11 @@ export class FilterDropdown {
     window.setTimeout(() => {
       this.ignoreOutside = false;
     }, 0);
+  }
+
+  destroy(): void {
+    document.removeEventListener("mousedown", this.onDocument);
+    this.hide();
   }
 
   hide(): void {

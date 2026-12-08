@@ -1,11 +1,11 @@
 const GAP = 4;
 
 /** Place a fixed menu at the cursor, flipping up/left when it would overflow. */
-export function placeContextMenu(el: HTMLElement, x: number, y: number): void {
+export function placeContextMenu(el: HTMLElement, x: number, y: number, overlayHost = document.body): void {
   el.hidden = false;
   el.style.left = "0px";
   el.style.top = "0px";
-  document.body.append(el);
+  overlayHost.append(el);
 
   const { width, height } = el.getBoundingClientRect();
   const vw = window.innerWidth;

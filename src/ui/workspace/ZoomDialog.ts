@@ -61,6 +61,6 @@ export function openZoomDialog(workspace: Workspace): void {
   });
   dialog.querySelector("[data-cancel]")!.addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
-  document.body.append(dialog);
+  workspace.overlayHost.append(dialog);
   dialog.showModal();
 }

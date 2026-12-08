@@ -449,7 +449,7 @@ export class HomeCommands {
       <button value="references">${t("查看当前公式的引用")}</button>
       <button value="close">${t("关闭")}</button>
     </form>`;
-    document.body.append(dialog);
+    this.workspace.overlayHost.append(dialog);
     dialog.addEventListener("close", () => {
       dialog.remove();
       if (dialog.returnValue === "trim") this.trimText();

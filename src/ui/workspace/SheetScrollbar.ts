@@ -1,6 +1,7 @@
 export class SheetScrollbar {
   readonly el: HTMLElement;
   readonly thumb: HTMLElement;
+  private stopDrag?: () => void;
 
   constructor(
     readonly vertical: boolean,
@@ -39,9 +40,14 @@ export class SheetScrollbar {
     }
   }
 
+  destroy(): void {
+    this.stopDrag?.();
+  }
+
   private onThumbDown = (event: PointerEvent): void => {
     event.preventDefault();
     event.stopPropagation();
+    this.stopDrag?.();
     const start = this.axis(event);
     const startScroll = this.host.scrollPos();
     const move = (next: PointerEvent): void => {
@@ -55,9 +61,13 @@ export class SheetScrollbar {
     const up = (): void => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      this.stopDrag = undefined;
     };
+    this.stopDrag = up;
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   };
 
   private onTrackDown = (event: PointerEvent): void => {

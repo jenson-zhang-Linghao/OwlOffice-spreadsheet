@@ -531,6 +531,7 @@ export class Ribbon {
   }
 
   private onKeyDown = (event: KeyboardEvent): void => {
+    if (!(event.target instanceof Node) || !this.el.contains(event.target)) return;
     const open = this.el.querySelector(".ho-sheet-drop.is-open");
     if (!open) return;
     if (open.contains(this.borderMenu) && this.handleBorderKeys(event)) {

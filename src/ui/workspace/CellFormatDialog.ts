@@ -173,7 +173,7 @@ export function openCellFormatDialog(workspace: Workspace, initialTab = "number"
     dialog.remove();
     workspace.focusCapture();
   }, { once: true });
-  document.body.append(dialog);
+  workspace.overlayHost.append(dialog);
   dialog.showModal();
   if (initialTab === "border") select("borderLine").focus();
   else preset.focus();

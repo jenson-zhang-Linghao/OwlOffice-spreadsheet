@@ -4,7 +4,7 @@ export class CellSelectDropdown {
   private ignoreOutside = false;
   onPick?: (value: string) => void;
 
-  constructor() {
+  constructor(private readonly overlayHost: HTMLElement = document.body) {
     this.el = document.createElement("div");
     this.el.className = "ho-sheet-cell-select";
     this.el.hidden = true;
@@ -35,7 +35,7 @@ export class CellSelectDropdown {
     this.el.style.minWidth = `${Math.max(80, width)}px`;
     this.el.style.left = `${left}px`;
     this.el.style.top = `${top}px`;
-    document.body.append(this.el);
+    this.overlayHost.append(this.el);
     const rect = this.el.getBoundingClientRect();
     let nextLeft = left;
     let nextTop = top;
