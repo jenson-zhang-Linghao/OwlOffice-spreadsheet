@@ -604,6 +604,16 @@
   .ho-sheet-caption { max-width: 20%; }
 }
 
+@media (max-width: 380px) {
+  :lang(en) .ho-sheet-tabs-label {
+    height: auto;
+    min-height: 26px;
+    flex-wrap: wrap;
+  }
+
+  :lang(en) .ho-sheet-tabs-label button { padding-inline: 4px; }
+}
+
 [data-ribbon-overflow].is-on {
   --ribbon-command-height: 76px;
   min-height: 0;
