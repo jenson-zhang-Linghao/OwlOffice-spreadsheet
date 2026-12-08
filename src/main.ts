@@ -327,14 +327,17 @@ async function saveWorkbook(): Promise<void> {
   if (workspace.isReadOnly()) return;
   formulaBar.commitIfEditing();
   workspace.commitEdit("none");
-  const name = workspace.caption.replace(/\.(xlsx|xls|csv)$/i, "") + ".xlsx";
+  const csv = workspace.saveFormat === "csv";
+  if (csv && workspace.workbook.sheets.length > 1 &&
+    !window.confirm(t("CSV 只保存当前工作表「{0}」的值。是否继续？", workspace.sheet().name))) return;
+  const name = csv ? workspace.caption : workspace.caption.replace(/\.(xlsx|xls|csv)$/i, "") + ".xlsx";
   const request = ++saveRequest;
-  statusBar.setSaveStatus("正在生成 Excel…");
+  statusBar.setSaveStatus(csv ? "正在生成 CSV…" : "正在生成 Excel…");
   try {
-    const data = await workspace.exportXlsx();
-    downloadBlob(new Blob([data], {
+    const blob = csv ? workspace.exportCsv() : new Blob([await workspace.exportXlsx()], {
       type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    }), name);
+    });
+    downloadBlob(blob, name);
     if (request === saveRequest) {
       statusBar.setSaveStatus("已开始下载");
       window.setTimeout(() => {

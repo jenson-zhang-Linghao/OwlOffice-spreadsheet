@@ -2,13 +2,13 @@
 
 [简体中文](README.md) · English
 
-hump-office Spreadsheet is an open-source online Excel editor. View and edit XLSX, unencrypted Excel 97–2003 XLS, and CSV files in your browser. Work with Excel formulas, charts, formatting, and multiple sheets, then download your workbook as XLSX.
+hump-office Spreadsheet is an open-source online Excel editor. View and edit XLSX, unencrypted Excel 97–2003 XLS, and CSV files in your browser. Work with Excel formulas, charts, formatting, and multiple sheets, then download it as CSV or XLSX, depending on the source file.
 
 ## Online demo
 
 [Try the English sales demo](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/en/?demo=sales) · [Open a blank workbook](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/en/) · [Product overview](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/en/about/)
 
-Edit cell `B9` on **Sales Overview** to see the totals, attainment rate, and stacked column chart update. Edit a monthly target on **Annual Targets** to try cross-sheet formulas. **Channel Notes** explains the figures. Click **Save Excel Workbook** to download your changes as an `.xlsx` file.
+Edit cell `B9` on **Sales Overview** to see the totals, attainment rate, and stacked column chart update. Edit a monthly target on **Annual Targets** to try cross-sheet formulas. **Channel Notes** explains the figures. Click **Save Workbook** to download your changes as an `.xlsx` file.
 
 The language button in the upper right switches between English and Simplified Chinese. You can keep working in the same workbook after switching languages.
 
@@ -20,7 +20,7 @@ The language button in the upper right switches between English and Simplified C
 
 | Area | Capabilities |
 | --- | --- |
-| Files and sheets | Open `.xlsx`, unencrypted Excel 97–2003 BIFF8 `.xls`, and `.csv`. Save as `.xlsx`. Add, find, rename, hide, delete, and reorder sheets. |
+| Files and sheets | Open `.xlsx`, unencrypted Excel 97–2003 BIFF8 `.xls`, and `.csv`. CSV files save as `.csv`; other workbooks save as `.xlsx`. Add, find, rename, hide, delete, and reorder sheets. |
 | Editing | Undo and redo, paste special, format painter, fill handle, merge and unmerge cells, resize or hide selected rows and columns, sort and filter, and find or replace across sheets. |
 | Formatting | Set fonts, alignment, wrapping, number formats, and conditional formatting. Apply table styles and cell styles, choose border colors and line styles, and draw or erase borders. |
 | Excel formulas | Use functions including `SUM`, `IF`, `XLOOKUP`, `SUMIFS`, and `TEXTJOIN`. Work with spilled arrays, autocomplete, argument hints, cross-sheet references, and manual recalculation. |
@@ -38,7 +38,7 @@ flowchart LR
     History --> Model
     Model <--> Formula["FormulaEngine"]
     Model --> Display["Canvas grid and charts"]
-    Model --> Export["XlsxWriter"]
+    Model --> Export["XLSX or CSV writer"]
     Export --> Download["Browser download"]
 ```
 
@@ -46,7 +46,7 @@ flowchart LR
 2. Each sheet stores populated cells and row or column settings sparsely. Shared style indexes keep formatting data compact, and edit commands record undo and redo. [Data model](src/model) · [Edit commands](src/edit)
 3. The formula engine tracks dependencies and recalculates affected formulas after changes. [Formula engine](src/formula/FormulaEngine.ts)
 4. Canvas renders the visible grid, charts, and floating content. Browser input controls handle keyboard and input method events. [Workspace](src/ui/workspace/Workspace.ts) · [Rendering](src/render)
-5. The XLSX writer serializes the workbook for download. [XLSX writer](src/io/xlsx/XlsxWriter.ts)
+5. The browser downloads the workbook as XLSX or the active sheet as CSV. CSV stores cell values, including calculated formula results. [XLSX writer](src/io/xlsx/XlsxWriter.ts) · [CSV writer](src/io/csv/writeCsvSheet.ts)
 
 ## Run locally
 

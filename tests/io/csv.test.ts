@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import ExcelJS from "exceljs";
 import { parseCsvWorkbook } from "../../src/io/csv/readCsvWorkbook";
+import { writeCsvSheet } from "../../src/io/csv/writeCsvSheet";
+import { FormulaEngine } from "../../src/formula/FormulaEngine";
 import { XlsxWriter } from "../../src/io/xlsx/XlsxWriter";
 import { cellDisplay } from "../../src/model/Cell";
 
@@ -53,5 +55,46 @@ describe("CSV open", () => {
     expect(parseCsvWorkbook(bytes("")).active().usedRange()).toBeUndefined();
     expect(() => parseCsvWorkbook(bytes('正常,"未闭合'))).toThrow("第 1 行第 2 列");
     expect(() => parseCsvWorkbook(bytes(",".repeat(16384)))).toThrow("16,384 列");
+  });
+});
+
+describe("CSV save", () => {
+  it("round-trips edited UTF-8 text, field escapes, empty positions, and literal formulas", async () => {
+    const sheet = parseCsvWorkbook(bytes('编号,备注\r\n00123,"张,三"\r\n\r\n,=2+2')).active();
+    sheet.rows.setCellText(1, 1, '李,"四"\r\n第二行');
+
+    const output = writeCsvSheet(sheet);
+    const data = await output.arrayBuffer();
+    expect(output.type).toBe("text/csv;charset=utf-8");
+    expect([...new Uint8Array(data, 0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    expect(new TextDecoder().decode(data)).toBe('编号,备注\r\n00123,"李,""四""\r\n第二行"\r\n\r\n,=2+2\r\n');
+    const reopened = parseCsvWorkbook(data).active();
+    expect(reopened.getCell(1, 0)?.text).toBe("00123");
+    expect(reopened.getCell(2, 0)).toBeUndefined();
+    expect(reopened.getCell(3, 1)?.text).toBe("=2+2");
+  });
+
+  it("writes computed values and spreadsheet spills without exporting styles or charts", async () => {
+    const book = parseCsvWorkbook(bytes("2,3"));
+    const sheet = book.active();
+    sheet.rows.setCellText(0, 2, "=SUM(A1:B1)");
+    sheet.rows.setCellText(2, 1, "=SEQUENCE(2,2)");
+    sheet.rows.setCell(200, 40, { style: 0 });
+    const engine = new FormulaEngine();
+    engine.attach(book);
+    engine.recalculate(sheet);
+
+    expect(new TextDecoder().decode(await writeCsvSheet(sheet).arrayBuffer()))
+      .toBe("2,3,5\r\n\r\n,1,2\r\n,3,4\r\n");
+  });
+
+  it("protects single-column data from auto-detection of alternate separators", async () => {
+    const sheet = parseCsvWorkbook(bytes("data")).active();
+    sheet.rows.setCellText(0, 0, "A;B");
+    sheet.rows.setCellText(1, 0, "C;D");
+    const reopened = parseCsvWorkbook(await writeCsvSheet(sheet).arrayBuffer()).active();
+    expect(reopened.getCell(0, 0)?.text).toBe("A;B");
+    expect(reopened.getCell(1, 0)?.text).toBe("C;D");
+    expect(reopened.getCell(0, 1)).toBeUndefined();
   });
 });

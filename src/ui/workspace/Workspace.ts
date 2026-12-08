@@ -51,6 +51,7 @@ import { canInsertFormulaReference } from "../../formula/formulaAssistance";
 import { FormulaAssist } from "../formulabar/FormulaAssist";
 import { FORMULA_ITEMS, formulaStub } from "../../formula/FormulaInsert";
 import { FormulaEngine } from "../../formula/FormulaEngine";
+import { writeCsvSheet } from "../../io/csv/writeCsvSheet";
 import { WorkbookReader } from "../../io/json/WorkbookReader";
 import { WorkbookWriter } from "../../io/json/WorkbookWriter";
 import { cellDisplay, cellEditText, cellNoteText, cloneCell, isFormula } from "../../model/Cell";
@@ -187,9 +188,14 @@ export class Workspace implements EditHost {
   selectedImageId: number | undefined;
   private paintFormat: { sheet: Sheet; range: CellRange; styles: Array<Array<CellStyle | undefined>> } | null = null;
   private workbookCaption?: string;
+  private workbookSaveFormat: "csv" | "xlsx" = "xlsx";
 
   get caption(): string {
     return this.workbookCaption ?? t("未命名工作簿");
+  }
+
+  get saveFormat(): "csv" | "xlsx" {
+    return this.workbookSaveFormat;
   }
   captionMeta: Array<{ label: string; value: string }> = [];
   onHistoryPersist?: () => void;
@@ -725,6 +731,7 @@ export class Workspace implements EditHost {
     this.clipboard.clear();
     this.cancelPaintFormat(false);
     this.workbookCaption = undefined;
+    this.workbookSaveFormat = "xlsx";
     this.cancelEdit();
     this.scroll.scrollLeft = 0;
     this.scroll.scrollTop = 0;
@@ -742,7 +749,11 @@ export class Workspace implements EditHost {
     });
   }
 
-  private async loadWorkbook(caption: string | undefined, read: (signal: AbortSignal) => Promise<Workbook>, valuesReady = true): Promise<void> {
+  private async loadWorkbook(
+    caption: string | undefined,
+    read: (signal: AbortSignal) => Promise<Workbook>,
+    { valuesReady = true, saveFormat = "xlsx" }: { valuesReady?: boolean; saveFormat?: "csv" | "xlsx" } = {},
+  ): Promise<void> {
     this.openingWorkbook?.abort();
     const opening = new AbortController();
     this.openingWorkbook = opening;
@@ -753,7 +764,7 @@ export class Workspace implements EditHost {
     } finally {
       if (this.openingWorkbook === opening) this.openingWorkbook = undefined;
     }
-    this.replaceWorkbook(book, caption, valuesReady);
+    this.replaceWorkbook(book, caption, valuesReady, saveFormat);
   }
 
   async applyTemplate(buffer: ArrayBuffer): Promise<{
@@ -768,7 +779,7 @@ export class Workspace implements EditHost {
     const template = await new XlsxReader().read(buffer);
     if (this.isReadOnly()) throw new Error(t("当前处于只读模式。"));
     const result = applyTemplateToWorkbook(this.workbook, template);
-    this.replaceWorkbook(this.workbook, this.caption);
+    this.replaceWorkbook(this.workbook, this.caption, false, this.saveFormat);
     return result;
   }
 
@@ -782,7 +793,7 @@ export class Workspace implements EditHost {
       await this.loadWorkbook(file.name, async (signal) => {
         const { loadCsvWorkbook } = await import("../../io/csv/loadCsvWorkbook");
         return loadCsvWorkbook(file, signal);
-      });
+      }, { saveFormat: "csv" });
       return;
     }
     if (name.endsWith(".xls")) {
@@ -796,10 +807,12 @@ export class Workspace implements EditHost {
       const text = await file.text();
       signal.throwIfAborted();
       return this.reader.read(JSON.parse(text) as unknown);
-    }, false);
+    }, { valuesReady: false });
   }
 
-  private replaceWorkbook(book: Workbook, caption: string | undefined, valuesReady = false): void {
+  private replaceWorkbook(
+    book: Workbook, caption: string | undefined, valuesReady = false, saveFormat: "csv" | "xlsx" = "xlsx",
+  ): void {
     this.openingWorkbook?.abort();
     this.formulaBarCancel?.();
     this.printUi.close();
@@ -831,6 +844,7 @@ export class Workspace implements EditHost {
     this.noteEditor.hide();
     this.noteTip.hide();
     this.workbookCaption = caption;
+    this.workbookSaveFormat = saveFormat;
     this.cellBadges.clearAll();
     this.cancelEdit();
     this.scroll.scrollLeft = 0;
@@ -840,6 +854,10 @@ export class Workspace implements EditHost {
 
   exportJson(): WorkbookJson {
     return this.writer.write(this.workbook);
+  }
+
+  exportCsv(): Blob {
+    return writeCsvSheet(this.sheet());
   }
 
   async exportXlsx(persistedCheckmarksOnly = false): Promise<ArrayBuffer> {

@@ -2,7 +2,7 @@
 
 简体中文 · [English](README.en.md)
 
-hump-office Spreadsheet 是一款开源的在线 Excel 表格编辑器，支持中文和英文界面。可以在浏览器打开 XLSX、未加密的旧版 XLS 和 CSV 文件，编辑 Excel 公式、图表和单元格样式，预览打印效果，并下载 XLSX 工作簿。
+hump-office Spreadsheet 是一款开源的在线 Excel 表格编辑器，支持中文和英文界面。可以在浏览器打开 XLSX、未加密的旧版 XLS 和 CSV 文件，编辑 Excel 公式、图表和单元格样式，预览打印效果，并按文件类型保存为 XLSX 或 CSV。
 
 ## 在线 Demo
 
@@ -28,7 +28,7 @@ hump-office Spreadsheet 是一款开源的在线 Excel 表格编辑器，支持�
 
 | 功能 | 支持内容 |
 | --- | --- |
-| 文件与工作表 | 新建工作簿，打开 `.xlsx`、未加密的 Excel 97–2003（BIFF8）`.xls` 和 `.csv`，统一保存为 `.xlsx`。支持新增、搜索、重命名、隐藏、删除和拖拽重排工作表。 |
+| 文件与工作表 | 新建工作簿，打开 `.xlsx`、未加密的 Excel 97–2003（BIFF8）`.xls` 和 `.csv`。CSV 文件保存为 `.csv`，其他工作簿保存为 `.xlsx`。支持新增、搜索、重命名、隐藏、删除和拖拽重排工作表。 |
 | 编辑与整理 | 支持中文输入法、撤销与重做、选择性粘贴、格式刷、拖拽填充、合并与拆分单元格。可插删或隐藏行列，批量调整行高列宽，跨表查找和替换，按值筛选与排序。右键菜单按单元格、行或列显示对应命令。 |
 | 样式与边框 | 设置字体、对齐、文本方向、自动换行和数字格式。支持条件格式与色阶、条纹表格、单元格样式。可以应用预设边框，选择颜色和线型，绘制或擦除框线，并预览内框线、外框线和对角线。 |
 | Excel 公式 | 支持 `SUM`、`IF`、`XLOOKUP`、`SUMIFS`、`TEXTJOIN` 等常用函数，以及 `UNIQUE` 和 `SEQUENCE` 溢出计算。支持函数补全、参数提示、跨表点选引用、高亮引用区和手动重算。 |
@@ -46,7 +46,7 @@ flowchart LR
     History --> Model
     Model <--> Formula["FormulaEngine"]
     Model --> Display["Canvas 网格和图表"]
-    Model --> Export["XlsxWriter 生成 XLSX"]
+    Model --> Export["生成 XLSX 或 CSV"]
     Export --> Download["浏览器下载"]
 ```
 
@@ -54,7 +54,7 @@ flowchart LR
 2. **工作簿模型**以 `Workbook` 管理工作表，每张 `Sheet` 稀疏存储单元格与行列设置，单元格通过样式索引引用样式。文本输入、格式设置等操作通过编辑命令更新模型，`History` 保存撤销和重做记录。[数据模型](src/model) · [编辑命令](src/edit)
 3. **公式引擎**解析公式并记录单元格与区域的依赖关系。编辑数据后顺着依赖关系重算受影响的公式，处理跨表引用和动态数组溢出。[公式引擎](src/formula/FormulaEngine.ts)
 4. **交互与绘制**根据滚动位置计算可见范围，由 Canvas 绘制网格与浮动内容。鼠标位置映射到单元格坐标，编辑时由输入控件接收键盘和输入法事件。[工作区](src/ui/workspace/Workspace.ts) · [绘制层](src/render)
-5. **保存**时，XLSX 写入器将模型转换为工作簿文件，浏览器将生成的文件下载到本地。[XLSX 写入器](src/io/xlsx/XlsxWriter.ts)
+5. **保存**时，浏览器下载生成的 XLSX 或 CSV 文件。CSV 保存当前工作表的值，公式以计算结果写入。[XLSX 写入器](src/io/xlsx/XlsxWriter.ts) · [CSV 写入器](src/io/csv/writeCsvSheet.ts)
 
 ## 本地运行
 
@@ -81,7 +81,7 @@ npm run build     # 类型检查并生成 dist/
 2. 双击单元格编辑数据，在公式栏查看或修改公式。使用 **开始** 选项卡设置样式和边框。
 3. 选中表头和数据，在 **插入** 选项卡选择图表类型。双击图表可调整标题及数据区域。
 4. 使用 **页面布局** 调整打印设置，再点击右上角的 **打印** 图标查看预览。
-5. 点击右上角的 **保存** 图标下载 `.xlsx` 文件。
+5. 点击右上角的 **保存** 图标下载工作簿。打开的 CSV 保存为 `.csv`，其他工作簿保存为 `.xlsx`。
 
 | 操作 | Windows / Linux | macOS |
 | --- | --- | --- |
