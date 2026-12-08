@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { ResizeCommand, captureDimensionSizes } from "../../edit/ResizeCommand";
 import { ReplaceCellsCommand, type CellReplacement } from "../../edit/ReplaceCellsCommand";
 import { translateFormula } from "../../edit/fillSeries";
@@ -128,7 +129,7 @@ export class HomeCommands {
     if (!textOnly && ws.clipboard.payload && (!text || text === ws.clipboard.toTsv())) ws.pasteInternal();
     else if (text) ws.pasteTsv(text);
     else if (textOnly && ws.clipboard.payload) ws.pasteTsv(ws.clipboard.toTsv());
-    else window.alert("未读取到可粘贴的内容。可使用系统粘贴快捷键重试。");
+    else window.alert(t("未读取到可粘贴的内容。可使用系统粘贴快捷键重试。"));
   }
 
   private fill(direction: FillDirection): void {
@@ -194,7 +195,7 @@ export class HomeCommands {
         return;
       }
       if (hasValue(sheet.getCell(ri, ci)) || sheet.merges.getFirstIncludes(ri, ci)) {
-        window.alert("请为结果留出空白单元格。");
+        window.alert(t("请为结果留出空白单元格。"));
         return;
       }
       const source = horizontal
@@ -233,13 +234,13 @@ export class HomeCommands {
       let first: number | string | undefined;
       let second: number | undefined;
       if (kind === "text") {
-        first = window.prompt("突出显示包含以下文本的单元格")?.trim();
+        first = window.prompt(t("突出显示包含以下文本的单元格"))?.trim();
         if (!first) return;
       } else if (kind !== "duplicate") {
-        first = askNumber(kind === "between" ? "输入下限" : "输入条件数值", "0");
+        first = askNumber(kind === "between" ? t("输入下限") : t("输入条件数值"), "0");
         if (first === undefined) return;
         if (kind === "between") {
-          second = askNumber("输入上限", String(first));
+          second = askNumber(t("输入上限"), String(first));
           if (second === undefined) return;
           if (first > second) [first, second] = [second, first];
         }
@@ -263,13 +264,13 @@ export class HomeCommands {
       return;
     }
     if (!target.multiple() || sheet.merges.intersects(target)) {
-      window.alert("请选择至少两个未合并的单元格。");
+      window.alert(t("请选择至少两个未合并的单元格。"));
       return;
     }
     const previous = sheet.styledTables;
     const existing = previous.find((table) => CellRange.valueOf(table.ref).intersects(target));
     if (existing && !CellRange.valueOf(existing.ref).equals(target)) {
-      window.alert("选区与现有表格重叠，请选择整张表格后修改样式。");
+      window.alert(t("选区与现有表格重叠，请选择整张表格后修改样式。"));
       return;
     }
     const headers = new Set<string>();
@@ -312,7 +313,7 @@ export class HomeCommands {
     const indexes = ws.selection.dimensionIndexes(axis);
     const currentSize = (index: number) => rowAxis ? sheet.rows.getHeight(index) : sheet.cols.getWidth(index);
     const initial = currentSize(indexes.values().next().value ?? 0);
-    const size = automatic ? undefined : askNumber(rowAxis ? "输入行高（像素）" : "输入列宽（像素）", String(initial));
+    const size = automatic ? undefined : askNumber(rowAxis ? t("输入行高（像素）") : t("输入列宽（像素）"), String(initial));
     if (!automatic && (size === undefined || size <= 0)) return;
     const before = captureDimensionSizes(sheet, axis, indexes);
     const auto = automatic ? fitSizes(sheet, axis, indexes) : new Map<number, number>();
@@ -336,7 +337,7 @@ export class HomeCommands {
     if (filterBounds || (table?.header && range.sri === tableBounds?.sri)) range.sri += 1;
     if (range.rowCount() < 2 || !this.canEdit(range)) return;
     if (sheet.merges.intersects(range)) {
-      window.alert("排序区域含合并单元格，请先取消合并。");
+      window.alert(t("排序区域含合并单元格，请先取消合并。"));
       return;
     }
     const column = ws.selection.ci;
@@ -392,12 +393,12 @@ export class HomeCommands {
 
   private goTo(): void {
     const ws = this.workspace;
-    const ref = window.prompt("输入单元格或区域地址", ws.selection.range.toString());
+    const ref = window.prompt(t("输入单元格或区域地址"), ws.selection.range.toString());
     if (ref === null) return;
     const range = parseHomeRange(ref.trim());
     const sheet = ws.sheet();
     if (!range || range.eri >= sheet.rows.len || range.eci >= sheet.cols.len) {
-      window.alert("地址超出当前工作表范围。");
+      window.alert(t("地址超出当前工作表范围。"));
       return;
     }
     ws.revealCell(ws.workbook.activeIndex, range.sri, range.sci);
@@ -429,7 +430,7 @@ export class HomeCommands {
     }
     const ranges = [...found.values()];
     if (!ranges.length) {
-      window.alert("没有找到匹配的单元格。");
+      window.alert(t("没有找到匹配的单元格。"));
       return;
     }
     const [first, ...others] = ranges;
@@ -442,11 +443,11 @@ export class HomeCommands {
   private openAddIns(): void {
     const dialog = document.createElement("dialog");
     dialog.className = "ho-home-add-ins";
-    dialog.setAttribute("aria-label", "内置加载项");
-    dialog.innerHTML = `<h2>内置加载项</h2><form method="dialog">
-      <button value="trim">清理选区文本空格</button>
-      <button value="references">查看当前公式的引用</button>
-      <button value="close">关闭</button>
+    dialog.setAttribute("aria-label", t("内置加载项"));
+    dialog.innerHTML = `<h2>${t("内置加载项")}</h2><form method="dialog">
+      <button value="trim">${t("清理选区文本空格")}</button>
+      <button value="references">${t("查看当前公式的引用")}</button>
+      <button value="close">${t("关闭")}</button>
     </form>`;
     document.body.append(dialog);
     dialog.addEventListener("close", () => {
@@ -482,7 +483,7 @@ export class HomeCommands {
     const refs = cellIsFormula(cell, ws.sheet().getCellStyle(ws.selection.ri, ws.selection.ci))
       ? scanFormulaRefs(cell?.text ?? "", ws.sheet().name)
       : [];
-    window.alert(refs.length ? [...new Set(refs.map((item) => item.raw))].join("\n") : "当前单元格没有公式引用。");
+    window.alert(refs.length ? [...new Set(refs.map((item) => item.raw))].join("\n") : t("当前单元格没有公式引用。"));
   }
 
   private addSheet(): void {
@@ -517,7 +518,7 @@ export class HomeCommands {
       return;
     }
     const workbook = ws.workbook;
-    if (workbook.visibleSheetIndices().length <= 1 || !window.confirm(`删除工作表“${ws.sheet().name}”？`)) return;
+    if (workbook.visibleSheetIndices().length <= 1 || !window.confirm(t("删除工作表“{0}”？", ws.sheet().name))) return;
     const index = workbook.activeIndex;
     const sheet = ws.sheet();
     this.change(() => {
@@ -556,7 +557,7 @@ function askNumber(title: string, initial: string): number | undefined {
   const answer = window.prompt(title, initial);
   if (answer === null) return undefined;
   if (!answer.trim() || !Number.isFinite(Number(answer))) {
-    window.alert("请输入有效数字。");
+    window.alert(t("请输入有效数字。"));
     return undefined;
   }
   return Number(answer);

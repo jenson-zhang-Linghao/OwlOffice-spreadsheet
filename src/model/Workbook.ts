@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import type { FileSharing, WorkbookProtection } from "./WorkbookProtection";
 import { Sheet, type SheetVisibility } from "./Sheet";
 import { renameFormulaSheet } from "../formula/formulaRefs";
@@ -13,25 +14,25 @@ const CELL_MARKS_NAME = "__so_cell_marks";
 export function validateSheetName(name: string, sheets: Sheet[], index: number): string | undefined {
   const next = name.trim();
   if (!next) {
-    return "工作表名称不能为空";
+    return t("工作表名称不能为空");
   }
   if (next.length > 31) {
-    return "工作表名称不能超过 31 个字符";
+    return t("工作表名称不能超过 31 个字符");
   }
   if (INVALID_SHEET_CHARS.test(next)) {
-    return "工作表名称不能包含 : \\ / ? * [ ]";
+    return t("工作表名称不能包含 : \\ / ? * [ ]");
   }
   if (next.startsWith("'") || next.endsWith("'")) {
-    return "工作表名称不能以引号开头或结尾";
+    return t("工作表名称不能以引号开头或结尾");
   }
   if (next === CHECKMARKS_NAME || next === EDITABLES_NAME || next === CELL_MARKS_NAME) {
-    return "该名称不可用";
+    return t("该名称不可用");
   }
   const taken = sheets.some((sheet, i) => (
     i !== index && sheet.name.trim().toLowerCase() === next.toLowerCase()
   ));
   if (taken) {
-    return "已存在同名工作表";
+    return t("已存在同名工作表");
   }
   return undefined;
 }

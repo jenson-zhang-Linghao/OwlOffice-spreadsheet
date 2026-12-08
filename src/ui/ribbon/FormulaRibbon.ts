@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { FORMULA_ITEMS, formulasInGroup, type FormulaItem } from "../../formula/FormulaInsert";
 import { RibbonIcons, ribbonOutline } from "./RibbonIcons";
 import { overflowRibbonMarkup } from "./RibbonOverflow";
@@ -10,32 +11,32 @@ const autoSum = [["SUM", "求和"], ["AVERAGE", "平均值"], ["COUNT", "计数"
 
 export function formulaRibbonMarkup(): string {
   return overflowRibbonMarkup("formula", `
-    ${group("函数库", `
-      ${command("formula-insert", "插入函数", RibbonIcons.fx)}
+    ${group(t("函数库"), `
+      ${command("formula-insert", t("插入函数"), RibbonIcons.fx)}
       <div class="ho-sheet-drop ho-sheet-formula-sum">
-        ${command("autosum-SUM", "自动求和", RibbonIcons.sigma)}
-        <button type="button" class="ho-sheet-formula-sum-options" data-drop-toggle aria-label="自动求和选项" aria-expanded="false">${RibbonIcons.chevron}</button>
+        ${command("autosum-SUM", t("自动求和"), RibbonIcons.sigma)}
+        <button type="button" class="ho-sheet-formula-sum-options" data-drop-toggle aria-label="${t("自动求和选项")}" aria-expanded="false">${RibbonIcons.chevron}</button>
         <div class="ho-sheet-border-menu">
-          ${autoSum.map(([name, label]) => `<button type="button" data-act="autosum-${name}">${label}</button>`).join("")}
+          ${autoSum.map(([name, label]) => `<button type="button" data-act="autosum-${name}">${t(label)}</button>`).join("")}
         </div>
       </div>
-      ${category("最近使用", star, "", { recent: true })}
-      ${category("财务", RibbonIcons.currency, items(formulasInGroup("财务")))}
-      ${category("逻辑", RibbonIcons.logic, items(formulasInGroup("逻辑")))}
-      ${category("文本", RibbonIcons.textA, items(formulasInGroup("文本")))}
-      ${category("日期和时间", RibbonIcons.date, items(formulasInGroup("日期")), { caption: "日期和<br>时间" })}
-      ${category("查找和引用", RibbonIcons.lookup, items(formulasInGroup("查找")), { caption: "查找和<br>引用" })}
-      ${category("数学和三角函数", RibbonIcons.math, items(formulasInGroup("数学")), { caption: "数学和<br>三角函数" })}
-      ${category("其他函数", RibbonIcons.more, `
-        <div class="ho-sheet-formula-group-label">统计</div>
+      ${category(t("最近使用"), star, "", { recent: true })}
+      ${category(t("财务"), RibbonIcons.currency, items(formulasInGroup("财务")))}
+      ${category(t("逻辑"), RibbonIcons.logic, items(formulasInGroup("逻辑")))}
+      ${category(t("文本"), RibbonIcons.textA, items(formulasInGroup("文本")))}
+      ${category(t("日期和时间"), RibbonIcons.date, items(formulasInGroup("日期")))}
+      ${category(t("查找和引用"), RibbonIcons.lookup, items(formulasInGroup("查找")))}
+      ${category(t("数学和三角函数"), RibbonIcons.math, items(formulasInGroup("数学")))}
+      ${category(t("其他函数"), RibbonIcons.more, `
+        <div class="ho-sheet-formula-group-label">${t("统计")}</div>
         ${items(formulasInGroup("统计"))}
       `)}
     `)}
-    ${group("公式审核", command("formula-show", "显示公式", show))}
-    ${group("计算", `
+    ${group(t("公式审核"), command("formula-show", t("显示公式"), show))}
+    ${group(t("计算"), `
       <div class="ho-home-stack">
-        ${command("formula-calculate-now", "立即计算", calculator, false)}
-        ${command("formula-calculate-sheet", "计算工作表", worksheetCalc, false)}
+        ${command("formula-calculate-now", t("立即计算"), calculator, false)}
+        ${command("formula-calculate-sheet", t("计算工作表"), worksheetCalc, false)}
       </div>
     `)}
   `);
@@ -64,10 +65,10 @@ function command(action: string, label: string, icon: string, large = true): str
   return `<button type="button" class="ho-home-command${large ? " ho-home-large" : ""}" data-act="${action}" title="${label}">${icon}<span>${label}</span></button>`;
 }
 
-function category(label: string, icon: string, contents: string, { caption = label, recent = false }: { caption?: string; recent?: boolean } = {}): string {
+function category(label: string, icon: string, contents: string, { recent = false }: { recent?: boolean } = {}): string {
   return `<div class="ho-sheet-drop ho-sheet-function-category">
     <button type="button" class="ho-home-menu-toggle ho-home-large" data-drop-toggle aria-expanded="false" title="${label}"${recent ? " disabled" : ""}>
-      ${icon}<span>${caption}</span>${RibbonIcons.chevron}
+      ${icon}<span>${label}</span>${RibbonIcons.chevron}
     </button>
     <div class="ho-sheet-border-menu ho-sheet-function-menu"${recent ? " data-recent-functions" : ""}>${contents}</div>
   </div>`;
@@ -75,5 +76,5 @@ function category(label: string, icon: string, contents: string, { caption = lab
 
 function items(list: FormulaItem[]): string {
   return list.map(({ name, label }) =>
-    `<button type="button" data-formula="${name}" title="${label}"><strong>${name}</strong><span>${label}</span></button>`).join("");
+    `<button type="button" data-formula="${name}" title="${t(label)}"><strong>${name}</strong><span>${t(label)}</span></button>`).join("");
 }

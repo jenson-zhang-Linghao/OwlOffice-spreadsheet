@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { CHART_TYPES, type ChartKind } from "../../model/SheetChart";
 import { RibbonIcons, ribbonOutline } from "./RibbonIcons";
 import { overflowRibbonMarkup } from "./RibbonOverflow";
@@ -14,24 +15,24 @@ const chartIcons: Record<ChartKind, string> = {
 };
 
 export function insertRibbonMarkup(): string {
-  const primaryCharts = CHART_TYPES.slice(0, 4).map(({ id, label }) => command(`insert-chart-${id}`, label, chartIcons[id])).join("");
-  const secondaryCharts = CHART_TYPES.slice(4).map(({ id, label }) => command(`insert-chart-${id}`, label, chartIcons[id])).join("");
+  const primaryCharts = CHART_TYPES.slice(0, 4).map(({ id, label }) => command(`insert-chart-${id}`, t(label), chartIcons[id])).join("");
+  const secondaryCharts = CHART_TYPES.slice(4).map(({ id, label }) => command(`insert-chart-${id}`, t(label), chartIcons[id])).join("");
   return overflowRibbonMarkup("insert", `
-    ${group("表格", command("table-green", "表格", RibbonIcons.tableFormat, true))}
-    ${group("插图", command("insert-image", "图片", RibbonIcons.image, true))}
-    ${group("图表", `
-      ${command("insert-chart-recommended", "推荐的图表", chartIcons.column, true)}
+    ${group(t("表格"), command("table-green", t("表格"), RibbonIcons.tableFormat, true))}
+    ${group(t("插图"), command("insert-image", t("图片"), RibbonIcons.image, true))}
+    ${group(t("图表"), `
+      ${command("insert-chart-recommended", t("推荐的图表"), chartIcons.column, true)}
       <div class="ho-sheet-insert-chart-types">
         <div class="ho-sheet-row">${primaryCharts}</div>
         <div class="ho-sheet-row">${secondaryCharts}</div>
       </div>
     `)}
-    ${group("图表操作", `
-      ${command("edit-chart", "编辑图表", RibbonIcons.paint, true)}
-      ${command("delete-chart", "删除图表", RibbonIcons.deleteCells, true)}
+    ${group(t("图表操作"), `
+      ${command("edit-chart", t("编辑图表"), RibbonIcons.paint, true)}
+      ${command("delete-chart", t("删除图表"), RibbonIcons.deleteCells, true)}
     `)}
-    ${group("批注和公式", command("edit-note", "备注", RibbonIcons.note, true)
-      + command("show-formula-tab", "公式", RibbonIcons.fx, true))}
+    ${group(t("批注和公式"), command("edit-note", t("备注"), RibbonIcons.note, true)
+      + command("show-formula-tab", t("公式"), RibbonIcons.fx, true))}
   `);
 }
 

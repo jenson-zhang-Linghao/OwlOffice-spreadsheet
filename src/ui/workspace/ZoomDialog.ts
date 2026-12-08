@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { MAX_SHEET_ZOOM, MIN_SHEET_ZOOM } from "../../shared/sheetZoom";
 import type { Workspace } from "./Workspace";
 
@@ -8,23 +9,23 @@ export function openZoomDialog(workspace: Workspace): void {
   const sheet = workspace.sheet();
   const zoom = workspace.sheetZoom();
   dialog.className = "ho-sheet-page-dialog ho-sheet-zoom-dialog";
-  dialog.setAttribute("aria-label", "缩放");
+  dialog.setAttribute("aria-label", t("缩放"));
   dialog.innerHTML = `
     <form novalidate>
-      <h2>缩放</h2>
+      <h2>${t("缩放")}</h2>
       <fieldset>
-        <legend>缩放比例</legend>
+        <legend>${t("缩放比例")}</legend>
         ${presets.map((percent) => `
           <label><input type="radio" name="mode" value="${percent}"${percent === zoom ? " checked" : ""}> ${percent}%</label>
         `).join("")}
-        <label><input type="radio" name="mode" value="selection"> 缩放到所选比例</label>
+        <label><input type="radio" name="mode" value="selection"> ${t("缩放到所选比例")}</label>
         <div class="ho-sheet-zoom-custom">
-          <label><input type="radio" name="mode" value="custom"${presets.includes(zoom) ? "" : " checked"}> 自定义</label>
-          <input type="number" name="percent" min="${MIN_SHEET_ZOOM}" max="${MAX_SHEET_ZOOM}" step="1" value="${zoom}" aria-label="自定义缩放比例"> %
+          <label><input type="radio" name="mode" value="custom"${presets.includes(zoom) ? "" : " checked"}> ${t("自定义")}</label>
+          <input type="number" name="percent" min="${MIN_SHEET_ZOOM}" max="${MAX_SHEET_ZOOM}" step="1" value="${zoom}" aria-label="${t("自定义缩放比例")}"> %
         </div>
       </fieldset>
       <p class="ho-sheet-page-error" role="status"></p>
-      <footer><button type="button" data-cancel>取消</button><button type="submit">确定</button></footer>
+      <footer><button type="button" data-cancel>${t("取消")}</button><button type="submit">${t("确定")}</button></footer>
     </form>
   `;
   const form = dialog.querySelector("form")!;
@@ -47,7 +48,7 @@ export function openZoomDialog(workspace: Workspace): void {
       workspace.zoomToSelection();
     } else if (mode === "custom") {
       if (!custom.value || !custom.validity.valid) {
-        error.textContent = `请输入 ${MIN_SHEET_ZOOM} 到 ${MAX_SHEET_ZOOM} 之间的整数。`;
+        error.textContent = t("请输入 {0} 到 {1} 之间的整数。", MIN_SHEET_ZOOM, MAX_SHEET_ZOOM);
         custom.setAttribute("aria-invalid", "true");
         custom.focus();
         return;

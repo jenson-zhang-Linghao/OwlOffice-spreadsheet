@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import { FORMULA_ITEMS, type FormulaItem } from "./FormulaInsert";
 
 const signatures: Record<string, string> = {
@@ -122,6 +123,6 @@ export function formulaArgumentHint(text: string, cursor: number): { name: strin
   if (!text.trimStart().startsWith("=")) return undefined;
   const call = context(text, cursor).call;
   if (!call) return undefined;
-  const args = signatures[call.name] ? signatures[call.name].split(", ") : [];
+  const args = signatures[call.name] ? t(signatures[call.name]).split(", ") : [];
   return { name: call.name, args, active: args.at(-1) === "…" ? Math.min(call.argument, args.length - 1) : call.argument };
 }

@@ -1,3 +1,4 @@
+import { mountLocalized, t } from "../../i18n/locale";
 import { BORDER_TOOLS } from "../../model/BorderLines";
 import { xy2expr } from "../../shared/alphabet";
 import { MAX_SHEET_ZOOM, MIN_SHEET_ZOOM } from "../../shared/sheetZoom";
@@ -25,36 +26,39 @@ export class StatusBar {
   private feedbackTimer = 0;
   private statusClicks = 0;
   private lastStatusClick = 0;
+  private saveStatus = "";
 
   constructor(host: HTMLElement, private readonly workspace: Workspace) {
     this.el = host;
     host.classList.add("ho-sheet-statusbar");
-    host.innerHTML = `
-      <div class="ho-sheet-statusbar-left">
-        <button type="button" data-status-mode>就绪</button>
-        <span data-status-range></span>
-        <span class="ho-sheet-save-status" data-save-status role="status"></span>
-        <span class="ho-sheet-status-feedback" role="status"></span>
-      </div>
-      <div class="ho-sheet-statusbar-right">
-        <div class="ho-sheet-statusbar-stats" data-status-stats>
-          ${SELECTION_METRICS.map(({ id }) => `<button type="button" class="ho-sheet-statusbar-stat" data-stat="${id}" hidden></button>`).join("")}
+    mountLocalized(host, () => {
+      host.innerHTML = `
+        <div class="ho-sheet-statusbar-left">
+          <button type="button" data-status-mode>${t("就绪")}</button>
+          <span data-status-range></span>
+          <span class="ho-sheet-save-status" data-save-status role="status"></span>
+          <span class="ho-sheet-status-feedback" role="status"></span>
         </div>
-        <button type="button" class="ho-sheet-status-settings" title="状态栏统计设置" aria-label="状态栏统计设置" aria-expanded="false">
-          ${ribbonOutline('<path d="M4.5 7h15m-15 5h15m-15 5h15M8 5v4m8 1v4m-6 1v4"/>')}
-        </button>
-        <div class="ho-sheet-status-zoom" role="group" aria-label="工作表缩放">
-          <button type="button" data-zoom-out title="缩小工作表" aria-label="缩小工作表">
-            ${ribbonOutline('<path d="M5 12h14"/>')}
+        <div class="ho-sheet-statusbar-right">
+          <div class="ho-sheet-statusbar-stats" data-status-stats>
+            ${SELECTION_METRICS.map(({ id }) => `<button type="button" class="ho-sheet-statusbar-stat" data-stat="${id}" hidden></button>`).join("")}
+          </div>
+          <button type="button" class="ho-sheet-status-settings" title="${t("状态栏统计设置")}" aria-label="${t("状态栏统计设置")}" aria-expanded="false">
+            ${ribbonOutline('<path d="M4.5 7h15m-15 5h15m-15 5h15M8 5v4m8 1v4m-6 1v4"/>')}
           </button>
-          <input type="range" min="${MIN_SHEET_ZOOM}" max="${MAX_SHEET_ZOOM}" step="1" aria-label="工作表缩放比例" data-zoom-slider>
-          <button type="button" data-zoom-in title="放大工作表" aria-label="放大工作表">
-            ${ribbonOutline('<path d="M5 12h14m-7-7v14"/>')}
-          </button>
-          <button type="button" data-zoom-level title="打开缩放对话框"></button>
+          <div class="ho-sheet-status-zoom" role="group" aria-label="${t("工作表缩放")}">
+            <button type="button" data-zoom-out title="${t("缩小工作表")}" aria-label="${t("缩小工作表")}">
+              ${ribbonOutline('<path d="M5 12h14"/>')}
+            </button>
+            <input type="range" min="${MIN_SHEET_ZOOM}" max="${MAX_SHEET_ZOOM}" step="1" aria-label="${t("工作表缩放比例")}" data-zoom-slider>
+            <button type="button" data-zoom-in title="${t("放大工作表")}" aria-label="${t("放大工作表")}">
+              ${ribbonOutline('<path d="M5 12h14m-7-7v14"/>')}
+            </button>
+            <button type="button" data-zoom-level title="${t("打开缩放对话框")}"></button>
+          </div>
         </div>
-      </div>
-    `;
+      `;
+    });
     this.modeEl = host.querySelector("[data-status-mode]")!;
     this.rangeEl = host.querySelector("[data-status-range]")!;
     this.saveEl = host.querySelector("[data-save-status]")!;
@@ -67,9 +71,11 @@ export class StatusBar {
     this.zoomLevel = host.querySelector("[data-zoom-level]")!;
     this.menu = document.createElement("section");
     this.menu.className = "ho-sheet-contextmenu ho-sheet-status-options";
-    this.menu.setAttribute("aria-label", "状态栏统计设置");
-    this.menu.innerHTML = SELECTION_METRICS.map(({ label, visible }) =>
-      `<label><input type="checkbox"${visible ? " checked" : ""}> ${label}</label>`).join("");
+    mountLocalized(this.menu, () => {
+      this.menu.setAttribute("aria-label", t("状态栏统计设置"));
+      this.menu.innerHTML = SELECTION_METRICS.map(({ label, visible }) =>
+        `<label><input type="checkbox"${visible ? " checked" : ""}> ${t(label)}</label>`).join("");
+    });
     this.menu.addEventListener("change", () => this.sync());
     this.modeEl.addEventListener("click", this.onModeClick);
     this.modeEl.addEventListener("pointerleave", this.resetStatusClicks);
@@ -88,18 +94,20 @@ export class StatusBar {
   }
 
   setSaveStatus(message: string, failed = false): void {
-    this.saveEl.textContent = message;
+    this.saveStatus = message;
+    this.saveEl.textContent = t(message);
     this.saveEl.classList.toggle("is-dirty", failed);
   }
 
   sync(): void {
+    this.saveEl.textContent = t(this.saveStatus);
     const ws = this.workspace;
     const sheet = ws.sheet();
     const zoom = ws.sheetZoom();
     this.zoomSlider.value = String(zoom);
     this.zoomSlider.setAttribute("aria-valuetext", `${zoom}%`);
     this.zoomLevel.textContent = `${zoom}%`;
-    this.zoomLevel.setAttribute("aria-label", `${zoom}%，打开缩放对话框`);
+    this.zoomLevel.setAttribute("aria-label", t("{0}%，打开缩放对话框", zoom));
     this.zoomOut.disabled = zoom <= MIN_SHEET_ZOOM;
     this.zoomIn.disabled = zoom >= MAX_SHEET_ZOOM;
     const { ri, ci } = ws.selection;
@@ -109,22 +117,22 @@ export class StatusBar {
     const locked = sheetLocked || (fillLocked && !ws.canEditCell());
     const editable = !readOnly && !locked && (fillLocked || ws.editControlEnabled()) && sheet.hasEditable(ri, ci);
     const control = editable ? sheet.getCellControl(ri, ci)?.kind : undefined;
-    this.modeEl.textContent = readOnly ? "只读"
-      : ws.borderTool ? BORDER_TOOLS[ws.borderTool] : ws.formulaSession?.mode === "point" ? "输入"
-      : ws.editing || ws.formulaSession ? "编辑"
-        : sheetLocked ? "工作表保护"
-          : locked ? "模版锁定"
-          : control === "dropdown" ? "下拉"
-            : control === "switch" ? "开关" : editable ? "可编辑" : "就绪";
+    this.modeEl.textContent = readOnly ? t("只读")
+      : ws.borderTool ? t(BORDER_TOOLS[ws.borderTool]) : ws.formulaSession?.mode === "point" ? t("输入")
+      : ws.editing || ws.formulaSession ? t("编辑")
+        : sheetLocked ? t("工作表保护")
+          : locked ? t("模版锁定")
+          : control === "dropdown" ? t("下拉")
+            : control === "switch" ? t("开关") : editable ? t("可编辑") : t("就绪");
     this.modeEl.classList.toggle("is-locked", readOnly || locked);
     this.modeEl.classList.toggle("is-editable", editable);
-    this.modeEl.title = readOnly ? "当前工作簿处于只读模式"
-      : ws.borderTool ? "按 Esc 退出边框工具"
-        : sheetLocked ? "此格由 Excel 工作表保护锁定" : locked ? "此格由模版锁定，不可修改" : "";
+    this.modeEl.title = readOnly ? t("当前工作簿处于只读模式")
+      : ws.borderTool ? t("按 Esc 退出边框工具")
+        : sheetLocked ? t("此格由 Excel 工作表保护锁定") : locked ? t("此格由模版锁定，不可修改") : "";
     const ranges = ws.selection.ranges();
     const first = ranges[0];
     const address = first.multiple() ? first.toString() : xy2expr(ci, ri);
-    this.rangeEl.textContent = ranges.length > 1 ? `${address} · ${ranges.length} 个区域` : address;
+    this.rangeEl.textContent = ranges.length > 1 ? t("{0} · {1} 个区域", address, ranges.length) : address;
     this.rangeEl.title = ranges.map((range) => range.toString()).join("、");
     const stats = selectionStatsForRanges(sheet, ranges);
     const fields = this.menu.querySelectorAll<HTMLInputElement>("input");
@@ -134,10 +142,10 @@ export class StatusBar {
       button.hidden = !fields[index].checked || numeric === undefined || !Number.isFinite(numeric);
       if (button.hidden || numeric === undefined) return;
       const formatted = formatStatNumber(numeric);
-      const text = `${label} ${formatted}`;
+      const text = `${t(label)} ${formatted}`;
       if (button.textContent !== text) button.textContent = text;
       button.dataset.value = String(numeric);
-      button.title = `复制${label} ${formatted}`;
+      button.title = t("复制{0} {1}", t(label), formatted);
     });
   }
 
@@ -157,10 +165,10 @@ export class StatusBar {
     dialog.setAttribute("aria-labelledby", "ho-sheet-easter-egg-title");
     dialog.innerHTML = `
       <form method="dialog">
-        <h2 id="ho-sheet-easter-egg-title">你找到了 hump-office Spreadsheet 的彩蛋！</h2>
-        <p>感谢大家使用 hump-office Spreadsheet，也感谢每一位分享建议和反馈的朋友。</p>
-        <p>张劲涛（zhangjintao）<br>QQ：770932122</p>
-        <footer><button type="submit" autofocus>确定</button></footer>
+        <h2 id="ho-sheet-easter-egg-title">${t("你找到了 hump-office Spreadsheet 的彩蛋！")}</h2>
+        <p>${t("感谢大家使用 hump-office Spreadsheet，也感谢每一位分享建议和反馈的朋友。")}</p>
+        <p>${t("张劲涛（zhangjintao）")}<br>QQ：770932122</p>
+        <footer><button type="submit" autofocus>${t("确定")}</button></footer>
       </form>
     `;
     dialog.addEventListener("close", () => dialog.remove(), { once: true });
@@ -211,9 +219,9 @@ export class StatusBar {
     if (!value) return;
     try {
       await navigator.clipboard.writeText(value);
-      this.feedbackEl.textContent = "已复制";
+      this.feedbackEl.textContent = t("已复制");
     } catch {
-      this.feedbackEl.textContent = "复制失败";
+      this.feedbackEl.textContent = t("复制失败");
     }
     window.clearTimeout(this.feedbackTimer);
     this.feedbackTimer = window.setTimeout(() => { this.feedbackEl.textContent = ""; }, 1800);

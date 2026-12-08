@@ -1,3 +1,4 @@
+import { mountLocalized, t } from "../../i18n/locale";
 import type { Workspace } from "../workspace/Workspace";
 import { isFormulaText } from "../../formula/formulaEdit";
 import { ribbonOutline } from "../ribbon/RibbonIcons";
@@ -17,15 +18,17 @@ export class FormulaBar {
   constructor(host: HTMLElement, private readonly workspace: Workspace, openFunctionDialog: () => void) {
     this.el = host;
     host.classList.add("ho-sheet-formulabar");
-    host.innerHTML = `
-      <input class="ho-sheet-addr" aria-label="编辑位置" readonly />
-      <button class="ho-sheet-fx" type="button" aria-label="插入函数" title="插入函数">fx</button>
-      <textarea id="ho-sheet-formula-input" class="ho-sheet-fx-input" rows="1" wrap="off"
-        aria-label="公式栏" spellcheck="false" autocomplete="off"></textarea>
-      <button class="ho-sheet-fx-expand" type="button" aria-controls="ho-sheet-formula-input" aria-expanded="false">
-        ${ribbonOutline('<path d="m6 9 6 6 6-6"/>')}
-      </button>
-    `;
+    mountLocalized(host, () => {
+      host.innerHTML = `
+        <input class="ho-sheet-addr" aria-label="${t("编辑位置")}" readonly />
+        <button class="ho-sheet-fx" type="button" aria-label="${t("插入函数")}" title="${t("插入函数")}">fx</button>
+        <textarea id="ho-sheet-formula-input" class="ho-sheet-fx-input" rows="1" wrap="off"
+          aria-label="${t("公式栏")}" spellcheck="false" autocomplete="off"></textarea>
+        <button class="ho-sheet-fx-expand" type="button" aria-controls="ho-sheet-formula-input" aria-expanded="false">
+          ${ribbonOutline('<path d="m6 9 6 6 6-6"/>')}
+        </button>
+      `;
+    });
     this.addr = host.querySelector(".ho-sheet-addr")!;
     this.input = host.querySelector(".ho-sheet-fx-input")!;
     this.expand = host.querySelector(".ho-sheet-fx-expand")!;
@@ -145,12 +148,17 @@ export class FormulaBar {
 
   private syncExpandButton(): void {
     const expanded = this.el.classList.contains("is-expanded");
-    const label = expanded ? "收起公式栏" : "展开公式栏";
+    const label = expanded ? t("收起公式栏") : t("展开公式栏");
     this.expand.title = `${label} (Ctrl+Shift+U)`;
     this.expand.setAttribute("aria-label", label);
     this.expand.setAttribute("aria-expanded", String(expanded));
     this.input.rows = expanded ? 4 : 1;
     this.input.wrap = expanded ? "soft" : "off";
+  }
+
+  refreshLocale(): void {
+    this.syncExpandButton();
+    this.workspace.formulaAssist.refresh(this.input);
   }
 
   commitIfEditing(): void {

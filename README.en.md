@@ -1,0 +1,79 @@
+# hump-office Spreadsheet
+
+[简体中文](README.md) · English
+
+hump-office Spreadsheet is an open-source online spreadsheet and Excel editor. Open local XLSX, Excel 97–2003 XLS, and CSV files, work with formulas, formatting, charts, and multiple sheets, then download an Excel workbook. File processing takes place in the browser.
+
+## Online demo
+
+[Try the English sales demo](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/en/?demo=sales) · [Open a blank workbook](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/en/) · [Product overview](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/en/about/)
+
+Edit cell `B9` on **Sales Overview** to see the totals, attainment rate, and stacked column chart update. Edit a monthly target on **Annual Targets** to try cross-sheet formulas. **Channel Notes** explains the figures. Click **Save Excel Workbook** to download your changes as an `.xlsx` file.
+
+The language button in the upper right switches between English and Simplified Chinese. You can keep working in the same workbook after switching languages.
+
+## Screenshot
+
+![English sales workbook with a formula bar, worksheet tabs, and a stacked column chart](docs/screenshots/workbook-en.png)
+
+## Features
+
+| Area | Capabilities |
+| --- | --- |
+| Files and sheets | Open `.xlsx`, unencrypted Excel 97–2003 BIFF8 `.xls`, and `.csv`. Save as `.xlsx`. Add, find, rename, hide, delete, and reorder sheets. |
+| Editing | Undo and redo, paste special, format painter, fill handle, merge and unmerge cells, resize or hide selected rows and columns, sort and filter, and find or replace across sheets. |
+| Formatting | Set fonts, alignment, wrapping, number formats, and conditional formatting. Apply table styles and cell styles, choose border colors and line styles, and draw or erase borders. |
+| Formulas | Use functions including `SUM`, `IF`, `XLOOKUP`, `SUMIFS`, and `TEXTJOIN`. Work with spilled arrays, autocomplete, argument hints, cross-sheet references, and manual recalculation. |
+| Charts and pictures | Create column, bar, line, area, pie, doughnut, scatter, and radar charts. Column and bar charts support stacked and 100% stacked layouts. Charts update when their source data changes and save with the workbook. Insert and position floating pictures. |
+| Review and protection | Review workbook statistics, add notes and threaded comments, switch to read-only mode, and preserve sheet protection and visibility settings. |
+| View and print | Zoom the grid, freeze panes, see selection statistics, and show or hide gridlines and headings. Set margins, orientation, print areas, page breaks, and repeated titles before previewing pages. |
+
+## How it works
+
+```mermaid
+flowchart LR
+    Input["Local XLSX / XLS / CSV"] --> Reader["Browser file parser"]
+    Reader --> Model["Workbook / Sheet"]
+    UI["Ribbon, grid, and formula bar"] --> History["Edit commands and undo history"]
+    History --> Model
+    Model <--> Formula["FormulaEngine"]
+    Model --> Display["Canvas grid and charts"]
+    Model --> Export["XlsxWriter"]
+    Export --> Download["Browser download"]
+```
+
+1. File parsers use a Web Worker when available. XLSX, BIFF8, and CSV all load into the same workbook model. [File I/O](src/io)
+2. Each sheet stores populated cells and row or column settings sparsely. Shared style indexes keep formatting data compact, and edit commands record undo and redo. [Data model](src/model) · [Edit commands](src/edit)
+3. The formula engine tracks dependencies and recalculates affected formulas after changes. [Formula engine](src/formula/FormulaEngine.ts)
+4. Canvas renders the visible grid, charts, and floating content. Browser input controls handle keyboard and input method events. [Workspace](src/ui/workspace/Workspace.ts) · [Rendering](src/render)
+5. The XLSX writer serializes the workbook for download. [XLSX writer](src/io/xlsx/XlsxWriter.ts)
+
+## Run locally
+
+Use Node.js 20.19 or later in the 20.x series, or Node.js 22.12 or later.
+
+```bash
+git clone https://github.com/jenson-zhang-Linghao/hump-office-spreadsheet.git
+cd hump-office-spreadsheet
+npm ci
+npm run dev
+```
+
+Open the address in the terminal, typically `http://localhost:5173/`. Append `/en/` to open the English editor.
+
+```bash
+npm test
+npm run test:watch
+npm run build
+```
+
+## File compatibility
+
+- XLSX supports common styles, existing validation dropdowns, named ranges, hyperlinks, sheet protection, and hidden sheets.
+- Legacy XLS files may show compatibility notices for charts, older notes, or macros. Some formulas display the result saved in the original file.
+- System clipboard operations use plain text. Copy and paste within the editor can preserve styles.
+- Combination charts, pivot tables, collaborative editing, and editing named ranges or data validation rules are pending.
+
+## License
+
+MIT. [Read the full license](LICENSE).

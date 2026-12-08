@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import {
   CELL_PRIORITIES,
   CELL_SHAPES,
@@ -14,37 +15,37 @@ import {
 export function noteMarkMenuMarkup(includeNotes = true): string {
   return `
     <div class="ho-sheet-mark-menu">
-      <div class="ho-sheet-mark-label">对错标志</div>
+      <div class="ho-sheet-mark-label">${t("对错标志")}</div>
       <div class="ho-sheet-mark-grid ho-sheet-mark-verdicts">
         ${CELL_VERDICTS.map((verdict) => verdictChip(verdict)).join("")}
       </div>
-      <div class="ho-sheet-mark-label">优先级图标</div>
+      <div class="ho-sheet-mark-label">${t("优先级图标")}</div>
       <div class="ho-sheet-mark-grid ho-sheet-mark-priorities">
         ${CELL_PRIORITIES.map((n) => priorityChip(n)).join("")}
       </div>
-      <div class="ho-sheet-mark-label">标记图标</div>
+      <div class="ho-sheet-mark-label">${t("标记图标")}</div>
       <div class="ho-sheet-mark-grid ho-sheet-mark-shapes">
         ${CELL_SHAPES.map((shape) => shapeChip(shape)).join("")}
       </div>
-      <button type="button" data-act="unmark">清除标记</button>
-      <button type="button" data-act="unmark-sheet">清除本页全部标记</button>
+      <button type="button" data-act="unmark">${t("清除标记")}</button>
+      <button type="button" data-act="unmark-sheet">${t("清除本页全部标记")}</button>
       ${includeNotes ? `<div class="ho-sheet-contextmenu-split"></div>
-      <button type="button" data-act="edit-note">插入/编辑备注</button>
-      <button type="button" data-act="delete-note">删除备注</button>` : ""}
+      <button type="button" data-act="edit-note">${t("插入/编辑备注")}</button>
+      <button type="button" data-act="delete-note">${t("删除备注")}</button>` : ""}
     </div>
   `;
 }
 
 function verdictChip(verdict: CellVerdictMark): string {
-  return `<button type="button" class="ho-sheet-mark-chip" data-verdict="${verdict}" title="${VERDICT_LABELS[verdict]}" style="background:${VERDICT_COLORS[verdict]}">${verdictIconSvg(verdict)}</button>`;
+  return `<button type="button" class="ho-sheet-mark-chip" data-verdict="${verdict}" title="${t(VERDICT_LABELS[verdict])}" style="background:${VERDICT_COLORS[verdict]}">${verdictIconSvg(verdict)}</button>`;
 }
 
 function priorityChip(n: number): string {
-  return `<button type="button" class="ho-sheet-mark-chip" data-priority="${n}" title="优先级 ${n}" style="background:${PRIORITY_COLORS[n as 1]}">${n}</button>`;
+  return `<button type="button" class="ho-sheet-mark-chip" data-priority="${n}" title="${t("优先级 {0}", n)}" style="background:${PRIORITY_COLORS[n as 1]}">${n}</button>`;
 }
 
 function shapeChip(shape: CellShapeMark): string {
-  return `<button type="button" class="ho-sheet-mark-chip" data-shape="${shape}" title="${SHAPE_LABELS[shape]}" style="background:${SHAPE_MARK_COLOR}">${shapeIconSvg(shape)}</button>`;
+  return `<button type="button" class="ho-sheet-mark-chip" data-shape="${shape}" title="${t(SHAPE_LABELS[shape])}" style="background:${SHAPE_MARK_COLOR}">${shapeIconSvg(shape)}</button>`;
 }
 
 export function verdictIconSvg(verdict: CellVerdictMark): string {

@@ -1,4 +1,4 @@
-/** Office 主题色，与 Excel「开始 > 字体颜色 / 填充」一致。 */
+import { t } from "../../i18n/locale";
 import { PAGE_PALETTES, type PagePalette } from "../../model/PageLayout";
 
 const BASE = ["#ffffff", "#000000", "#e7e6e6", "#44546a"];
@@ -27,23 +27,23 @@ export function swatchAttribute(kind: PaletteKind): string {
 export function colorPaletteMarkup(kind: PaletteKind): string {
   const attr = swatchAttribute(kind);
   const none = kind === "fill"
-    ? `<button type="button" class="ho-sheet-swatch-none" data-fill="none" title="无填充"><span></span>无填充</button>`
+    ? `<button type="button" class="ho-sheet-swatch-none" data-fill="none" title="${t("无填充")}"><span></span>${t("无填充")}</button>`
     : "";
   return `
     <div class="ho-sheet-palette" data-palette-kind="${kind}">
       ${none}
-      <div class="ho-sheet-palette-label">主题颜色</div>
+      <div class="ho-sheet-palette-label">${t("主题颜色")}</div>
       <div class="ho-sheet-palette-grid ho-sheet-palette-theme">
         ${themeSwatches(kind, "office", false)}
       </div>
       <div class="ho-sheet-palette-grid ho-sheet-palette-tints">
         ${themeSwatches(kind, "office", true)}
       </div>
-      <div class="ho-sheet-palette-label">标准色</div>
+      <div class="ho-sheet-palette-label">${t("标准色")}</div>
       <div class="ho-sheet-palette-grid">
         ${STANDARD.map((color) => swatch(attr, color)).join("")}
       </div>
-      <button type="button" class="ho-sheet-palette-more" data-more-color="${kind}">更多颜色...</button>
+      <button type="button" class="ho-sheet-palette-more" data-more-color="${kind}">${t("更多颜色...")}</button>
       <input type="color" class="ho-sheet-color-input" data-color-input="${kind}" value="#000000" tabindex="-1" />
     </div>
   `;

@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { CURRENCY_FORMATS, NUMBER_FORMATS } from "../../model/NumberFormat";
 import { CELL_STYLE_PRESETS, TABLE_STYLE_PRESETS } from "../../model/HomeStyles";
 import { borderDropdownMarkup } from "./BorderIcon";
@@ -12,111 +13,111 @@ const divider = '<span class="ho-sheet-split" aria-hidden="true"></span>';
 
 export function homeRibbonMarkup(): string {
   return overflowRibbonMarkup("home", `
-        ${group("剪贴板", `
+        ${group(t("剪贴板"), `
           <div class="ho-home-paste ho-sheet-drop">
-            ${command("paste", "粘贴", icons.paste, "ho-home-large")}
-            <button class="ho-home-paste-options" type="button" data-drop-toggle title="粘贴选项">${icons.chevron}</button>
+            ${command("paste", t("粘贴"), icons.paste, "ho-home-large")}
+            <button class="ho-home-paste-options" type="button" data-drop-toggle title="${t("粘贴选项")}">${icons.chevron}</button>
             <div class="ho-sheet-border-menu">
-              ${item("paste-values", "粘贴值")}
-              ${item("paste-formulas", "粘贴公式")}
-              ${item("paste-format", "粘贴格式")}
-              ${item("paste-transpose", "转置粘贴")}
-              ${item("paste-text", "从系统剪贴板粘贴")}
+              ${item("paste-values", t("粘贴值"))}
+              ${item("paste-formulas", t("粘贴公式"))}
+              ${item("paste-format", t("粘贴格式"))}
+              ${item("paste-transpose", t("转置粘贴"))}
+              ${item("paste-text", t("从系统剪贴板粘贴"))}
             </div>
           </div>
           <div class="ho-home-stack">
-            ${command("cut", "剪切", icons.cut)}
-            ${command("copy", "复制", icons.copy)}
-            ${command("paintformat", "格式刷", icons.paint)}
+            ${command("cut", t("剪切"), icons.cut)}
+            ${command("copy", t("复制"), icons.copy)}
+            ${command("paintformat", t("格式刷"), icons.paint)}
           </div>
         `, "ho-home-horizontal")}
-        ${group("字体", `
+        ${group(t("字体"), `
           ${row(`
-            <select data-select="font" aria-label="字体">${fontSelectMarkup()}</select>
-            <select data-select="size" aria-label="字号">${FONT_SIZES.map((size) => `<option value="${size}">${size}</option>`).join("")}</select>
-            ${iconButton("font-grow", "增大字号", icons.fontGrow)}
-            ${iconButton("font-shrink", "减小字号", icons.fontShrink)}
+            <select data-select="font" aria-label="${t("字体")}">${fontSelectMarkup()}</select>
+            <select data-select="size" aria-label="${t("字号")}">${FONT_SIZES.map((size) => `<option value="${size}">${size}</option>`).join("")}</select>
+            ${iconButton("font-grow", t("增大字号"), icons.fontGrow)}
+            ${iconButton("font-shrink", t("减小字号"), icons.fontShrink)}
           `)}
           ${row(`
-            ${iconButton("bold", "加粗", icons.bold)}
-            ${iconButton("italic", "倾斜", icons.italic)}
-            ${iconButton("underline", "下划线", icons.underline)}
-            ${menu("下划线选项", "", item("underline-single", "单下划线") + item("underline-double", "双下划线") + item("underline-none", "取消下划线"), "icon")}
+            ${iconButton("bold", t("加粗"), icons.bold)}
+            ${iconButton("italic", t("倾斜"), icons.italic)}
+            ${iconButton("underline", t("下划线"), icons.underline)}
+            ${menu(t("下划线选项"), "", item("underline-single", t("单下划线")) + item("underline-double", t("双下划线")) + item("underline-none", t("取消下划线")), "icon")}
             ${divider}
             ${borderDropdownMarkup()}
-            ${colorMenu("fill", "填充颜色", icons.fill)}
-            ${colorMenu("color", "字体颜色", icons.color)}
-            ${iconButton("strike", "删除线", icons.strike)}
+            ${colorMenu("fill", t("填充颜色"), icons.fill)}
+            ${colorMenu("color", t("字体颜色"), icons.color)}
+            ${iconButton("strike", t("删除线"), icons.strike)}
           `)}
         `, "ho-sheet-font")}
-        ${group("对齐方式", `
+        ${group(t("对齐方式"), `
           ${row(`
-            ${iconButton("valign-top", "顶端对齐", icons.valignTop)}
-            ${iconButton("valign-middle", "垂直居中", icons.valignMiddle)}
-            ${iconButton("valign-bottom", "底端对齐", icons.valignBottom)}
+            ${iconButton("valign-top", t("顶端对齐"), icons.valignTop)}
+            ${iconButton("valign-middle", t("垂直居中"), icons.valignMiddle)}
+            ${iconButton("valign-bottom", t("底端对齐"), icons.valignBottom)}
             ${divider}
-            ${menu("文字方向", icons.textDirection, [
-              ["rotate-0", "横排文字"], ["rotate-45", "逆时针旋转 45°"], ["rotate--45", "顺时针旋转 45°"],
-              ["rotate-90", "向上旋转 90°"], ["rotate--90", "向下旋转 90°"], ["rotate-vertical", "竖排文字"],
+            ${menu(t("文字方向"), icons.textDirection, [
+              ["rotate-0", t("横排文字")], ["rotate-45", t("逆时针旋转 45°")], ["rotate--45", t("顺时针旋转 45°")],
+              ["rotate-90", t("向上旋转 90°")], ["rotate--90", t("向下旋转 90°")], ["rotate-vertical", t("竖排文字")],
             ].map(([act, label]) => item(act, label)).join(""), "icon")}
-            ${command("textwrap", "自动换行", icons.wrap)}
+            ${command("textwrap", t("自动换行"), icons.wrap)}
           `)}
           ${row(`
-            ${iconButton("align-left", "左对齐", icons.alignLeft)}
-            ${iconButton("align-center", "居中", icons.alignCenter)}
-            ${iconButton("align-right", "右对齐", icons.alignRight)}
+            ${iconButton("align-left", t("左对齐"), icons.alignLeft)}
+            ${iconButton("align-center", t("居中"), icons.alignCenter)}
+            ${iconButton("align-right", t("右对齐"), icons.alignRight)}
             ${divider}
-            ${iconButton("indent-less", "减少缩进", icons.indentLess)}
-            ${iconButton("indent-more", "增加缩进", icons.indentMore)}
-            ${splitMenu("merge-center", "合并后居中", icons.merge, item("merge-center", "合并后居中") + item("merge-across", "跨列合并") + item("merge", "合并单元格") + item("unmerge", "取消合并单元格"))}
+            ${iconButton("indent-less", t("减少缩进"), icons.indentLess)}
+            ${iconButton("indent-more", t("增加缩进"), icons.indentMore)}
+            ${splitMenu("merge-center", t("合并后居中"), icons.merge, item("merge-center", t("合并后居中")) + item("merge-across", t("跨列合并")) + item("merge", t("合并单元格")) + item("unmerge", t("取消合并单元格")))}
           `)}
         `)}
-        ${group("数字", `
-          ${row(`<select data-select="numfmt" aria-label="数字格式">
-            ${NUMBER_FORMATS.map((format) => `<option value="${escapeAttr(format.code)}">${format.label}</option>`).join("")}
-            <option value="__custom__" hidden>自定义</option>
+        ${group(t("数字"), `
+          ${row(`<select data-select="numfmt" aria-label="${t("数字格式")}">
+            ${NUMBER_FORMATS.map((format) => `<option value="${escapeAttr(format.code)}">${t(format.label)}</option>`).join("")}
+            <option value="__custom__" hidden>${t("自定义")}</option>
           </select>`)}
           ${row(`
-            ${menu("会计数字格式", icons.currency, CURRENCY_FORMATS.map((format) => `<button type="button" data-numfmt="${escapeAttr(format.code)}">${format.label}</button>`).join(""), "icon")}
-            ${iconButton("num-percent", "百分比样式", icons.percent)}
-            ${iconButton("num-comma", "千位分隔样式", icons.comma)}
+            ${menu(t("会计数字格式"), icons.currency, CURRENCY_FORMATS.map((format) => `<button type="button" data-numfmt="${escapeAttr(format.code)}">${t(format.label)}</button>`).join(""), "icon")}
+            ${iconButton("num-percent", t("百分比样式"), icons.percent)}
+            ${iconButton("num-comma", t("千位分隔样式"), icons.comma)}
             ${divider}
-            ${iconButton("dec-more", "增加小数位数", icons.decMore)}
-            ${iconButton("dec-less", "减少小数位数", icons.decLess)}
+            ${iconButton("dec-more", t("增加小数位数"), icons.decMore)}
+            ${iconButton("dec-less", t("减少小数位数"), icons.decLess)}
           `)}
         `, "ho-sheet-number")}
-        ${group("样式", `
-          ${menu("条件格式", icons.conditionalFormat, [
-            ["condition-greaterThan", "大于…"], ["condition-lessThan", "小于…"], ["condition-between", "介于…"],
-            ["condition-equal", "等于…"], ["condition-text", "文本包含…"], ["condition-duplicate", "重复值"],
-            ["condition-color-scale", "红黄绿色阶"],
-            ["condition-clear-selection", "清除选区规则"], ["condition-clear-all", "清除整张表的规则"],
+        ${group(t("样式"), `
+          ${menu(t("条件格式"), icons.conditionalFormat, [
+            ["condition-greaterThan", t("大于…")], ["condition-lessThan", t("小于…")], ["condition-between", t("介于…")],
+            ["condition-equal", t("等于…")], ["condition-text", t("文本包含…")], ["condition-duplicate", t("重复值")],
+            ["condition-color-scale", t("红黄绿色阶")],
+            ["condition-clear-selection", t("清除选区规则")], ["condition-clear-all", t("清除整张表的规则")],
           ].map(([act, label]) => item(act, label)).join(""), "large")}
-          ${menu("套用表格格式", icons.tableFormat, TABLE_STYLE_PRESETS.map((style) => `<button type="button" data-act="table-${style.id}" class="ho-home-table-style" style="--style-bg:${style.header};--style-fg:#fff">${style.label}</button>`).join(""), "large")}
-          <div class="ho-home-style-gallery" aria-label="单元格样式">
-            ${CELL_STYLE_PRESETS.map((style) => `<button type="button" data-act="style-${style.id}" style="--style-bg:${style.style.bgcolor};--style-fg:${style.style.color}">${style.label}</button>`).join("")}
+          ${menu(t("套用表格格式"), icons.tableFormat, TABLE_STYLE_PRESETS.map((style) => `<button type="button" data-act="table-${style.id}" class="ho-home-table-style" style="--style-bg:${style.header};--style-fg:#fff">${t(style.label)}</button>`).join(""), "large")}
+          <div class="ho-home-style-gallery" aria-label="${t("单元格样式")}">
+            ${CELL_STYLE_PRESETS.map((style) => `<button type="button" data-act="style-${style.id}" style="--style-bg:${style.style.bgcolor};--style-fg:${style.style.color}">${t(style.label)}</button>`).join("")}
           </div>
         `, "ho-home-horizontal")}
-        ${group("单元格", `
-          ${menu("插入", icons.insertCells, item("insert-row", "插入工作表行") + item("insert-column", "插入工作表列") + item("insert-sheet", "插入工作表") + item("append-row", "在下方追加行"), "large")}
-          ${menu("删除", icons.deleteCells, item("delete-row", "删除工作表行") + item("delete-column", "删除工作表列") + item("delete-sheet", "删除工作表…"), "large")}
-          ${menu("格式", icons.cellFormat, [
-            ["row-height", "行高…"], ["autofit-row", "自动调整行高"], ["column-width", "列宽…"], ["autofit-column", "自动调整列宽"],
-            ["rename-sheet", "重命名工作表…"], ["freeze", "冻结或取消冻结窗格"],
+        ${group(t("单元格"), `
+          ${menu(t("插入"), icons.insertCells, item("insert-row", t("插入工作表行")) + item("insert-column", t("插入工作表列")) + item("insert-sheet", t("插入工作表")) + item("append-row", t("在下方追加行")), "large")}
+          ${menu(t("删除"), icons.deleteCells, item("delete-row", t("删除工作表行")) + item("delete-column", t("删除工作表列")) + item("delete-sheet", t("删除工作表…")), "large")}
+          ${menu(t("格式"), icons.cellFormat, [
+            ["row-height", t("行高…")], ["autofit-row", t("自动调整行高")], ["column-width", t("列宽…")], ["autofit-column", t("自动调整列宽")],
+            ["rename-sheet", t("重命名工作表…")], ["freeze", t("冻结或取消冻结窗格")],
           ].map(([act, label]) => item(act, label)).join(""), "large")}
         `, "ho-home-horizontal")}
-        ${group("编辑", `
+        ${group(t("编辑"), `
           <div class="ho-home-stack">
-            ${splitMenu("autosum-SUM", "自动求和", icons.sigma, ["SUM", "AVERAGE", "COUNT", "MAX", "MIN"].map((fn, index) => item(`autosum-${fn}`, ["求和", "平均值", "计数", "最大值", "最小值"][index])).join(""))}
-            ${menu("填充", icons.fillDown, [
-              ["fill-down", "向下填充"], ["fill-right", "向右填充"], ["fill-up", "向上填充"], ["fill-left", "向左填充"], ["fill-series", "填充序列"],
+            ${splitMenu("autosum-SUM", t("自动求和"), icons.sigma, ["SUM", "AVERAGE", "COUNT", "MAX", "MIN"].map((fn, index) => item(`autosum-${fn}`, [t("求和"), t("平均值"), t("计数"), t("最大值"), t("最小值")][index])).join(""))}
+            ${menu(t("填充"), icons.fillDown, [
+              ["fill-down", t("向下填充")], ["fill-right", t("向右填充")], ["fill-up", t("向上填充")], ["fill-left", t("向左填充")], ["fill-series", t("填充序列")],
             ].map(([act, label]) => item(act, label)).join(""))}
-            ${menu("清除", icons.clear, item("clear-all", "清除全部") + item("clear-formats", "清除格式") + item("clear-contents", "清除内容") + item("clear-notes", "清除批注和注释"))}
+            ${menu(t("清除"), icons.clear, item("clear-all", t("清除全部")) + item("clear-formats", t("清除格式")) + item("clear-contents", t("清除内容")) + item("clear-notes", t("清除批注和注释")))}
           </div>
-          ${menu("排序和筛选", icons.sortFilter, item("sort-asc", "升序") + item("sort-desc", "降序") + item("autofilter", "筛选") + item("filter-clear", "清除筛选条件") + item("filter-reapply", "重新应用"), "large")}
-          ${menu("查找和选择", icons.find, item("find", "查找…") + item("replace", "替换…") + item("go-to", "定位到单元格…") + item("select-formulas", "选择公式") + item("select-constants", "选择常量") + item("select-blanks", "选择空值"), "large")}
+          ${menu(t("排序和筛选"), icons.sortFilter, item("sort-asc", t("升序")) + item("sort-desc", t("降序")) + item("autofilter", t("筛选")) + item("filter-clear", t("清除筛选条件")) + item("filter-reapply", t("重新应用")), "large")}
+          ${menu(t("查找和选择"), icons.find, item("find", t("查找…")) + item("replace", t("替换…")) + item("go-to", t("定位到单元格…")) + item("select-formulas", t("选择公式")) + item("select-constants", t("选择常量")) + item("select-blanks", t("选择空值")), "large")}
         `, "ho-home-horizontal")}
-        ${group("加载项", command("add-ins", "内置加载项", icons.addIns, "ho-home-large"), "ho-home-horizontal")}
+        ${group(t("加载项"), command("add-ins", t("内置加载项"), icons.addIns, "ho-home-large"), "ho-home-horizontal")}
   `);
 }
 
@@ -148,7 +149,7 @@ function menu(label: string, icon: string, items: string, size: "icon" | "large"
 function splitMenu(act: string, label: string, icon: string, items: string): string {
   return `<div class="ho-sheet-drop ho-home-split">
     ${command(act, label, icon)}
-    <button type="button" data-drop-toggle aria-label="${label}选项" aria-expanded="false">${icons.chevron}</button>
+    <button type="button" data-drop-toggle aria-label="${t("{0}选项", label)}" aria-expanded="false">${icons.chevron}</button>
     <div class="ho-sheet-border-menu">${items}</div>
   </div>`;
 }

@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { formatRepeatBand, PAPERS, parsePrintArea, parseRepeatBand, type PageLayout, type PageLayoutPatch } from "../../model/PageLayout";
 import type { Sheet } from "../../model/Sheet";
 
@@ -15,32 +16,32 @@ export class PageSetupDialog {
     const dialog = document.createElement("dialog");
     this.dialog = dialog;
     dialog.className = "ho-sheet-page-dialog";
-    dialog.setAttribute("aria-label", "页面设置");
+    dialog.setAttribute("aria-label", t("页面设置"));
     dialog.innerHTML = `
       <form>
-        <h2>页面设置</h2>
+        <h2>${t("页面设置")}</h2>
         <div class="ho-sheet-page-setup-fields">
-          <fieldset><legend>纸张与缩放</legend>
-            <label>纸张 <select name="paper">${PAPERS.map(({ id }) => `<option>${id}</option>`).join("")}</select></label>
-            <label>方向 <select name="orientation"><option value="portrait">纵向</option><option value="landscape">横向</option></select></label>
-            <label>缩放 (%) <input name="scale" type="number" min="10" max="400" step="1"></label>
-            <label>适合页宽 <input name="fitWidth" type="number" min="0" max="99" step="1"></label>
-            <label>适合页高 <input name="fitHeight" type="number" min="0" max="99" step="1"></label>
-            <p>页宽或页高填 0 表示自动。</p>
+          <fieldset><legend>${t("纸张与缩放")}</legend>
+            <label>${t("纸张")} <select name="paper">${PAPERS.map(({ id }) => `<option>${id}</option>`).join("")}</select></label>
+            <label>${t("方向")} <select name="orientation"><option value="portrait">${t("纵向")}</option><option value="landscape">${t("横向")}</option></select></label>
+            <label>${t("缩放 (%)")} <input name="scale" type="number" min="10" max="400" step="1"></label>
+            <label>${t("适合页宽")} <input name="fitWidth" type="number" min="0" max="99" step="1"></label>
+            <label>${t("适合页高")} <input name="fitHeight" type="number" min="0" max="99" step="1"></label>
+            <p>${t("页宽或页高填 0 表示自动。")}</p>
           </fieldset>
-          <fieldset><legend>页边距（厘米）</legend>
-            ${MARGIN_FIELDS.map(({ side, label }) => `<label>${label} <input name="${side}" type="number" min="0" step="0.01" required></label>`).join("")}
+          <fieldset><legend>${t("页边距（厘米）")}</legend>
+            ${MARGIN_FIELDS.map(({ side, label }) => `<label>${t(label)} <input name="${side}" type="number" min="0" step="0.01" required></label>`).join("")}
           </fieldset>
-          <fieldset><legend>打印范围与标题</legend>
-            <label>打印区域 <input name="areas" placeholder="A1:G20" autocomplete="off"></label>
-            <label>顶端标题行 <input name="repeatRows" placeholder="1:2" autocomplete="off"></label>
-            <label>左侧标题列 <input name="repeatColumns" placeholder="A:B" autocomplete="off"></label>
-            <label class="ho-sheet-page-check"><input name="printGridLines" type="checkbox"> 打印网格线</label>
-            <label class="ho-sheet-page-check"><input name="printHeadings" type="checkbox"> 打印行号和列标</label>
+          <fieldset><legend>${t("打印范围与标题")}</legend>
+            <label>${t("打印区域")} <input name="areas" placeholder="A1:G20" autocomplete="off"></label>
+            <label>${t("顶端标题行")} <input name="repeatRows" placeholder="1:2" autocomplete="off"></label>
+            <label>${t("左侧标题列")} <input name="repeatColumns" placeholder="A:B" autocomplete="off"></label>
+            <label class="ho-sheet-page-check"><input name="printGridLines" type="checkbox"> ${t("打印网格线")}</label>
+            <label class="ho-sheet-page-check"><input name="printHeadings" type="checkbox"> ${t("打印行号和列标")}</label>
           </fieldset>
         </div>
         <p class="ho-sheet-page-error" role="status" aria-live="polite"></p>
-        <footer><button type="button" data-cancel>取消</button><button type="submit">应用</button></footer>
+        <footer><button type="button" data-cancel>${t("取消")}</button><button type="submit">${t("应用")}</button></footer>
       </form>`;
     document.body.append(dialog);
 
@@ -68,7 +69,7 @@ export class PageSetupDialog {
       const error = form.querySelector<HTMLElement>(".ho-sheet-page-error")!;
       const areas = field("areas").value.split(/[,，、]/).map((ref) => ref.trim()).filter(Boolean).map(parsePrintArea);
       if (areas.some((range) => !range || range.eri >= sheet.rows.len || range.eci >= sheet.cols.len)) {
-        error.textContent = "请输入当前工作表内的打印区域，例如 A1:G20。";
+        error.textContent = t("请输入当前工作表内的打印区域，例如 A1:G20。");
         field("areas").focus();
         return;
       }
@@ -78,7 +79,7 @@ export class PageSetupDialog {
       const repeatColumns = parseRepeatBand(rawColumns, "column");
       if ((rawRows && (!repeatRows || repeatRows[1] >= sheet.rows.len))
         || (rawColumns && (!repeatColumns || repeatColumns[1] >= sheet.cols.len))) {
-        error.textContent = "标题行可填写 1:2，标题列可填写 A:B。";
+        error.textContent = t("标题行可填写 1:2，标题列可填写 A:B。");
         return;
       }
       const margins = { ...layout.margins };

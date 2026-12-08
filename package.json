@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "hump-office Spreadsheet",
+  "description": "Open-source online spreadsheet and Excel editor for XLSX, XLS, and CSV",
+  "homepage": "https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/about/",
+  "license": "MIT",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

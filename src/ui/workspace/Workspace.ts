@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { copyCellComment, sheetComments, type AnchoredComment, type CellComment } from "../../model/CellComment";
 import { AddImageCommand } from "../../edit/AddImageCommand";
 import { ApplyAutoFilterCommand } from "../../edit/ApplyAutoFilterCommand";
@@ -185,7 +186,11 @@ export class Workspace implements EditHost {
   private readonly resizeObserver: ResizeObserver;
   selectedImageId: number | undefined;
   private paintFormat: { sheet: Sheet; range: CellRange; styles: Array<Array<CellStyle | undefined>> } | null = null;
-  caption = "未命名工作簿";
+  private workbookCaption?: string;
+
+  get caption(): string {
+    return this.workbookCaption ?? t("未命名工作簿");
+  }
   captionMeta: Array<{ label: string; value: string }> = [];
   onHistoryPersist?: () => void;
   fillPreview?: CellRange;
@@ -519,6 +524,14 @@ export class Workspace implements EditHost {
     }
   }
 
+  refreshLocale(): void {
+    this.chartDataRevision += 1;
+    this.findUi.refreshLocale();
+    this.printUi.refresh();
+    this.render();
+    this.emitUi();
+  }
+
   emitChange(): void {
     for (const listener of this.changeListeners) {
       listener();
@@ -711,25 +724,25 @@ export class Workspace implements EditHost {
     this.selectedImageId = undefined;
     this.clipboard.clear();
     this.cancelPaintFormat(false);
-    this.caption = "未命名工作簿";
+    this.workbookCaption = undefined;
     this.cancelEdit();
     this.scroll.scrollLeft = 0;
     this.scroll.scrollTop = 0;
     this.afterChange();
   }
 
-  loadJson(json: unknown, caption = "未命名工作簿"): void {
+  loadJson(json: unknown, caption?: string): void {
     this.replaceWorkbook(this.reader.read(json), caption);
   }
 
-  async loadXlsx(input: Blob | ArrayBuffer, caption = "未命名工作簿"): Promise<void> {
+  async loadXlsx(input: Blob | ArrayBuffer, caption?: string): Promise<void> {
     await this.loadWorkbook(caption, async (signal) => {
       const { loadXlsxWorkbook } = await import("../../io/xlsx/loadXlsxWorkbook");
       return loadXlsxWorkbook(input, signal);
     });
   }
 
-  private async loadWorkbook(caption: string, read: (signal: AbortSignal) => Promise<Workbook>, valuesReady = true): Promise<void> {
+  private async loadWorkbook(caption: string | undefined, read: (signal: AbortSignal) => Promise<Workbook>, valuesReady = true): Promise<void> {
     this.openingWorkbook?.abort();
     const opening = new AbortController();
     this.openingWorkbook = opening;
@@ -749,11 +762,11 @@ export class Workspace implements EditHost {
     enabled: boolean;
     clearedLock: boolean;
   }> {
-    if (this.isReadOnly()) throw new Error("当前处于只读模式。");
+    if (this.isReadOnly()) throw new Error(t("当前处于只读模式。"));
     const { XlsxReader } = await import("../../io/xlsx/XlsxReader");
     const { applyTemplateToWorkbook } = await import("../../io/xlsx/templateLock");
     const template = await new XlsxReader().read(buffer);
-    if (this.isReadOnly()) throw new Error("当前处于只读模式。");
+    if (this.isReadOnly()) throw new Error(t("当前处于只读模式。"));
     const result = applyTemplateToWorkbook(this.workbook, template);
     this.replaceWorkbook(this.workbook, this.caption);
     return result;
@@ -786,7 +799,7 @@ export class Workspace implements EditHost {
     }, false);
   }
 
-  private replaceWorkbook(book: Workbook, caption: string, valuesReady = false): void {
+  private replaceWorkbook(book: Workbook, caption: string | undefined, valuesReady = false): void {
     this.openingWorkbook?.abort();
     this.formulaBarCancel?.();
     this.printUi.close();
@@ -817,7 +830,7 @@ export class Workspace implements EditHost {
     this.cellSelect.hide();
     this.noteEditor.hide();
     this.noteTip.hide();
-    this.caption = caption;
+    this.workbookCaption = caption;
     this.cellBadges.clearAll();
     this.cancelEdit();
     this.scroll.scrollLeft = 0;
@@ -1168,12 +1181,12 @@ export class Workspace implements EditHost {
       return;
     }
     if (this.sheet().styledTables.some((table) => CellRange.valueOf(table.ref).intersects(range))) {
-      window.alert("请在表格范围外合并单元格。");
+      window.alert(t("请在表格范围外合并单元格。"));
       return;
     }
     const merges = this.sheet().merges.snapshot().filter((merge) => merge.intersects(range));
     if (merges.some((merge) => !range.contains(merge) || (mode === "across" && merge.rowCount() > 1))) {
-      window.alert("请先取消选区内已有的合并。");
+      window.alert(t("请先取消选区内已有的合并。"));
       return;
     }
     this.history.do(new MergeCommand(this, range, mode));
@@ -1238,7 +1251,7 @@ export class Workspace implements EditHost {
         imageCache.prime(url, image);
         this.applyPageLayout({ background: url });
       } catch {
-        window.alert("无法读取背景图片。");
+        window.alert(t("无法读取背景图片。"));
       }
     }, { once: true });
     input.click();
@@ -1591,7 +1604,7 @@ export class Workspace implements EditHost {
       ...source,
       id: sheet.charts.reduce((max, item) => Math.max(max, item.id), -1) + 1,
       kind: selectedKind,
-      title: CHART_TYPES.find((entry) => entry.id === selectedKind)!.label,
+      title: t(CHART_TYPES.find((entry) => entry.id === selectedKind)!.label),
       legend: true,
       bounds: this.chartBounds(range),
     };
@@ -1939,7 +1952,7 @@ export class Workspace implements EditHost {
       return;
     }
     if (sheet.merges.intersects(dest)) {
-      window.alert("粘贴区域含合并单元格，请先取消合并。");
+      window.alert(t("粘贴区域含合并单元格，请先取消合并。"));
       return;
     }
     const changes: CellReplacement[] = [];
@@ -2969,7 +2982,7 @@ function readFileDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error ?? new Error("读取图片失败"));
+    reader.onerror = () => reject(reader.error ?? new Error(t("读取图片失败")));
     reader.readAsDataURL(file);
   });
 }
@@ -2978,7 +2991,7 @@ function measureImage(url: string): Promise<{ width: number; height: number; ima
   return new Promise((resolve, reject) => {
     const image = new Image();
     image.onload = () => resolve({ width: image.naturalWidth || 200, height: image.naturalHeight || 200, image });
-    image.onerror = () => reject(new Error("图片无法加载"));
+    image.onerror = () => reject(new Error(t("图片无法加载")));
     image.src = url;
   });
 }

@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import type { Cell } from "../../model/Cell";
 import { Workbook, validateSheetName } from "../../model/Workbook";
 import { DEFAULT_ROW_HEIGHT } from "../../shared/constants";
@@ -32,10 +33,10 @@ export function parseCsvWorkbook(bytes: ArrayBuffer, name = "Sheet1"): Workbook 
   let pos = start;
   for (;;) {
     if (ri >= MAX_ROWS || ci >= MAX_COLS) {
-      throw new Error("CSV 超出 Excel 每张工作表最多 1,048,576 行、16,384 列的限制。");
+      throw new Error(t("CSV 超出 Excel 每张工作表最多 1,048,576 行、16,384 列的限制。"));
     }
     const field = readField(text, pos, separator);
-    if (!field) throw new Error(`CSV 第 ${ri + 1} 行第 ${ci + 1} 列的引号格式有误。`);
+    if (!field) throw new Error(t("CSV 第 {0} 行第 {1} 列的引号格式有误。", ri + 1, ci + 1));
     if (field.value) {
       const lines = field.value.match(/\r\n|\r|\n/g)?.length ?? 0;
       const cell = csvCell(field.value, lines > 0);
@@ -74,7 +75,7 @@ function decodeCsv(bytes: ArrayBuffer): string {
       // Try the next encoding if the input is malformed.
     }
   }
-  throw new Error("无法读取 CSV 文本。请使用 UTF-8、带 BOM 的 UTF-16 或 GBK 编码。");
+  throw new Error(t("无法读取 CSV 文本。请使用 UTF-8、带 BOM 的 UTF-16 或 GBK 编码。"));
 }
 
 function readField(text: string, start: number, separator: Separator): { value: string; end: number } | undefined {

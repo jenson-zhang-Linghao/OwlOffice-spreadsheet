@@ -79,6 +79,7 @@ export interface SheetChart extends ChartSource {
 
 export interface ChartSeries {
   name: string;
+  unnamedIndex?: number;
   titleRef?: string;
   valueRef?: string;
   binding?: ChartSeriesBinding;
@@ -163,8 +164,11 @@ export function resolveChartData(sheet: Sheet, source: ChartSource, findSheet?: 
     }
     if (values.every((value) => value === null)) continue;
     const heading = point(lane, 0);
+    const name = source.headers ? display(sheet, heading.ri, heading.ci) : "";
+    const seriesIndex = lane - Number(source.categories) + 1;
     result.series.push({
-      name: (source.headers ? display(sheet, heading.ri, heading.ci) : "") || `系列 ${lane - Number(source.categories) + 1}`,
+      name: name || `系列 ${seriesIndex}`,
+      unnamedIndex: name ? undefined : seriesIndex,
       titleRef: source.headers ? address(lane, 0) : undefined,
       valueRef: rangeRef(lane),
       values,
@@ -188,9 +192,11 @@ function resolveSeriesBindings(sheet: Sheet, bindings: ChartSeriesBinding[], fin
     const names = binding.categories ? cells(binding.categories, display) : binding.categoryCache ?? [];
     const numbers = binding.categories ? cells(binding.categories, numericValue) : names.map((value) =>
       typeof value === "number" ? value : null);
+    const name = (binding.title && cells(binding.title, display)[0]) || binding.name;
     return {
       binding,
-      name: (binding.title && cells(binding.title, display)[0]) || binding.name || `系列 ${index + 1}`,
+      name: name || `系列 ${index + 1}`,
+      unnamedIndex: name ? undefined : index + 1,
       values, categoryNumbers: numbers,
       categoryLabels: Array.from({ length: Math.max(values.length, names.length) }, (_, point) => {
         const name = names[point];

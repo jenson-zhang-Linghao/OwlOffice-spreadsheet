@@ -1,3 +1,4 @@
+import { mountLocalized, t } from "../../i18n/locale";
 import { placeContextMenu } from "../contextmenu/placeMenu";
 import { ribbonOutline } from "../ribbon/RibbonIcons";
 import type { Workspace } from "../workspace/Workspace";
@@ -32,47 +33,54 @@ export class SheetTabs {
     host.classList.add("ho-sheet-tabs");
     const nav = document.createElement("div");
     nav.className = "ho-sheet-tab-nav";
-    this.prevBtn = createTabArrow("scroll-left", "向左滚动页签", true);
-    this.nextBtn = createTabArrow("scroll-right", "向右滚动页签", false);
+    this.prevBtn = createTabArrow("scroll-left", true);
+    this.nextBtn = createTabArrow("scroll-right", false);
     const pickerButton = document.createElement("button");
     pickerButton.type = "button";
     pickerButton.className = "ho-sheet-tab-arrow ho-sheet-picker-toggle";
     pickerButton.dataset.act = "list";
-    pickerButton.title = "查找和切换工作表";
-    pickerButton.setAttribute("aria-label", pickerButton.title);
     pickerButton.setAttribute("aria-expanded", "false");
     pickerButton.innerHTML = ribbonOutline('<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h8"/>');
     nav.append(this.prevBtn, this.nextBtn, pickerButton);
     this.list = document.createElement("div");
     this.list.className = "ho-sheet-tab-list";
     this.list.setAttribute("role", "tablist");
-    this.list.setAttribute("aria-label", "工作表");
     this.addBtn = document.createElement("button");
     this.addBtn.type = "button";
     this.addBtn.className = "ho-sheet-tab-add";
     this.addBtn.dataset.act = "add";
-    this.addBtn.title = "新增工作表";
-    this.addBtn.setAttribute("aria-label", this.addBtn.title);
     this.addBtn.innerHTML = ribbonOutline('<path d="M12 5v14M5 12h14"/>');
     host.replaceChildren(nav, this.list, this.addBtn);
+    mountLocalized(host, () => {
+      for (const [button, label] of [
+        [this.prevBtn, t("向左滚动页签")], [this.nextBtn, t("向右滚动页签")],
+        [pickerButton, t("查找和切换工作表")], [this.addBtn, t("新增工作表")],
+      ] as const) {
+        button.title = label;
+        button.setAttribute("aria-label", label);
+      }
+      this.list.setAttribute("aria-label", t("工作表"));
+    });
     this.picker = new SheetPicker(pickerButton, () => this.workspace.workbook, (index) => this.activateTab(index));
 
     this.menu = document.createElement("div");
     this.menu.className = "ho-sheet-contextmenu ho-sheet-tab-menu";
     this.menu.setAttribute("role", "menu");
     this.menu.hidden = true;
-    this.menu.innerHTML = `
-      <div class="ho-sheet-tab-menu-name" role="presentation" aria-hidden="true"></div>
-      ${menuButton("new-sheet", "新增工作表", '<path d="M13 4H5v16h9m2-12v8m-4-4h8M8 8h2m-2 4h1"/>')}
-      ${menuButton("rename", "重命名", '<path d="m5 16 11-11 3 3L8 19H5zm9-9 3 3"/>', "F2")}
-      <div class="ho-sheet-contextmenu-split" role="separator"></div>
-      ${menuButton("move-left", "向左移动", '<path d="M6 12h13m-9-4-4 4 4 4M3 6v12"/>')}
-      ${menuButton("move-right", "向右移动", '<path d="M5 12h13m-4-4 4 4-4 4m7-10v12"/>')}
-      ${menuButton("hide", "隐藏工作表", '<path d="M4 6h16v12H4zM4 20 20 4"/>')}
-      ${menuButton("unhide", "取消隐藏工作表…", '<path d="M3 12s3-6 9-6 9 6 9 6-3 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2"/>')}
-      <div class="ho-sheet-contextmenu-split" role="separator"></div>
-      ${menuButton("delete", "删除工作表", '<path d="M4 7h16M7 7l1 13h8l1-13M9 7V4h6v3m-5 3v7m4-7v7"/>')}
-    `;
+    mountLocalized(this.menu, () => {
+      this.menu.innerHTML = `
+        <div class="ho-sheet-tab-menu-name" role="presentation" aria-hidden="true"></div>
+        ${menuButton("new-sheet", t("新增工作表"), '<path d="M13 4H5v16h9m2-12v8m-4-4h8M8 8h2m-2 4h1"/>')}
+        ${menuButton("rename", t("重命名"), '<path d="m5 16 11-11 3 3L8 19H5zm9-9 3 3"/>', "F2")}
+        <div class="ho-sheet-contextmenu-split" role="separator"></div>
+        ${menuButton("move-left", t("向左移动"), '<path d="M6 12h13m-9-4-4 4 4 4M3 6v12"/>')}
+        ${menuButton("move-right", t("向右移动"), '<path d="M5 12h13m-4-4 4 4-4 4m7-10v12"/>')}
+        ${menuButton("hide", t("隐藏工作表"), '<path d="M4 6h16v12H4zM4 20 20 4"/>')}
+        ${menuButton("unhide", t("取消隐藏工作表…"), '<path d="M3 12s3-6 9-6 9 6 9 6-3 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2"/>')}
+        <div class="ho-sheet-contextmenu-split" role="separator"></div>
+        ${menuButton("delete", t("删除工作表"), '<path d="M4 7h16M7 7l1 13h8l1-13M9 7V4h6v3m-5 3v7m4-7v7"/>')}
+      `;
+    });
     this.menu.addEventListener("click", this.onMenuClick);
     this.list.addEventListener("mousedown", (event) => {
       if (event.button === 0 && this.workspace.isFormulaEditing() &&
@@ -379,7 +387,7 @@ export class SheetTabs {
     if (this.workspace.isFillLocked()) return;
     this.menuIndex = index;
     const name = this.names[index];
-    this.menu.setAttribute("aria-label", `工作表 ${name}`);
+    this.menu.setAttribute("aria-label", t("工作表 {0}", name));
     this.menu.querySelector(".ho-sheet-tab-menu-name")!.textContent = name;
     const position = this.visibleIndices.indexOf(index);
     const count = this.visibleIndices.length;
@@ -439,11 +447,11 @@ export class SheetTabs {
     const book = this.workspace.workbook;
     const dialog = document.createElement("dialog");
     dialog.className = "ho-sheet-page-dialog";
-    dialog.setAttribute("aria-label", "取消隐藏工作表");
+    dialog.setAttribute("aria-label", t("取消隐藏工作表"));
     dialog.innerHTML = `<form method="dialog">
-      <h2>取消隐藏工作表</h2>
-      <label>工作表 <select required></select></label>
-      <footer><button type="button" data-cancel>取消</button><button type="submit">确定</button></footer>
+      <h2>${t("取消隐藏工作表")}</h2>
+      <label>${t("工作表")} <select required></select></label>
+      <footer><button type="button" data-cancel>${t("取消")}</button><button type="submit">${t("确定")}</button></footer>
     </form>`;
     const select = dialog.querySelector("select")!;
     for (const index of this.hiddenIndices) select.add(new Option(this.names[index], String(index)));
@@ -458,11 +466,11 @@ export class SheetTabs {
 
   private deleteSheet(index: number): void {
     if (this.workspace.workbook.sheets.length <= 1) {
-      window.alert("至少保留一张工作表");
+      window.alert(t("至少保留一张工作表"));
       return;
     }
-    const name = this.workspace.workbook.sheets[index]?.name ?? "工作表";
-    if (!window.confirm(`确定删除工作表「${name}」？`)) {
+    const name = this.workspace.workbook.sheets[index]?.name ?? t("工作表");
+    if (!window.confirm(t("确定删除工作表「{0}」？", name))) {
       return;
     }
     this.workspace.deleteSheet(index);
@@ -479,13 +487,11 @@ function menuButton(action: string, label: string, icon: string, shortcut?: stri
   </button>`;
 }
 
-function createTabArrow(act: "scroll-left" | "scroll-right", title: string, left: boolean): HTMLButtonElement {
+function createTabArrow(act: "scroll-left" | "scroll-right", left: boolean): HTMLButtonElement {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "ho-sheet-tab-arrow";
   btn.dataset.act = act;
-  btn.title = title;
-  btn.setAttribute("aria-label", title);
   btn.innerHTML = left
     ? `<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path fill="currentColor" d="M7.6 2.2 3.8 6l3.8 3.8-.8.8L2.2 6 6.8 1.4z"/></svg>`
     : `<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path fill="currentColor" d="M4.4 2.2 8.2 6l-3.8 3.8.8.8L9.8 6 5.2 1.4z"/></svg>`;

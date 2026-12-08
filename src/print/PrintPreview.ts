@@ -1,3 +1,4 @@
+import { mountLocalized, t } from "../i18n/locale";
 import type { PageLayoutPatch } from "../model/PageLayout";
 import type { Sheet } from "../model/Sheet";
 import type { ChartSheetLookup } from "../model/SheetChart";
@@ -21,42 +22,44 @@ export class PrintPreview {
     this.el = document.createElement("div");
     this.el.className = "ho-sheet-print";
     this.el.hidden = true;
-    this.el.innerHTML = `
-      <div class="ho-sheet-print-bar">
-        <div class="ho-sheet-print-title">打印设置</div>
-        <div class="ho-sheet-print-count" data-print-count></div>
-        <div class="ho-sheet-print-actions">
-          <button type="button" data-print-act="cancel">取消</button>
-          <button type="button" data-print-act="print" class="is-primary">打印</button>
+    mountLocalized(this.el, () => {
+      this.el.innerHTML = `
+        <div class="ho-sheet-print-bar">
+          <div class="ho-sheet-print-title">${t("打印设置")}</div>
+          <div class="ho-sheet-print-count" data-print-count></div>
+          <div class="ho-sheet-print-actions">
+            <button type="button" data-print-act="cancel">${t("取消")}</button>
+            <button type="button" data-print-act="print" class="is-primary">${t("打印")}</button>
+          </div>
         </div>
-      </div>
-      <div class="ho-sheet-print-body">
-        <div class="ho-sheet-print-pages" data-print-pages></div>
-        <form class="ho-sheet-print-sider">
-          <label>纸张
-            <select data-print-field="name">${PAPER_NAMES.map((name) => `<option value="${name}">${name}</option>`).join("")}</select>
-          </label>
-          <label>方向
-            <select data-print-field="orientation">
-              <option value="landscape">横向</option>
-              <option value="portrait">纵向</option>
-            </select>
-          </label>
-          <label>缩放百分比
-            <input data-print-field="scale" type="number" min="10" max="400" step="1" />
-          </label>
-          <label>适合页宽（0 为自动）
-            <input data-print-field="fitWidth" type="number" min="0" max="99" step="1" />
-          </label>
-          <label>适合页高（0 为自动）
-            <input data-print-field="fitHeight" type="number" min="0" max="99" step="1" />
-          </label>
-          <label class="ho-sheet-print-check"><input data-print-field="printGridLines" type="checkbox" /> 打印网格线</label>
-          <label class="ho-sheet-print-check"><input data-print-field="printHeadings" type="checkbox" /> 打印行号和列标</label>
-          <p data-print-area></p>
-        </form>
-      </div>
-    `;
+        <div class="ho-sheet-print-body">
+          <div class="ho-sheet-print-pages" data-print-pages></div>
+          <form class="ho-sheet-print-sider">
+            <label>${t("纸张")}
+              <select data-print-field="name">${PAPER_NAMES.map((name) => `<option value="${name}">${name}</option>`).join("")}</select>
+            </label>
+            <label>${t("方向")}
+              <select data-print-field="orientation">
+                <option value="landscape">${t("横向")}</option>
+                <option value="portrait">${t("纵向")}</option>
+              </select>
+            </label>
+            <label>${t("缩放百分比")}
+              <input data-print-field="scale" type="number" min="10" max="400" step="1" />
+            </label>
+            <label>${t("适合页宽（0 为自动）")}
+              <input data-print-field="fitWidth" type="number" min="0" max="99" step="1" />
+            </label>
+            <label>${t("适合页高（0 为自动）")}
+              <input data-print-field="fitHeight" type="number" min="0" max="99" step="1" />
+            </label>
+            <label class="ho-sheet-print-check"><input data-print-field="printGridLines" type="checkbox" /> ${t("打印网格线")}</label>
+            <label class="ho-sheet-print-check"><input data-print-field="printHeadings" type="checkbox" /> ${t("打印行号和列标")}</label>
+            <p data-print-area></p>
+          </form>
+        </div>
+      `;
+    });
     this.pagesEl = this.el.querySelector("[data-print-pages]")!;
     this.countEl = this.el.querySelector("[data-print-count]")!;
     this.el.addEventListener("click", this.onClick);
@@ -118,7 +121,7 @@ export class PrintPreview {
     if (!doc || !win) {
       return;
     }
-    doc.title = "打印";
+    doc.title = t("打印");
     doc.head.innerHTML = `<style>
       @page { size: ${setup.cssWidth}px ${setup.cssHeight}px; margin: 0; }
       html, body { margin: 0; }
@@ -142,7 +145,7 @@ export class PrintPreview {
     }
     const pages = paginateSheet(this.sheet, this.setup);
     const scale = Math.round((pages[0]?.scale ?? this.setup.scale) * 100);
-    this.countEl.textContent = `${pages.length === MAX_PRINT_PAGES ? "最多 " : "共 "}${pages.length} 页 · ${scale}%`;
+    this.countEl.textContent = t("{0}{1} 页 · {2}%", pages.length === MAX_PRINT_PAGES ? t("最多 ") : t("共 "), pages.length, scale);
     this.pagesEl.replaceChildren();
     this.canvases = [];
     for (const page of pages) {
@@ -170,7 +173,7 @@ export class PrintPreview {
     this.field<HTMLInputElement>("printGridLines").checked = layout.printGridLines;
     this.field<HTMLInputElement>("printHeadings").checked = layout.printHeadings;
     this.el.querySelector("[data-print-area]")!.textContent =
-      layout.printAreas.length ? `打印区域 ${layout.printAreas.join("、")}` : "打印区域 使用范围";
+      layout.printAreas.length ? t("打印区域 {0}", layout.printAreas.join("、")) : t("打印区域 使用范围");
   }
 
   private field<T extends HTMLElement>(name: string): T {

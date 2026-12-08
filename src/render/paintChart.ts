@@ -1,3 +1,4 @@
+import { getLocale, t, type Locale } from "../i18n/locale";
 import { CHART_COLORS, chartDataForKind, type ChartAxisFormat, type ChartData, type ChartFormat, type SheetChart } from "../model/SheetChart";
 import { formatCellValue } from "../model/NumberFormat";
 
@@ -5,7 +6,10 @@ const INK = "#17342c";
 const MUTED = "#586c68";
 const GRID = "#dce6e3";
 const FOREGROUND = "#ffffff";
-const tickFormat = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 2 });
+const tickFormats: Record<Locale, Intl.NumberFormat> = {
+  "zh-CN": new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 2 }),
+  en: new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 2 }),
+};
 
 type Plot = { x: number; y: number; w: number; h: number };
 type Axis = { low: number; high: number; factor: number; locate: (value: number) => number };
@@ -35,7 +39,7 @@ export function paintChart(
     top = 38;
   }
   if (!data.series.some((series) => series.values.some((point) => point !== null))) {
-    label(ctx, circular ? "请选择包含正数的数据" : "所选范围暂无数值", width / 2, (top + height) / 2, width - 24, "center", MUTED);
+    label(ctx, circular ? t("请选择包含正数的数据") : t("所选范围暂无数值"), width / 2, (top + height) / 2, width - 24, "center", MUTED);
     ctx.restore();
     return;
   }
@@ -43,7 +47,10 @@ export function paintChart(
   if (chart.legend) {
     const entries = circular
       ? data.labels.flatMap((name, index) => data.series[0].values[index] === null ? [] : [{ name, color: colorAt(index) }])
-      : data.series.map((series, index) => ({ name: series.name, color: colorAt(index, chart.format) }));
+      : data.series.map((series, index) => ({
+        name: series.unnamedIndex === undefined ? series.name : t("系列 {0}", series.unnamedIndex),
+        color: colorAt(index, chart.format),
+      }));
     const position = chart.format?.legendPosition ?? "t";
     if (position === "l" || position === "r" || position === "tr") {
       const legendWidth = Math.min(120, Math.round(width * 0.26));
@@ -335,7 +342,7 @@ function seriesDash(dash?: string): number[] {
 }
 
 function formatTick(value: number, axisFormat?: ChartAxisFormat): string {
-  return axisFormat?.numberFormat ? formatCellValue(value, axisFormat.numberFormat) : tickFormat.format(value);
+  return axisFormat?.numberFormat ? formatCellValue(value, axisFormat.numberFormat) : tickFormats[getLocale()].format(value);
 }
 
 function axis(values: Array<number | null>, includeZero: boolean, axisFormat?: ChartAxisFormat): Axis {

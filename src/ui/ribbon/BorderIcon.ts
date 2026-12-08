@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import type { BorderMode } from "../../edit/FormatAction";
 import { BORDER_LINES, BORDER_LINE_NAMES, BORDER_TOOLS, borderLine, type BorderLine, type BorderTool } from "../../model/BorderLines";
 import { colorPaletteMarkup } from "./ColorPalette";
@@ -61,30 +62,30 @@ export function borderLineSample(line: BorderLine): string {
 
 export function borderDropdownMarkup(): string {
   const presets = presetGroups.map((group) => group.map((mode) =>
-    `<button type="button" data-border="${mode}">${borderIcon(mode)}<span>${BORDER_LABELS[mode]}</span></button>`).join("")).join("<hr>");
+    `<button type="button" data-border="${mode}">${borderIcon(mode)}<span>${t(BORDER_LABELS[mode])}</span></button>`).join("")).join("<hr>");
   const tools = (Object.keys(BORDER_TOOLS) as BorderTool[]).map((tool) =>
-    `<button type="button" data-act="border-${tool}" aria-pressed="false">${toolIcons[tool]}<span>${BORDER_TOOLS[tool]}</span></button>`).join("");
+    `<button type="button" data-act="border-${tool}" aria-pressed="false">${toolIcons[tool]}<span>${t(BORDER_TOOLS[tool])}</span></button>`).join("");
   return `<div class="ho-sheet-drop ho-home-split ho-sheet-border-control">
-    <button type="button" class="ho-home-icon" data-act="border-repeat" aria-label="应用所有框线" title="应用所有框线">${borderIcon("all")}</button>
-    <button type="button" data-drop-toggle title="边框选项" aria-label="边框选项" aria-expanded="false">${RibbonIcons.chevron}</button>
+    <button type="button" class="ho-home-icon" data-act="border-repeat" aria-label="${t("应用所有框线")}" title="${t("应用所有框线")}">${borderIcon("all")}</button>
+    <button type="button" data-drop-toggle title="${t("边框选项")}" aria-label="${t("边框选项")}" aria-expanded="false">${RibbonIcons.chevron}</button>
     <div class="ho-sheet-border-menu ho-sheet-border-options" data-border-menu>
       ${presets}<hr>
       ${tools}
       <button type="button" data-border-section="color" aria-expanded="false" aria-controls="ho-border-colors">
-        <span class="ho-sheet-border-color-sample" data-border-swatch></span><span>线条颜色</span><span class="ho-sheet-border-arrow" aria-hidden="true">›</span>
+        <span class="ho-sheet-border-color-sample" data-border-swatch></span><span>${t("线条颜色")}</span><span class="ho-sheet-border-arrow" aria-hidden="true">›</span>
       </button>
       <button type="button" data-border-section="line" aria-expanded="false" aria-controls="ho-border-lines">
-        <span data-border-line-sample>${borderLineSample("thin")}</span><span>线型</span><span class="ho-sheet-border-arrow" aria-hidden="true">›</span>
+        <span data-border-line-sample>${borderLineSample("thin")}</span><span>${t("线型")}</span><span class="ho-sheet-border-arrow" aria-hidden="true">›</span>
       </button>
       <hr>
-      <button type="button" data-act="border-more">${borderIcon("all")}<span>更多边框…</span></button>
+      <button type="button" data-act="border-more">${borderIcon("all")}<span>${t("更多边框…")}</span></button>
     </div>
-    <div id="ho-border-colors" class="ho-sheet-border-flyout" data-border-panel="color" role="group" aria-label="线条颜色" hidden>
+    <div id="ho-border-colors" class="ho-sheet-border-flyout" data-border-panel="color" role="group" aria-label="${t("线条颜色")}" hidden>
       ${colorPaletteMarkup("border")}
     </div>
-    <div id="ho-border-lines" class="ho-sheet-border-flyout" data-border-panel="line" role="group" aria-label="线型" hidden>
+    <div id="ho-border-lines" class="ho-sheet-border-flyout" data-border-panel="line" role="group" aria-label="${t("线型")}" hidden>
       <div class="ho-sheet-border-lines">${BORDER_LINE_NAMES.map((line) =>
-        `<button type="button" data-border-line="${line}">${borderLineSample(line)}<span>${BORDER_LINES[line].label}</span></button>`).join("")}</div>
+        `<button type="button" data-border-line="${line}">${borderLineSample(line)}<span>${t(BORDER_LINES[line].label)}</span></button>`).join("")}</div>
     </div>
   </div>`;
 }

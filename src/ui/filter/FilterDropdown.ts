@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import {
   commitFilterSelection,
   FILTER_FAIL,
@@ -91,27 +92,27 @@ export class FilterDropdown {
     this.el.innerHTML = `
       <div class="ho-sheet-filter-head ho-sheet-filter-top">
         <div class="ho-sheet-filter-toggles">
-          <button type="button" data-act="select-all">全选</button>
-          <button type="button" data-act="clear-all">全消</button>
+          <button type="button" data-act="select-all">${t("全选")}</button>
+          <button type="button" data-act="clear-all">${t("全消")}</button>
         </div>
       </div>
-      <button type="button" class="ho-sheet-sort-item${this.sort === "asc" ? " is-on" : ""}" data-sort="asc">升序</button>
-      <button type="button" class="ho-sheet-sort-item${this.sort === "desc" ? " is-on" : ""}" data-sort="desc">降序</button>
+      <button type="button" class="ho-sheet-sort-item${this.sort === "asc" ? " is-on" : ""}" data-sort="asc">${t("升序")}</button>
+      <button type="button" class="ho-sheet-sort-item${this.sort === "desc" ? " is-on" : ""}" data-sort="desc">${t("降序")}</button>
       <div class="ho-sheet-sort-split"></div>
-      ${listSection("对错标志", this.items.verdicts.map((item) => listItem(item.key, item.count, this.selected.has(item.key))))}
-      ${listSection("优先级图标", this.items.priorities.map((item) => listItem(item.key, item.count, this.selected.has(item.key))))}
-      ${listSection("标记图标", this.items.shapes.map((item) => listItem(item.key, item.count, this.selected.has(item.key))))}
+      ${listSection(t("对错标志"), this.items.verdicts.map((item) => listItem(item.key, item.count, this.selected.has(item.key))))}
+      ${listSection(t("优先级图标"), this.items.priorities.map((item) => listItem(item.key, item.count, this.selected.has(item.key))))}
+      ${listSection(t("标记图标"), this.items.shapes.map((item) => listItem(item.key, item.count, this.selected.has(item.key))))}
       <div class="ho-sheet-filter">
         <div class="ho-sheet-filter-head">
-          <span class="ho-sheet-filter-count">按值 ${valueOn} / ${this.items.values.length}</span>
+          <span class="ho-sheet-filter-count">${t("按值 {0} / {1}", valueOn, this.items.values.length)}</span>
         </div>
         <div class="ho-sheet-filter-body">
           ${this.items.values.map((item) => valueItem(item, this.selected.has(item.key))).join("")}
         </div>
       </div>
       <div class="ho-sheet-filter-actions">
-        <button type="button" data-act="cancel">取消</button>
-        <button type="button" class="is-primary" data-act="ok">确定</button>
+        <button type="button" data-act="cancel">${t("取消")}</button>
+        <button type="button" class="is-primary" data-act="ok">${t("确定")}</button>
       </div>
     `;
   }
@@ -212,7 +213,7 @@ export class FilterDropdown {
     const count = this.el.querySelector(".ho-sheet-filter-count");
     if (count) {
       const valueOn = this.items.values.filter((item) => this.selected.has(item.key)).length;
-      count.textContent = `按值 ${valueOn} / ${this.items.values.length}`;
+      count.textContent = t("按值 {0} / {1}", valueOn, this.items.values.length);
     }
     this.el.querySelectorAll<HTMLElement>("[data-value]").forEach((item) => {
       item.classList.toggle("is-on", this.selected.has(item.dataset.value ?? ""));
@@ -275,30 +276,30 @@ function iconVisual(key: string): { html: string; title: string } {
   if (key === FILTER_PASS || key === FILTER_FAIL) {
     const verdict = (key === FILTER_PASS ? "pass" : "fail") as CellVerdictMark;
     return {
-      title: VERDICT_LABELS[verdict],
+      title: t(VERDICT_LABELS[verdict]),
       html: markChip(VERDICT_COLORS[verdict], verdictIconSvg(verdict)),
     };
   }
   if (key === FILTER_NONE) {
-    return { title: FILTER_NONE_LABEL, html: "" };
+    return { title: t(FILTER_NONE_LABEL), html: "" };
   }
   if (key === FILTER_PRI_NONE) {
-    return { title: FILTER_PRI_NONE_LABEL, html: "" };
+    return { title: t(FILTER_PRI_NONE_LABEL), html: "" };
   }
   if (key === FILTER_SHAPE_NONE) {
-    return { title: FILTER_SHAPE_NONE_LABEL, html: "" };
+    return { title: t(FILTER_SHAPE_NONE_LABEL), html: "" };
   }
   const priority = parsePriorityFilterToken(key);
   if (priority && priority !== "none") {
     return {
-      title: `优先级 ${priority}`,
+      title: t("优先级 {0}", priority),
       html: markChip(PRIORITY_COLORS[priority as CellPriorityMark], String(priority)),
     };
   }
   const shape = parseShapeFilterToken(key);
   if (shape && shape !== "none") {
     return {
-      title: SHAPE_LABELS[shape],
+      title: t(SHAPE_LABELS[shape]),
       html: markChip(SHAPE_MARK_COLOR, shapeIconSvg(shape)),
     };
   }
@@ -314,7 +315,7 @@ function valueItem(item: FilterValueItem, on: boolean): string {
     ...item.priorities.map((n) => markChip(PRIORITY_COLORS[n], String(n))),
     ...item.shapes.map((shape) => markChip(SHAPE_MARK_COLOR, shapeIconSvg(shape))),
   ].join("");
-  const label = item.key === "" ? "空白" : item.key;
+  const label = item.key === "" ? t("空白") : item.key;
   return `<button type="button" class="ho-sheet-filter-item${on ? " is-on" : ""}" data-value="${escapeAttr(item.key)}"><span class="ho-sheet-filter-item-main"><span>${escapeHtml(label)}</span>${chips}</span><span>(${item.count})</span></button>`;
 }
 

@@ -1,3 +1,4 @@
+import { mountLocalized, t } from "../../i18n/locale";
 export class NoteEditor {
   readonly el: HTMLElement;
   private readonly textarea: HTMLTextAreaElement;
@@ -11,16 +12,18 @@ export class NoteEditor {
     this.el = document.createElement("div");
     this.el.className = "ho-sheet-note-editor";
     this.el.hidden = true;
-    this.el.innerHTML = `
-      <div class="ho-sheet-note-editor-title">单元格注释</div>
-      <textarea class="ho-sheet-note-editor-text" rows="5" spellcheck="false" placeholder="输入注释"></textarea>
-      <div class="ho-sheet-note-editor-actions">
-        <button type="button" data-act="delete">删除</button>
-        <span class="ho-sheet-note-editor-spacer"></span>
-        <button type="button" data-act="cancel">取消</button>
-        <button type="button" class="is-primary" data-act="ok">确定</button>
-      </div>
-    `;
+    mountLocalized(this.el, () => {
+      this.el.innerHTML = `
+        <div class="ho-sheet-note-editor-title">${t("单元格注释")}</div>
+        <textarea class="ho-sheet-note-editor-text" rows="5" spellcheck="false" placeholder="${t("输入注释")}"></textarea>
+        <div class="ho-sheet-note-editor-actions">
+          <button type="button" data-act="delete">${t("删除")}</button>
+          <span class="ho-sheet-note-editor-spacer"></span>
+          <button type="button" data-act="cancel">${t("取消")}</button>
+          <button type="button" class="is-primary" data-act="ok">${t("确定")}</button>
+        </div>
+      `;
+    });
     this.textarea = this.el.querySelector("textarea")!;
     this.el.addEventListener("mousedown", (event) => event.stopPropagation());
     this.el.addEventListener("click", this.onClick);

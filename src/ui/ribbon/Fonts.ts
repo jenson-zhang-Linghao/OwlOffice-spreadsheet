@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 export type FontGroup = {
   label: string;
   fonts: string[];
@@ -85,7 +86,7 @@ export const FONT_NAMES = FONT_GROUPS.flatMap((group) => group.fonts);
 export function fontSelectMarkup(extra?: string): string {
   const extraName = extra?.trim();
   const extraOption = extraName && !FONT_NAMES.includes(extraName) ? option(extraName) : "";
-  return `${extraOption}${FONT_GROUPS.map((group) => `<optgroup label="${group.label}">${group.fonts.map(option).join("")}</optgroup>`).join("")}`;
+  return `${extraOption}${FONT_GROUPS.map((group) => `<optgroup label="${t(group.label)}">${group.fonts.map(option).join("")}</optgroup>`).join("")}`;
 }
 
 export function ensureFontOption(select: HTMLSelectElement, name: string): void {

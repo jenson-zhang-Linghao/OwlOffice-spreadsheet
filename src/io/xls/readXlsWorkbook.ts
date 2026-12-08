@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { Workbook } from "../../model/Workbook";
 import type { DefinedName } from "../../model/WorkbookMetadata";
 import { CompoundFile, isCompoundFile } from "./CompoundFile";
@@ -21,15 +22,15 @@ export async function readXlsWorkbook(input: Blob | ArrayBuffer, signal?: AbortS
 }
 
 export function parseXlsWorkbook(input: ArrayBuffer): Workbook {
-  if (!isCompoundFile(input)) throw new Error("此文件不是 Excel 97–2003 的 .xls 工作簿。");
+  if (!isCompoundFile(input)) throw new Error(t("此文件不是 Excel 97–2003 的 .xls 工作簿。"));
   const storage = new CompoundFile(input);
-  if (storage.has("EncryptedPackage")) throw new Error("此工作簿已加密，请先在 Excel 中解除打开密码。");
+  if (storage.has("EncryptedPackage")) throw new Error(t("此工作簿已加密，请先在 Excel 中解除打开密码。"));
   const bytes = storage.read("Workbook") ?? storage.read("Book");
-  if (!bytes) throw new Error("此 .xls 文件缺少 Excel 工作簿数据流。");
+  if (!bytes) throw new Error(t("此 .xls 文件缺少 Excel 工作簿数据流。"));
   try {
     return readWorkbook(new BiffStream(bytes));
   } catch (error) {
-    if (error instanceof RangeError) throw new Error("此 .xls 文件不完整，或包含无效的工作簿记录。", { cause: error });
+    if (error instanceof RangeError) throw new Error(t("此 .xls 文件不完整，或包含无效的工作簿记录。"), { cause: error });
     throw error;
   }
 }
@@ -37,7 +38,7 @@ export function parseXlsWorkbook(input: ArrayBuffer): Workbook {
 function readWorkbook(stream: BiffStream): Workbook {
   const first = stream.record(0);
   if (first.id !== BOF || first.view.getUint16(0, true) !== BIFF8 || first.view.getUint16(2, true) !== 5) {
-    throw new Error("此 .xls 版本尚不支持。请选择 Excel 97–2003（BIFF8）工作簿。");
+    throw new Error(t("此 .xls 版本尚不支持。请选择 Excel 97–2003（BIFF8）工作簿。"));
   }
   const book = new Workbook();
   const styles = new BiffStyles();
@@ -56,7 +57,7 @@ function readWorkbook(stream: BiffStream): Workbook {
     const { id, bytes, view } = record;
     if (id === EOF) { globalsEnd = record.end; break; }
     switch (id) {
-      case 0x002f: throw new Error("此 .xls 工作簿已加密，请先在 Excel 中解除打开密码。");
+      case 0x002f: throw new Error(t("此 .xls 工作簿已加密，请先在 Excel 中解除打开密码。"));
       case 0x0085: {
         const visibility = view.getUint8(4) & 3;
         const kind = view.getUint8(5);
@@ -132,7 +133,7 @@ function readWorkbook(stream: BiffStream): Workbook {
     if (index === active) book.activeIndex = book.sheets.length;
     book.sheets.push(sheet);
   }
-  if (!book.sheets.length) throw new Error("此 .xls 文件没有可打开的普通工作表。");
+  if (!book.sheets.length) throw new Error(t("此 .xls 文件没有可打开的普通工作表。"));
   book.ensureVisibleActiveSheet();
   for (const sheet of book.sheets) sheet.styles = styles.styles.slice();
   book.importWarnings = [...warnings];

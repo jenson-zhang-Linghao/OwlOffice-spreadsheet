@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { placeContextMenu, placeSubmenu } from "./placeMenu";
 import { noteMarkMenuMarkup } from "../ribbon/MarkPalette";
 import { RibbonIcons, ribbonOutline } from "../ribbon/RibbonIcons";
@@ -71,91 +72,91 @@ function menuMarkup(state: GridMenuState): string {
   const { kind, editable, activeCellEditable, structureEditable, canCopy, canFormat, singleArea, internalCopy } = state;
   const separator = '<div class="ho-sheet-contextmenu-split" role="separator"></div>';
   const group = (...entries: string[]) => entries.filter(Boolean).join(separator);
-  if (kind === "image") return item("delete-image", "删除图片", structureEditable, RibbonIcons.deleteCells);
+  if (kind === "image") return item("delete-image", t("删除图片"), structureEditable, RibbonIcons.deleteCells);
 
   const clipboard = [
-    item("cut", "剪切", editable && canCopy && !state.sheetProtected, RibbonIcons.cut),
-    item("copy", "复制", canCopy, RibbonIcons.copy),
-    item("paste", "粘贴", editable && singleArea, RibbonIcons.paste),
-    submenu("选择性粘贴", [
-      item("paste-values", "值", internalCopy, RibbonIcons.textA),
-      item("paste-formulas", "公式", internalCopy, RibbonIcons.fx),
-      item("paste-format", "格式", internalCopy, RibbonIcons.paint),
-      item("paste-transpose", "转置", internalCopy),
-      item("paste-text", "纯文本"),
+    item("cut", t("剪切"), editable && canCopy && !state.sheetProtected, RibbonIcons.cut),
+    item("copy", t("复制"), canCopy, RibbonIcons.copy),
+    item("paste", t("粘贴"), editable && singleArea, RibbonIcons.paste),
+    submenu(t("选择性粘贴"), [
+      item("paste-values", t("值"), internalCopy, RibbonIcons.textA),
+      item("paste-formulas", t("公式"), internalCopy, RibbonIcons.fx),
+      item("paste-format", t("格式"), internalCopy, RibbonIcons.paint),
+      item("paste-transpose", t("转置"), internalCopy),
+      item("paste-text", t("纯文本")),
     ].join(""), editable && singleArea && !state.sheetProtected),
   ].join("");
-  const contents = item("clear-contents", "清除内容", editable, erase, "Delete");
-  const format = item("format-cells", "设置单元格格式…", canFormat, RibbonIcons.cellFormat);
+  const contents = item("clear-contents", t("清除内容"), editable, erase, "Delete");
+  const format = item("format-cells", t("设置单元格格式…"), canFormat, RibbonIcons.cellFormat);
   if (kind === "row" || kind === "column") {
     const row = kind === "row";
     return group(clipboard, [
-      item(row ? "insert-row" : "insert-column", row ? "插入行" : "插入列", structureEditable && singleArea, RibbonIcons.insertCells),
-      item(row ? "delete-row" : "delete-column", row ? "删除行" : "删除列",
+      item(row ? "insert-row" : "insert-column", row ? t("插入行") : t("插入列"), structureEditable && singleArea, RibbonIcons.insertCells),
+      item(row ? "delete-row" : "delete-column", row ? t("删除行") : t("删除列"),
         structureEditable && singleArea && (row ? state.deleteRows : state.deleteColumns), RibbonIcons.deleteCells),
       contents,
     ].join(""), [
-      item(row ? "row-height" : "column-width", row ? "行高…" : "列宽…", structureEditable),
-      item(row ? "autofit-row" : "autofit-column", row ? "自动调整行高" : "自动调整列宽", structureEditable),
-      item(row ? "hide-rows" : "hide-columns", row ? "隐藏行" : "隐藏列", row ? state.hideRows : state.hideColumns),
-      item(row ? "unhide-rows" : "unhide-columns", row ? "取消隐藏行" : "取消隐藏列", row ? state.unhideRows : state.unhideColumns),
+      item(row ? "row-height" : "column-width", row ? t("行高…") : t("列宽…"), structureEditable),
+      item(row ? "autofit-row" : "autofit-column", row ? t("自动调整行高") : t("自动调整列宽"), structureEditable),
+      item(row ? "hide-rows" : "hide-columns", row ? t("隐藏行") : t("隐藏列"), row ? state.hideRows : state.hideColumns),
+      item(row ? "unhide-rows" : "unhide-columns", row ? t("取消隐藏行") : t("取消隐藏列"), row ? state.unhideRows : state.unhideColumns),
       format,
     ].join(""));
   }
 
-  const clear = submenu("清除", [
+  const clear = submenu(t("清除"), [
     contents,
-    item("clear-formats", "清除格式", canFormat),
-    item("clear-notes", "清除批注和注释", editable && !state.sheetProtected),
-    item("clear-all", "清除全部", canFormat),
+    item("clear-formats", t("清除格式"), canFormat),
+    item("clear-notes", t("清除批注和注释"), editable && !state.sheetProtected),
+    item("clear-all", t("清除全部"), canFormat),
   ].join(""), editable, erase);
   if (kind === "sheet") return group(clipboard, clear + format,
-    item("unhide-all-rows", "取消隐藏所有行", state.unhideRows) + item("unhide-all-columns", "取消隐藏所有列", state.unhideColumns));
+    item("unhide-all-rows", t("取消隐藏所有行"), state.unhideRows) + item("unhide-all-columns", t("取消隐藏所有列"), state.unhideColumns));
 
   const dimensions = [
-    submenu("插入", [
-      item("insert-row", "整行"),
-      item("insert-column", "整列"),
-      item("append-row", "在下方追加行…"),
+    submenu(t("插入"), [
+      item("insert-row", t("整行")),
+      item("insert-column", t("整列")),
+      item("append-row", t("在下方追加行…")),
     ].join(""), structureEditable && singleArea, RibbonIcons.insertCells),
-    submenu("删除", [
-      item("delete-row", "整行", state.deleteRows),
-      item("delete-column", "整列", state.deleteColumns),
+    submenu(t("删除"), [
+      item("delete-row", t("整行"), state.deleteRows),
+      item("delete-column", t("整列"), state.deleteColumns),
     ].join(""), structureEditable && singleArea, RibbonIcons.deleteCells),
     clear,
   ].join("");
   const data = [
-    submenu("排序", item("sort-asc", "升序") + item("sort-desc", "降序"), state.canSort, RibbonIcons.sortFilter),
-    submenu("筛选", [
-      item("filter-value", "按所选单元格的值筛选", state.canFilterValue),
-      item("filter-view", "打开该列筛选菜单", state.hasFilter),
-      item("filter-clear-column", "清除该列筛选", state.hasColumnFilter),
-      item("autofilter", state.filterActive ? "关闭自动筛选" : "开启自动筛选", structureEditable),
+    submenu(t("排序"), item("sort-asc", t("升序")) + item("sort-desc", t("降序")), state.canSort, RibbonIcons.sortFilter),
+    submenu(t("筛选"), [
+      item("filter-value", t("按所选单元格的值筛选"), state.canFilterValue),
+      item("filter-view", t("打开该列筛选菜单"), state.hasFilter),
+      item("filter-clear-column", t("清除该列筛选"), state.hasColumnFilter),
+      item("autofilter", state.filterActive ? t("关闭自动筛选") : t("开启自动筛选"), structureEditable),
     ].join(""), state.hasFilter || structureEditable),
-    item("find", "查找…", true, RibbonIcons.find),
+    item("find", t("查找…"), true, RibbonIcons.find),
   ].join("");
   const discussion = [
-    item("cell-comment", state.hasComment ? "显示批注" : "新建批注", state.hasComment || (activeCellEditable && !state.hasNote && !state.sheetProtected), RibbonIcons.note),
-    state.hasComment ? item("delete-cell-comment", "删除批注", activeCellEditable && !state.sheetProtected) : "",
-    !state.hasComment ? item("edit-note", state.hasNote ? "编辑注释" : "新建注释", activeCellEditable && !state.sheetProtected) : "",
-    state.hasNote ? item("toggle-note", state.noteShown ? "隐藏注释" : "显示注释") + item("delete-note", "删除注释", activeCellEditable && !state.sheetProtected) : "",
+    item("cell-comment", state.hasComment ? t("显示批注") : t("新建批注"), state.hasComment || (activeCellEditable && !state.hasNote && !state.sheetProtected), RibbonIcons.note),
+    state.hasComment ? item("delete-cell-comment", t("删除批注"), activeCellEditable && !state.sheetProtected) : "",
+    !state.hasComment ? item("edit-note", state.hasNote ? t("编辑注释") : t("新建注释"), activeCellEditable && !state.sheetProtected) : "",
+    state.hasNote ? item("toggle-note", state.noteShown ? t("隐藏注释") : t("显示注释")) + item("delete-note", t("删除注释"), activeCellEditable && !state.sheetProtected) : "",
   ].join("");
   const other = [
-    item("merge", "合并单元格", state.canMerge),
-    item("unmerge", "取消合并单元格", state.canUnmerge),
-    item("insert-image", "插入图片…", structureEditable, RibbonIcons.image),
-    item("freeze", state.frozen ? "取消冻结窗格" : "冻结窗格", !state.readOnly && !state.sheetProtected),
+    item("merge", t("合并单元格"), state.canMerge),
+    item("unmerge", t("取消合并单元格"), state.canUnmerge),
+    item("insert-image", t("插入图片…"), structureEditable, RibbonIcons.image),
+    item("freeze", state.frozen ? t("取消冻结窗格") : t("冻结窗格"), !state.readOnly && !state.sheetProtected),
   ].join("");
-  const template = state.templateControls ? submenu("可编辑", [
-    item("control-text", "文本输入"),
-    item("control-dropdown", "下拉列表…"),
-    item("control-switch", "开关"),
-    item("deny-edit", "取消可编辑"),
+  const template = state.templateControls ? submenu(t("可编辑"), [
+    item("control-text", t("文本输入")),
+    item("control-dropdown", t("下拉列表…")),
+    item("control-switch", t("开关")),
+    item("deny-edit", t("取消可编辑")),
   ].join("")) : "";
   return group(clipboard, dimensions, data, discussion,
-    state.hasLink ? item("open-link", "打开超链接") : "",
-    format + item("edit-cell", "编辑单元格", activeCellEditable, pencil, "F2") +
-    submenu("标记", noteMarkMenuMarkup(false), !state.readOnly) + submenu("其他操作", other, !state.readOnly) + template);
+    state.hasLink ? item("open-link", t("打开超链接")) : "",
+    format + item("edit-cell", t("编辑单元格"), activeCellEditable, pencil, "F2") +
+    submenu(t("标记"), noteMarkMenuMarkup(false), !state.readOnly) + submenu(t("其他操作"), other, !state.readOnly) + template);
 }
 
 export class ContextMenu {
@@ -167,7 +168,7 @@ export class ContextMenu {
     this.el.className = "ho-sheet-contextmenu ho-sheet-grid-menu";
     this.el.hidden = true;
     this.el.setAttribute("role", "menu");
-    this.el.setAttribute("aria-label", "工作表右键菜单");
+    this.el.setAttribute("aria-label", t("工作表右键菜单"));
     this.el.tabIndex = -1;
     this.el.addEventListener("mouseover", this.onHover);
     this.el.addEventListener("click", this.onClick);

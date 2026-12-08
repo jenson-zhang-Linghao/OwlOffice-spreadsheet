@@ -1,3 +1,4 @@
+import { getLocale, mountLocalized, t, type Locale } from "../../i18n/locale";
 import {
   commentGuid, normalizeCommentGuid, type AnchoredComment, type CellComment, type CommentAuthor, type CommentMessage,
 } from "../../model/CellComment";
@@ -28,12 +29,14 @@ export class CommentsPane {
   constructor(readonly el: HTMLElement, private readonly workspace: Workspace) {
     el.className = "ho-sheet-comments-pane";
     el.hidden = true;
-    el.setAttribute("aria-label", "批注");
-    el.innerHTML = `
-      <header><h2>批注</h2><button type="button" data-close title="关闭批注" aria-label="关闭批注">${closeIcon}</button></header>
-      <div class="ho-sheet-comments-tools"><span data-sheet-name></span><button type="button" data-new>新建批注</button></div>
-      <div class="ho-sheet-comments-list"></div>
-    `;
+    mountLocalized(el, () => {
+      el.setAttribute("aria-label", t("批注"));
+      el.innerHTML = `
+        <header><h2>${t("批注")}</h2><button type="button" data-close title="${t("关闭批注")}" aria-label="${t("关闭批注")}">${closeIcon}</button></header>
+        <div class="ho-sheet-comments-tools"><span data-sheet-name></span><button type="button" data-new>${t("新建批注")}</button></div>
+        <div class="ho-sheet-comments-list"></div>
+      `;
+    });
     this.list = el.querySelector(".ho-sheet-comments-list")!;
     this.sheetName = el.querySelector("[data-sheet-name]")!;
     this.create = el.querySelector("[data-new]")!;
@@ -81,6 +84,13 @@ export class CommentsPane {
     else this.open();
   }
 
+  refreshLocale(): void {
+    const scrollTop = this.list.scrollTop;
+    this.rendered = undefined;
+    this.sync();
+    this.list.scrollTop = scrollTop;
+  }
+
   sync(): void {
     if (!this.visible) return;
     const sheet = this.workspace.sheet();
@@ -113,7 +123,7 @@ export class CommentsPane {
     if (!items.length) {
       const empty = document.createElement("p");
       empty.className = "ho-sheet-comments-empty";
-      empty.textContent = "当前工作表还没有批注。";
+      empty.textContent = t("当前工作表还没有批注。");
       items.push(empty);
     }
     if (prior?.sheet !== sheet) this.list.scrollTop = 0;
@@ -136,10 +146,10 @@ export class CommentsPane {
     header.append(button(ref, () => {
       this.workspace.selectCommentCell(ri, ci);
       this.list.querySelector<HTMLButtonElement>(`[data-comment-ref="${ref}"] .ho-sheet-comment-address button`)?.focus();
-    }, `转到单元格 ${ref}`));
+    }, t("转到单元格 {0}", ref)));
     if (thread.resolved) {
       const resolved = document.createElement("span");
-      resolved.textContent = "已解决";
+      resolved.textContent = t("已解决");
       header.append(resolved);
     }
     article.append(header);
@@ -148,11 +158,11 @@ export class CommentsPane {
     if (editAllowed) {
       const actions = document.createElement("div");
       actions.className = "ho-sheet-comment-actions";
-      if (!thread.resolved) actions.append(button("回复", () => this.startDraft(sheet, entry)));
+      if (!thread.resolved) actions.append(button(t("回复"), () => this.startDraft(sheet, entry)));
       actions.append(
-        button(thread.resolved ? "重新打开" : "解决讨论", () =>
+        button(thread.resolved ? t("重新打开") : t("解决讨论"), () =>
           this.workspace.updateComment(sheet, ri, ci, thread, { ...thread, resolved: !thread.resolved })),
-        button("删除批注", () => this.workspace.updateComment(sheet, ri, ci, thread)),
+        button(t("删除批注"), () => this.workspace.updateComment(sheet, ri, ci, thread)),
       );
       article.append(actions);
     }
@@ -183,10 +193,10 @@ export class CommentsPane {
     if (editAllowed && !entry.thread.resolved && post.author.id === this.author?.id) {
       const controls = document.createElement("div");
       controls.className = "ho-sheet-comment-actions";
-      controls.append(button("编辑", () => this.startDraft(sheet, entry, post), `编辑 ${post.author.name} 的消息`));
+      controls.append(button(t("编辑"), () => this.startDraft(sheet, entry, post), t("编辑 {0} 的消息", post.author.name)));
       const thread = entry.thread;
       if (post.id !== thread.root.id) {
-        controls.append(button("删除回复", () => this.workspace.updateComment(sheet, entry.ri, entry.ci, thread, {
+        controls.append(button(t("删除回复"), () => this.workspace.updateComment(sheet, entry.ri, entry.ci, thread, {
           ...thread,
           replies: thread.replies.filter((reply) => reply.id !== post.id).map((reply) =>
             reply.parentId === post.id ? { ...reply, parentId: post.parentId ?? thread.root.id } : reply),
@@ -208,7 +218,7 @@ export class CommentsPane {
     const ref = xy2expr(draft.ci, draft.ri);
     const form = document.createElement("form");
     form.className = "ho-sheet-comment-composer";
-    const title = thread ? (draft.edit ? "编辑消息" : "添加回复") : `${ref} · 新建批注`;
+    const title = thread ? (draft.edit ? t("编辑消息") : t("添加回复")) : t("{0} · 新建批注", ref);
     const label = document.createElement("label");
     label.textContent = title;
     const input = document.createElement("textarea");
@@ -221,8 +231,8 @@ export class CommentsPane {
     const authorInput = document.createElement("input");
     if (!this.author) {
       const byline = document.createElement("label");
-      byline.textContent = "批注署名";
-      authorInput.value = "本地用户";
+      byline.textContent = t("批注署名");
+      authorInput.value = t("本地用户");
       authorInput.maxLength = 80;
       authorInput.required = true;
       byline.append(authorInput);
@@ -230,14 +240,14 @@ export class CommentsPane {
     }
     const footer = document.createElement("div");
     footer.className = "ho-sheet-comment-actions";
-    const cancel = button("取消", () => {
+    const cancel = button(t("取消"), () => {
       this.drafts.delete(sheet);
       this.sync();
       this.revealSelection();
     });
     const submit = document.createElement("button");
     submit.type = "submit";
-    submit.textContent = draft.edit ? "保存" : "发布";
+    submit.textContent = draft.edit ? t("保存") : t("发布");
     submit.disabled = !this.workspace.canEditCell(draft.ri, draft.ci);
     footer.append(cancel, submit);
     form.append(label, footer);
@@ -251,7 +261,7 @@ export class CommentsPane {
       event.preventDefault();
       const text = input.value.trim();
       if (!text) {
-        input.setCustomValidity("请输入批注内容。");
+        input.setCustomValidity(t("请输入批注内容。"));
         input.reportValidity();
         return;
       }
@@ -276,7 +286,7 @@ export class CommentsPane {
       if (!this.workspace.updateComment(sheet, draft.ri, draft.ci, thread, next)) {
         this.author = previousAuthor;
         this.drafts.set(sheet, draft);
-        input.setCustomValidity("批注已发生变化，请取消后重试。");
+        input.setCustomValidity(t("批注已发生变化，请取消后重试。"));
         input.reportValidity();
         return;
       }
@@ -309,9 +319,12 @@ function localAuthor(): CommentAuthor | undefined {
   }
 }
 
-const dateFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" });
+const dateFormats: Record<Locale, Intl.DateTimeFormat> = {
+  "zh-CN": new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" }),
+  en: new Intl.DateTimeFormat("en", { dateStyle: "short", timeStyle: "short" }),
+};
 
 function formatDate(raw: string): string {
   const date = new Date(/(?:Z|[+-]\d\d:\d\d)$/i.test(raw) ? raw : raw + "Z");
-  return Number.isFinite(date.getTime()) ? dateFormat.format(date) : "";
+  return Number.isFinite(date.getTime()) ? dateFormats[getLocale()].format(date) : "";
 }

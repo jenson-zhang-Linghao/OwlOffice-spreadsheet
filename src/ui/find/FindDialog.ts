@@ -1,3 +1,4 @@
+import { mountLocalized, t } from "../../i18n/locale";
 import type { Workspace } from "../workspace/Workspace";
 import { ApplyFindReplaceCommand } from "./FindReplaceCommand";
 import {
@@ -23,12 +24,15 @@ export class FindDialog {
   private hits: FindHit[] = [];
   private drag: { dx: number; dy: number } | null = null;
   private placed = false;
+  private status = () => "";
 
   constructor(private readonly workspace: Workspace) {
     this.el = document.createElement("div");
     this.el.className = "ho-sheet-find";
     this.el.hidden = true;
-    this.el.innerHTML = markup();
+    mountLocalized(this.el, () => {
+      this.el.innerHTML = markup();
+    });
     this.el.addEventListener("mousedown", this.onMouseDown);
     this.el.addEventListener("click", this.onClick);
     this.el.addEventListener("input", this.onInput);
@@ -69,6 +73,12 @@ export class FindDialog {
     if (this.isOpen()) this.sync();
   }
 
+  refreshLocale(): void {
+    if (!this.isOpen()) return;
+    this.sync();
+    this.updateStatus();
+  }
+
   close(): void {
     this.el.hidden = true;
     this.el.remove();
@@ -79,7 +89,7 @@ export class FindDialog {
     const options = this.readOptions();
     if (!options.query) {
       this.open(this.tab);
-      this.setStatus("请输入查找内容");
+      this.setStatus(() => t("请输入查找内容"));
       this.focusQuery();
       return false;
     }
@@ -93,7 +103,7 @@ export class FindDialog {
       return false;
     }
     this.workspace.revealCell(hit.sheetIndex, hit.ri, hit.ci);
-    this.setStatus(`${hit.sheetName}!${hit.address}`);
+    this.setStatus(() => `${hit.sheetName}!${hit.address}`);
     if (this.resultsVisible()) {
       this.renderHits(hits, hit);
     }
@@ -106,7 +116,7 @@ export class FindDialog {
     this.open("replace");
     const options = this.readOptions();
     if (!options.query) {
-      this.setStatus("请输入查找内容");
+      this.setStatus(() => t("请输入查找内容"));
       this.focusQuery();
       return;
     }
@@ -117,7 +127,7 @@ export class FindDialog {
     }
     const count = this.applyReplace([this.currentHit(options)!], options, false);
     if (!count) {
-      this.setStatus("该单元格不可编辑");
+      this.setStatus(() => t("该单元格不可编辑"));
       return;
     }
     this.findNext();
@@ -128,7 +138,7 @@ export class FindDialog {
     this.open("replace");
     const options = this.readOptions();
     if (!options.query) {
-      this.setStatus("请输入查找内容");
+      this.setStatus(() => t("请输入查找内容"));
       this.focusQuery();
       return;
     }
@@ -141,14 +151,14 @@ export class FindDialog {
       this.showNotFound();
       return;
     }
-    this.setStatus(`已完成 ${count} 处替换。`);
+    this.setStatus(() => t("已完成 {0} 处替换。", count));
     this.focusQuery();
   }
 
   findAll(): void {
     const options = this.readOptions();
     if (!options.query) {
-      this.setStatus("请输入查找内容");
+      this.setStatus(() => t("请输入查找内容"));
       this.focusQuery();
       return;
     }
@@ -161,7 +171,7 @@ export class FindDialog {
       return;
     }
     this.workspace.revealCell(hits[0].sheetIndex, hits[0].ri, hits[0].ci);
-    this.setStatus(`找到 ${hits.length} 个单元格`);
+    this.setStatus(() => t("找到 {0} 个单元格", hits.length));
     this.focusQuery();
   }
 
@@ -225,8 +235,8 @@ export class FindDialog {
   }
 
   private showNotFound(): void {
-    this.setStatus("找不到要查找的内容。");
-    window.alert("找不到要查找的内容。");
+    this.setStatus(() => t("找不到要查找的内容。"));
+    window.alert(t("找不到要查找的内容。"));
   }
 
   private readOptions(): FindOptions {
@@ -256,7 +266,7 @@ export class FindDialog {
     this.field<HTMLSelectElement>("look-in").value = this.options.lookIn;
     this.field<HTMLSelectElement>("search-by").value = this.options.searchBy;
     this.field<HTMLSelectElement>("within").value = this.options.within;
-    this.el.querySelector("[data-find-options-label]")!.textContent = this.optionsOpen ? "选项 <<" : "选项 >>";
+    this.el.querySelector("[data-find-options-label]")!.textContent = this.optionsOpen ? t("选项 <<") : t("选项 >>");
   }
 
   private renderHits(hits: FindHit[], active?: FindHit): void {
@@ -289,8 +299,13 @@ export class FindDialog {
     return !this.el.querySelector<HTMLElement>("[data-find-results-wrap]")?.hidden;
   }
 
-  private setStatus(text: string): void {
-    this.el.querySelector("[data-find-status]")!.textContent = text;
+  private setStatus(message: () => string): void {
+    this.status = message;
+    this.updateStatus();
+  }
+
+  private updateStatus(): void {
+    this.el.querySelector("[data-find-status]")!.textContent = this.status();
   }
 
   private focusQuery(): void {
@@ -402,58 +417,58 @@ export class FindDialog {
 function markup(): string {
   return `
     <div class="ho-sheet-find-bar" data-find-drag>
-      <div class="ho-sheet-find-title">查找和替换</div>
-      <button type="button" data-find-act="close" title="关闭">×</button>
+      <div class="ho-sheet-find-title">${t("查找和替换")}</div>
+      <button type="button" data-find-act="close" title="${t("关闭")}">×</button>
     </div>
     <div class="ho-sheet-find-tabs">
-      <button type="button" data-find-tab="find">查找</button>
-      <button type="button" data-find-tab="replace">替换</button>
+      <button type="button" data-find-tab="find">${t("查找")}</button>
+      <button type="button" data-find-tab="replace">${t("替换")}</button>
     </div>
     <div class="ho-sheet-find-body">
       <div class="ho-sheet-find-form">
-        <label>查找内容
+        <label>${t("查找内容")}
           <input data-find-field="query" type="text" autocomplete="off" />
         </label>
-        <label class="ho-sheet-find-replace-row">替换为
+        <label class="ho-sheet-find-replace-row">${t("替换为")}
           <input data-find-field="replace" type="text" autocomplete="off" />
         </label>
         <div class="ho-sheet-find-options">
-          <label>范围
+          <label>${t("范围")}
             <select data-find-field="within">
-              <option value="sheet">工作表</option>
-              <option value="workbook">工作簿</option>
+              <option value="sheet">${t("工作表")}</option>
+              <option value="workbook">${t("工作簿")}</option>
             </select>
           </label>
-          <label>搜索
+          <label>${t("搜索")}
             <select data-find-field="search-by">
-              <option value="rows">按行</option>
-              <option value="columns">按列</option>
+              <option value="rows">${t("按行")}</option>
+              <option value="columns">${t("按列")}</option>
             </select>
           </label>
-          <label>查找范围
+          <label>${t("查找范围")}
             <select data-find-field="look-in">
-              <option value="values">值</option>
-              <option value="formulas">公式</option>
-              <option value="comments">批注</option>
+              <option value="values">${t("值")}</option>
+              <option value="formulas">${t("公式")}</option>
+              <option value="comments">${t("批注")}</option>
             </select>
           </label>
-          <label class="ho-sheet-find-check"><input data-find-field="match-case" type="checkbox" />区分大小写</label>
-          <label class="ho-sheet-find-check"><input data-find-field="match-entire" type="checkbox" />单元格匹配</label>
+          <label class="ho-sheet-find-check"><input data-find-field="match-case" type="checkbox" />${t("区分大小写")}</label>
+          <label class="ho-sheet-find-check"><input data-find-field="match-entire" type="checkbox" />${t("单元格匹配")}</label>
         </div>
       </div>
       <div class="ho-sheet-find-actions">
-        <button type="button" data-find-act="next" class="is-primary">查找下一个</button>
-        <button type="button" data-find-act="prev">查找上一个</button>
-        <button type="button" data-find-act="all">查找全部</button>
-        <button type="button" data-find-act="replace" class="ho-sheet-find-replace-row">替换</button>
-        <button type="button" data-find-act="replace-all" class="ho-sheet-find-replace-row">全部替换</button>
-        <button type="button" data-find-act="options" data-find-options-label>选项 >></button>
-        <button type="button" data-find-act="close">关闭</button>
+        <button type="button" data-find-act="next" class="is-primary">${t("查找下一个")}</button>
+        <button type="button" data-find-act="prev">${t("查找上一个")}</button>
+        <button type="button" data-find-act="all">${t("查找全部")}</button>
+        <button type="button" data-find-act="replace" class="ho-sheet-find-replace-row">${t("替换")}</button>
+        <button type="button" data-find-act="replace-all" class="ho-sheet-find-replace-row">${t("全部替换")}</button>
+        <button type="button" data-find-act="options" data-find-options-label>${t("选项 >>")}</button>
+        <button type="button" data-find-act="close">${t("关闭")}</button>
       </div>
     </div>
     <div class="ho-sheet-find-status" data-find-status></div>
     <div class="ho-sheet-find-results" data-find-results-wrap hidden>
-      <div class="ho-sheet-find-results-head"><span>工作表</span><span>单元格</span><span>值</span></div>
+      <div class="ho-sheet-find-results-head"><span>${t("工作表")}</span><span>${t("单元格")}</span><span>${t("值")}</span></div>
       <div class="ho-sheet-find-results-body" data-find-results></div>
     </div>
   `;

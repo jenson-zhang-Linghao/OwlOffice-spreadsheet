@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { cellNoteText } from "../../model/Cell";
 import type { Sheet } from "../../model/Sheet";
 import { cellScreenXY, paintPanes, paneContentOrigin } from "../../render/FreezePane";
@@ -101,7 +102,7 @@ export class NoteLayer {
         if (x + box.width <= clipX || y + box.height <= clipY || x >= maxX || y >= maxY) continue;
         const tip = document.createElement("div");
         tip.className = "ho-sheet-note-card";
-        tip.setAttribute("aria-label", `单元格 ${xy2expr(ci, ri)} 的注释`);
+        tip.setAttribute("aria-label", t("单元格 {0} 的注释", xy2expr(ci, ri)));
         tip.textContent = text;
         const toRight = x + box.width + 4;
         const preferred = toRight + width <= maxX ? toRight : x - width - 4;

@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import { isFormula } from "../model/Cell";
 import type { Sheet } from "../model/Sheet";
 import { isTextFormat } from "../model/NumberFormat";
@@ -24,7 +25,7 @@ export function formulasInGroup(group: FormulaItem["group"]): FormulaItem[] {
 }
 
 export function formulaMenuLabel(item: FormulaItem): string {
-  return item.label === item.name ? item.name : `${item.name}　${item.label}`;
+  return item.label === item.name ? item.name : `${item.name}　${t(item.label)}`;
 }
 
 export const FORMULA_ITEMS: FormulaItem[] = [

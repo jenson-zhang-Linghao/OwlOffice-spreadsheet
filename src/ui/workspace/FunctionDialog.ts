@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { FORMULA_GROUP_ORDER, FORMULA_ITEMS, formulaMenuLabel } from "../../formula/FormulaInsert";
 import type { Workspace } from "./Workspace";
 
@@ -9,18 +10,18 @@ export function openFunctionDialog(workspace: Workspace): void {
   dialog.setAttribute("aria-labelledby", "insert-function-title");
   dialog.innerHTML = `
     <form>
-      <h2 id="insert-function-title">插入函数</h2>
-      <label>搜索函数<input type="search" name="query" placeholder="输入函数名或用途" autocomplete="off" autofocus></label>
-      <label>类别
+      <h2 id="insert-function-title">${t("插入函数")}</h2>
+      <label>${t("搜索函数")}<input type="search" name="query" placeholder="${t("输入函数名或用途")}" autocomplete="off" autofocus></label>
+      <label>${t("类别")}
         <select name="category">
-          <option value="">全部函数</option>
-          <option value="recent"${recent.length ? "" : " disabled"}>最近使用</option>
-          ${FORMULA_GROUP_ORDER.map((category) => `<option>${category}</option>`).join("")}
+          <option value="">${t("全部函数")}</option>
+          <option value="recent"${recent.length ? "" : " disabled"}>${t("最近使用")}</option>
+          ${FORMULA_GROUP_ORDER.map((category) => `<option value="${category}">${t(category)}</option>`).join("")}
         </select>
       </label>
-      <label>选择函数<select name="function" size="8"></select></label>
+      <label>${t("选择函数")}<select name="function" size="8"></select></label>
       <p data-function-label role="status"></p>
-      <footer><button type="button" data-cancel>取消</button><button type="submit">确定</button></footer>
+      <footer><button type="button" data-cancel>${t("取消")}</button><button type="submit">${t("确定")}</button></footer>
     </form>
   `;
   const form = dialog.querySelector("form")!;
@@ -32,7 +33,7 @@ export function openFunctionDialog(workspace: Workspace): void {
 
   const updateDescription = () => {
     const item = FORMULA_ITEMS.find(({ name }) => name === list.value);
-    description.textContent = item ? item.label : "未找到匹配的函数";
+    description.textContent = item ? t(item.label) : t("未找到匹配的函数");
     submit.disabled = !item;
   };
   const updateList = () => {
@@ -41,7 +42,7 @@ export function openFunctionDialog(workspace: Workspace): void {
     const matches = FORMULA_ITEMS.filter((item) => {
       const inCategory = !category.value || item.group === category.value ||
         (category.value === "recent" && recent.includes(item.name));
-      return inCategory && (item.name.includes(keyword) || item.label.includes(keyword));
+      return inCategory && (item.name.includes(keyword) || t(item.label).toUpperCase().includes(keyword));
     });
     if (category.value === "recent") {
       matches.sort((a, b) => recent.indexOf(a.name) - recent.indexOf(b.name));

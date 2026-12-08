@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import type { FormatState, Workspace } from "../workspace/Workspace";
 import { RibbonIcons, ribbonOutline } from "./RibbonIcons";
 import { overflowRibbonMarkup } from "./RibbonOverflow";
@@ -15,33 +16,33 @@ const lock = ribbonOutline('<rect x="5" y="10" width="14" height="11" rx="2"/><p
 
 export function reviewRibbonMarkup(): string {
   return overflowRibbonMarkup("review", `
-    ${group("校对", command("statistics", "工作簿统计信息", statistics, "工作簿<br>统计信息"))}
-    ${group("批注", `
-      ${command("comment-new", "新建批注", newComment)}
-      ${command("comment-delete", "删除批注", deleteComment)}
-      ${command("comment-prev", "上一条批注", previousComment)}
-      ${command("comment-next", "下一条批注", nextComment)}
-      ${command("comments-show", "显示批注", showComments)}
+    ${group(t("校对"), command("statistics", t("工作簿统计信息"), statistics))}
+    ${group(t("批注"), `
+      ${command("comment-new", t("新建批注"), newComment)}
+      ${command("comment-delete", t("删除批注"), deleteComment)}
+      ${command("comment-prev", t("上一条批注"), previousComment)}
+      ${command("comment-next", t("下一条批注"), nextComment)}
+      ${command("comments-show", t("显示批注"), showComments)}
     `)}
-    ${group("注释", `
+    ${group(t("注释"), `
       <div class="ho-sheet-drop">
-        <button class="ho-home-menu-toggle ho-home-large" type="button" data-drop-toggle title="注释" aria-expanded="false">
-          ${note}<span>注释</span>${RibbonIcons.chevron}
+        <button class="ho-home-menu-toggle ho-home-large" type="button" data-drop-toggle title="${t("注释")}" aria-expanded="false">
+          ${note}<span>${t("注释")}</span>${RibbonIcons.chevron}
         </button>
         <div class="ho-sheet-border-menu">
-          ${item("note-edit", "新建注释")}
-          ${item("note-delete", "删除注释")}
+          ${item("note-edit", t("新建注释"))}
+          ${item("note-delete", t("删除注释"))}
           <hr>
-          ${item("note-prev", "上一条注释")}
-          ${item("note-next", "下一条注释")}
+          ${item("note-prev", t("上一条注释"))}
+          ${item("note-next", t("下一条注释"))}
           <hr>
-          ${item("note-show", "显示注释")}
-          ${item("notes-all", "显示所有注释")}
+          ${item("note-show", t("显示注释"))}
+          ${item("notes-all", t("显示所有注释"))}
         </div>
       </div>
     `)}
-    ${group("保护", command("protect-sheet", "保护工作表", protect) + command("protect-book", "保护工作簿", protect)
-      + command("read-only", "只读模式", lock) + command("recommend-read-only", "建议只读打开", lock))}
+    ${group(t("保护"), command("protect-sheet", t("保护工作表"), protect) + command("protect-book", t("保护工作簿"), protect)
+      + command("read-only", t("只读模式"), lock) + command("recommend-read-only", t("建议只读打开"), lock))}
   `);
 }
 
@@ -57,25 +58,25 @@ export function syncReviewRibbon(
   readOnly.classList.toggle("is-on", state.readOnly);
   readOnly.setAttribute("aria-pressed", String(state.readOnly));
   readOnly.disabled = state.writeReserved;
-  readOnly.title = state.writeReserved ? "此文件设置了修改密码，请在 Excel 中进行编辑" : state.readOnly ? "退出只读模式" : "进入只读模式";
+  readOnly.title = state.writeReserved ? t("此文件设置了修改密码，请在 Excel 中进行编辑") : state.readOnly ? t("退出只读模式") : t("进入只读模式");
   const recommendation = button("recommend-read-only");
   recommendation.classList.toggle("is-on", state.readOnlyRecommended);
   recommendation.setAttribute("aria-pressed", String(state.readOnlyRecommended));
-  recommendation.title = "保存后建议以只读方式打开此工作簿";
+  recommendation.title = t("保存后建议以只读方式打开此工作簿");
   const sheet = button("protect-sheet");
   sheet.classList.toggle("is-on", state.sheetProtected);
   sheet.setAttribute("aria-pressed", String(state.sheetProtected));
-  const sheetLabel = state.sheetProtected ? "取消保护工作表" : "保护工作表";
+  const sheetLabel = state.sheetProtected ? t("取消保护工作表") : t("保护工作表");
   sheet.querySelector("span")!.textContent = sheetLabel;
   sheet.disabled = state.templateLocked || state.sheetPasswordRequired;
-  sheet.title = state.sheetPasswordRequired ? "请在 Excel 中输入密码取消工作表保护" : sheetLabel;
+  sheet.title = state.sheetPasswordRequired ? t("请在 Excel 中输入密码取消工作表保护") : sheetLabel;
   const protection = button("protect-book");
   protection.classList.toggle("is-on", state.structureProtected);
   protection.setAttribute("aria-pressed", String(state.structureProtected));
-  const label = state.structureProtected ? "取消保护工作簿" : "保护工作簿";
+  const label = state.structureProtected ? t("取消保护工作簿") : t("保护工作簿");
   protection.querySelector("span")!.textContent = label;
   protection.disabled = state.templateLocked || state.structurePasswordRequired;
-  protection.title = state.structurePasswordRequired ? "工作簿结构使用密码保护，请在 Excel 中取消保护" : label;
+  protection.title = state.structurePasswordRequired ? t("工作簿结构使用密码保护，请在 Excel 中取消保护") : label;
   if (comments) {
     button("comment-new").disabled = !comments.canCreate;
     button("comment-delete").disabled = !comments.canDelete;
@@ -88,14 +89,14 @@ export function syncReviewRibbon(
   }
   if (!notes) return;
 
-  button("note-edit").textContent = state.selectionHasNote ? "编辑注释" : "新建注释";
+  button("note-edit").textContent = state.selectionHasNote ? t("编辑注释") : t("新建注释");
   button("note-edit").disabled = !notes.canEditNote;
   button("note-delete").disabled = !state.selectionHasNote || !notes.canEditNote;
   button("note-prev").disabled = !notes.hasNotes;
   button("note-next").disabled = !notes.hasNotes;
-  button("note-show").textContent = notes.showingNote ? "隐藏注释" : "显示注释";
+  button("note-show").textContent = notes.showingNote ? t("隐藏注释") : t("显示注释");
   button("note-show").disabled = !state.selectionHasNote;
-  button("notes-all").textContent = notes.showingAllNotes ? "隐藏所有注释" : "显示所有注释";
+  button("notes-all").textContent = notes.showingAllNotes ? t("隐藏所有注释") : t("显示所有注释");
   button("notes-all").disabled = !notes.hasNotes && !notes.showingAllNotes;
 }
 

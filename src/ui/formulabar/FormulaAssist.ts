@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { formulaArgumentHint, formulaSuggestions } from "../../formula/formulaAssistance";
 
 const popupId = "ho-formula-suggestions";
@@ -128,14 +129,14 @@ export class FormulaAssist {
       const list = document.createElement("div");
       list.id = popupId;
       list.setAttribute("role", "listbox");
-      list.setAttribute("aria-label", "函数建议");
+      list.setAttribute("aria-label", t("函数建议"));
       for (const [index, { name, label }] of this.choices.items.entries()) {
         const item = document.createElement("div");
         item.id = `${popupId}-${index}`;
         item.dataset.formulaOption = String(index);
         item.setAttribute("role", "option");
         const detail = document.createElement("span");
-        detail.textContent = label;
+        detail.textContent = t(label);
         item.append(name, detail);
         list.append(item);
       }

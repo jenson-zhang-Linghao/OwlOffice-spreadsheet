@@ -1,3 +1,4 @@
+import { mountLocalized, t } from "../../i18n/locale";
 import { placeContextMenu } from "../contextmenu/placeMenu";
 import type { Workbook } from "../../model/Workbook";
 
@@ -12,11 +13,13 @@ export class SheetPicker {
     private readonly select: (index: number) => void,
   ) {
     this.panel.className = "ho-sheet-contextmenu ho-sheet-sheet-picker";
-    this.panel.setAttribute("aria-label", "切换工作表");
-    this.panel.innerHTML = `
-      <input type="search" aria-label="搜索工作表" placeholder="搜索工作表" autocomplete="off">
-      <div class="ho-sheet-sheet-results"></div>
-    `;
+    mountLocalized(this.panel, () => {
+      this.panel.setAttribute("aria-label", t("切换工作表"));
+      this.panel.innerHTML = `
+        <input type="search" aria-label="${t("搜索工作表")}" placeholder="${t("搜索工作表")}" autocomplete="off">
+        <div class="ho-sheet-sheet-results"></div>
+      `;
+    });
     this.search = this.panel.querySelector("input")!;
     this.results = this.panel.querySelector(".ho-sheet-sheet-results")!;
     this.search.addEventListener("input", this.sync);
@@ -59,7 +62,7 @@ export class SheetPicker {
       return [item];
     });
     this.results.replaceChildren(...items);
-    if (!items.length) this.results.textContent = "没有匹配的工作表";
+    if (!items.length) this.results.textContent = t("没有匹配的工作表");
     this.results.classList.toggle("is-empty", !items.length);
   };
 

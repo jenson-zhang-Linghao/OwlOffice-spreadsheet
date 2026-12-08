@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import type { BorderPattern, BorderPosition } from "../../edit/ApplyBorderCommand";
 import { BORDER_LINE_NAMES, borderLine } from "../../model/BorderLines";
 import type { CellRange } from "../../model/CellRange";
@@ -22,21 +23,21 @@ const interior = ["horizontal", "vertical"] as const;
 export function borderPanelMarkup(): string {
   return `
     <div class="ho-sheet-border-form-controls">
-      <label>线型<select name="borderLine">${BORDER_LINE_NAMES.map((line) =>
-        `<option value="${line}">${borderLine(line).label}</option>`).join("")}</select></label>
-      <label>颜色<input type="color" name="borderColor" aria-label="边框颜色"></label>
+      <label>${t("线型")}<select name="borderLine">${BORDER_LINE_NAMES.map((line) =>
+        `<option value="${line}">${t(borderLine(line).label)}</option>`).join("")}</select></label>
+      <label>${t("颜色")}<input type="color" name="borderColor" aria-label="${t("边框颜色")}"></label>
     </div>
-    <div class="ho-sheet-border-presets" role="group" aria-label="边框预设">
-      <button type="button" data-border-preset="none">无</button>
-      <button type="button" data-border-preset="outside">外侧</button>
-      <button type="button" data-border-preset="inside">内部</button>
+    <div class="ho-sheet-border-presets" role="group" aria-label="${t("边框预设")}">
+      <button type="button" data-border-preset="none">${t("无")}</button>
+      <button type="button" data-border-preset="outside">${t("外侧")}</button>
+      <button type="button" data-border-preset="inside">${t("内部")}</button>
     </div>
-    <svg class="ho-sheet-border-preview" viewBox="0 0 152 88" role="img" aria-label="边框预览">
+    <svg class="ho-sheet-border-preview" viewBox="0 0 152 88" role="img" aria-label="${t("边框预览")}">
       <rect x="16" y="12" width="120" height="64" fill="#fff" stroke="#d5e1da" stroke-dasharray="2 2"/>
       <g data-border-preview-lines></g>
     </svg>
-    <div class="ho-sheet-border-positions" role="group" aria-label="边框位置">
-      ${positions.map(({ id, label }) => `<button type="button" data-border-position="${id}" aria-pressed="false">${label}</button>`).join("")}
+    <div class="ho-sheet-border-positions" role="group" aria-label="${t("边框位置")}">
+      ${positions.map(({ id, label }) => `<button type="button" data-border-position="${id}" aria-pressed="false">${t(label)}</button>`).join("")}
     </div>`;
 }
 

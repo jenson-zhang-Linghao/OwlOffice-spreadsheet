@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 export class CellSelectDropdown {
   readonly el: HTMLElement;
   private ignoreOutside = false;
@@ -18,7 +19,7 @@ export class CellSelectDropdown {
 
   set(options: string[], current: string): void {
     if (!options.length) {
-      this.el.innerHTML = `<div class="ho-sheet-cell-select-empty">未定义选项</div>`;
+      this.el.innerHTML = `<div class="ho-sheet-cell-select-empty">${t("未定义选项")}</div>`;
       return;
     }
     this.el.innerHTML = options

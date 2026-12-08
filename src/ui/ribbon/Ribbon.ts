@@ -1,3 +1,4 @@
+import { getLocale, mountLocalized, t } from "../../i18n/locale";
 import type { BorderMode, FormatAction } from "../../edit/FormatAction";
 import { isChartKind, type ChartKind } from "../../model/SheetChart";
 import type { FormatState, Workspace } from "../workspace/Workspace";
@@ -20,7 +21,7 @@ import { syncViewRibbon, viewRibbonMarkup } from "./ViewRibbon";
 import { placeSubmenu } from "../contextmenu/placeMenu";
 
 const READ_ONLY_ACTIONS = new Set([
-  "new", "open", "print", "copy", "find", "go-to", "show-formula-tab",
+  "new", "open", "print", "language", "copy", "find", "go-to", "show-formula-tab",
   "select-formulas", "select-constants", "select-blanks",
   "review-read-only", "review-statistics", "review-comment-prev", "review-comment-next",
   "review-comments-show", "review-note-prev", "review-note-next", "review-note-show", "review-notes-all",
@@ -34,6 +35,7 @@ const PROTECTED_SHEET_ACTIONS = new Set([
 ]);
 
 export interface RibbonActions {
+  changeLanguage?(): void;
   homeCommand?(command: string): void;
   formulaCommand?(command: string): void;
   pageLayoutCommand?(command: string): void;
@@ -90,7 +92,9 @@ export class Ribbon {
     this.el = host;
     this.templateMode = options?.templateMode === true;
     host.classList.add("ho-sheet-ribbon");
-    host.innerHTML = this.markup();
+    mountLocalized(host, () => {
+      host.innerHTML = this.markup();
+    });
     this.borderMenu = host.querySelector("[data-border-menu]")!;
     this.borderMenu.addEventListener("pointerover", this.onBorderHover);
     this.borderMenu.addEventListener("scroll", this.onBorderScroll);
@@ -115,10 +119,17 @@ export class Ribbon {
     document.removeEventListener("keydown", this.onKeyDown, true);
   }
 
+  refreshLocale(): void {
+    const recent = this.el.querySelector<HTMLElement>("[data-recent-functions]");
+    if (recent) delete recent.dataset.functions;
+    for (const panel of this.overflowPanels) panel.refresh();
+  }
+
   sync(): void {
     for (const control of this.disabledWhileReading) control.disabled = false;
     this.disabledWhileReading.clear();
     const state = this.actions.formatState();
+    this.syncLanguage();
     syncViewRibbon(this.el, state);
     if (this.el.querySelector(".ho-sheet-ribbon-review.is-on")) {
       syncReviewRibbon(this.el, state, this.actions.reviewNotes?.(), this.actions.reviewComments?.());
@@ -347,6 +358,8 @@ export class Ribbon {
       this.actions.undo();
     } else if (act === "redo") {
       this.actions.redo();
+    } else if (act === "language") {
+      this.actions.changeLanguage?.();
     } else if (act === "new") {
       this.actions.newBlank();
     } else if (act === "open") {
@@ -619,7 +632,7 @@ export class Ribbon {
     if (repeat.dataset.borderMode !== state.lastBorder) {
       repeat.dataset.borderMode = state.lastBorder;
       repeat.innerHTML = borderIcon(state.lastBorder);
-      repeat.title = `应用${BORDER_LABELS[state.lastBorder]}`;
+      repeat.title = t("应用{0}", t(BORDER_LABELS[state.lastBorder]));
       repeat.setAttribute("aria-label", repeat.title);
     }
     const sample = this.el.querySelector<HTMLElement>("[data-border-line-sample]")!;
@@ -654,29 +667,30 @@ export class Ribbon {
     return `
       <div class="ho-sheet-ribbon-title">
         <div class="ho-sheet-tabs-label">
-          <button type="button" data-ribbon-tab="home" class="is-on">开始</button>
-          <button type="button" data-ribbon-tab="insert">插入</button>
-          <button type="button" data-ribbon-tab="layout">页面布局</button>
-          <button type="button" data-ribbon-tab="formula">公式</button>
-          <button type="button" data-ribbon-tab="review">审阅</button>
-          <button type="button" data-ribbon-tab="view">视图</button>
-          ${this.templateMode ? `<button type="button" data-ribbon-tab="options">选项</button>` : ""}
+          <button type="button" data-ribbon-tab="home" class="is-on">${t("开始")}</button>
+          <button type="button" data-ribbon-tab="insert">${t("插入")}</button>
+          <button type="button" data-ribbon-tab="layout">${t("页面布局")}</button>
+          <button type="button" data-ribbon-tab="formula">${t("公式")}</button>
+          <button type="button" data-ribbon-tab="review">${t("审阅")}</button>
+          <button type="button" data-ribbon-tab="view">${t("视图")}</button>
+          ${this.templateMode ? `<button type="button" data-ribbon-tab="options">${t("选项")}</button>` : ""}
         </div>
         <div class="ho-sheet-meta" data-meta></div>
         <div class="ho-sheet-save-status" data-save-status></div>
-        <div class="ho-sheet-caption" data-caption tabindex="0" title="点击选中后可复制">未命名工作簿</div>
+        <div class="ho-sheet-caption" data-caption tabindex="0" title="${t("点击选中后可复制")}">${t("未命名工作簿")}</div>
         <div class="ho-sheet-title-actions">
-          <div class="ho-sheet-quick-access ho-sheet-history-actions" role="group" aria-label="编辑历史">
-            ${ribbonButton("undo", "撤销", RibbonIcons.undo)}
-            ${ribbonButton("redo", "重做", RibbonIcons.redo)}
+          <div class="ho-sheet-quick-access ho-sheet-history-actions" role="group" aria-label="${t("编辑历史")}">
+            ${ribbonButton("undo", t("撤销"), RibbonIcons.undo)}
+            ${ribbonButton("redo", t("重做"), RibbonIcons.redo)}
           </div>
-          <div class="ho-sheet-quick-access ho-sheet-file-actions" role="group" aria-label="文件操作">
-            ${ribbonButton("new", "新建工作簿", RibbonIcons.fileNew)}
-            ${ribbonButton("open", "打开 Excel 或 CSV 文件", RibbonIcons.fileOpen)}
-            ${ribbonButton("save", "保存 Excel 工作簿", RibbonIcons.fileSave)}
-            ${this.actions.loadTemplate ? ribbonButton("load-template", "加载模版", RibbonIcons.fileTemplate) : ""}
-            ${ribbonButton("print", "打印预览", RibbonIcons.print)}
+          <div class="ho-sheet-quick-access ho-sheet-file-actions" role="group" aria-label="${t("文件操作")}">
+            ${ribbonButton("new", t("新建工作簿"), RibbonIcons.fileNew)}
+            ${ribbonButton("open", t("打开 Excel 或 CSV 文件"), RibbonIcons.fileOpen)}
+            ${ribbonButton("save", t("保存 Excel 工作簿"), RibbonIcons.fileSave)}
+            ${this.actions.loadTemplate ? ribbonButton("load-template", t("加载模版"), RibbonIcons.fileTemplate) : ""}
+            ${ribbonButton("print", t("打印预览"), RibbonIcons.print)}
           </div>
+          ${this.actions.changeLanguage ? '<div class="ho-sheet-quick-access ho-sheet-language-control"><button type="button" data-act="language"></button></div>' : ""}
         </div>
       </div>
       ${homeRibbonMarkup()}
@@ -689,22 +703,32 @@ export class Ribbon {
       <div class="ho-sheet-ribbon-options">
         <section class="ho-sheet-group">
           <div class="ho-sheet-group-body ho-sheet-options-cmds">
-            ${ribbonCmd("edit-control", "开启后，用该模版新建或加载的表格才会限制只能改可编辑格", "编辑控制", RibbonIcons.editControl)}
+            ${ribbonCmd("edit-control", t("开启后，用该模版新建或加载的表格才会限制只能改可编辑格"), t("编辑控制"), RibbonIcons.editControl)}
           </div>
-          <span>使用模版时</span>
+          <span>${t("使用模版时")}</span>
         </section>
         <section class="ho-sheet-group">
           <div class="ho-sheet-group-body ho-sheet-options-cmds">
-            ${ribbonCmd("control-text", "文本输入", "文本输入", RibbonIcons.textA)}
-            ${ribbonCmd("control-dropdown", "下拉列表", "下拉列表", RibbonIcons.controlDropdown)}
-            ${ribbonCmd("control-switch", "开关", "开关", RibbonIcons.controlSwitch)}
-            ${ribbonCmd("deny-edit", "取消可编辑", "取消可编辑", RibbonIcons.denyEdit)}
+            ${ribbonCmd("control-text", t("文本输入"), t("文本输入"), RibbonIcons.textA)}
+            ${ribbonCmd("control-dropdown", t("下拉列表"), t("下拉列表"), RibbonIcons.controlDropdown)}
+            ${ribbonCmd("control-switch", t("开关"), t("开关"), RibbonIcons.controlSwitch)}
+            ${ribbonCmd("deny-edit", t("取消可编辑"), t("取消可编辑"), RibbonIcons.denyEdit)}
           </div>
-          <span>单元格控件</span>
+          <span>${t("单元格控件")}</span>
         </section>
       </div>
       ` : ""}
     `;
+  }
+
+  private syncLanguage(): void {
+    const button = this.el.querySelector<HTMLButtonElement>("[data-act=language]");
+    if (!button) return;
+    const english = getLocale() === "en";
+    button.textContent = english ? "中文" : "EN";
+    button.lang = english ? "zh-CN" : "en";
+    button.title = english ? t("切换到中文") : t("切换到英文");
+    button.setAttribute("aria-label", button.title);
   }
 }
 

@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { MARGIN_PRESETS, PAGE_FONTS, PAGE_PALETTES, PAGE_THEMES, PAPERS, marginPreset, type PageLayout } from "../../model/PageLayout";
 import { RibbonIcons, ribbonOutline } from "./RibbonIcons";
 import { overflowRibbonMarkup } from "./RibbonOverflow";
@@ -15,36 +16,36 @@ const layoutIcons = {
 
 export function layoutRibbonMarkup(): string {
   return overflowRibbonMarkup("layout", `
-    ${group("主题", `
-      ${menu("主题", layoutIcons.theme, PAGE_THEMES.map(({ palette, label }) => item("theme", palette, label)).join(""), true)}
+    ${group(t("主题"), `
+      ${menu(t("主题"), layoutIcons.theme, PAGE_THEMES.map(({ palette, label }) => item("theme", palette, t(label))).join(""), true)}
       <div class="ho-sheet-layout-stack">
-        ${menu("颜色", RibbonIcons.conditionalFormat, PAGE_PALETTES.map(({ id, label, colors }) => item("palette", id, label, colors)).join(""))}
-        ${menu("字体", RibbonIcons.textA, PAGE_FONTS.map((name) => item("font", name, name)).join(""))}
+        ${menu(t("颜色"), RibbonIcons.conditionalFormat, PAGE_PALETTES.map(({ id, label, colors }) => item("palette", id, t(label), colors)).join(""))}
+        ${menu(t("字体"), RibbonIcons.textA, PAGE_FONTS.map((name) => item("font", name, t(name))).join(""))}
       </div>
     `)}
-    ${group("页面设置", `
-      ${menu("页边距", layoutIcons.margin, MARGIN_PRESETS.map(({ id, label }) => item("margin", id, label)).join("")
-        + item("margin", "custom", "自定义页边距…"), true)}
-      ${menu("方向", layoutIcons.orient, item("orientation", "portrait", "纵向") + item("orientation", "landscape", "横向"), true)}
-      ${menu("大小", layoutIcons.size, PAPERS.map(({ id }) => item("paper", id, id)).join(""), true)}
-      ${menu("打印区域", layoutIcons.area, item("area", "set", "将选区设为打印区域")
-        + item("area", "add", "将选区添加到打印区域") + item("area", "clear", "取消打印区域"), true)}
-      ${menu("分页符", layoutIcons.breaks, item("break", "row", "在选中行之前插入")
-        + item("break", "column", "在选中列之前插入") + item("break", "remove", "移除当前位置的分页符")
-        + item("break", "reset", "重置全部分页符"), true)}
-      ${menu("背景", RibbonIcons.image, item("background", "set", "选择本地背景图片…")
-        + item("background", "clear", "移除背景"), true)}
-      ${command("layout-setup/titles", "打印标题", layoutIcons.titles)}
-      ${command("layout-setup/general", "页面设置", layoutIcons.setup)}
-      ${command("print", "打印预览", RibbonIcons.print)}
+    ${group(t("页面设置"), `
+      ${menu(t("页边距"), layoutIcons.margin, MARGIN_PRESETS.map(({ id, label }) => item("margin", id, t(label))).join("")
+        + item("margin", "custom", t("自定义页边距…")), true)}
+      ${menu(t("方向"), layoutIcons.orient, item("orientation", "portrait", t("纵向")) + item("orientation", "landscape", t("横向")), true)}
+      ${menu(t("大小"), layoutIcons.size, PAPERS.map(({ id }) => item("paper", id, id)).join(""), true)}
+      ${menu(t("打印区域"), layoutIcons.area, item("area", "set", t("将选区设为打印区域"))
+        + item("area", "add", t("将选区添加到打印区域")) + item("area", "clear", t("取消打印区域")), true)}
+      ${menu(t("分页符"), layoutIcons.breaks, item("break", "row", t("在选中行之前插入"))
+        + item("break", "column", t("在选中列之前插入")) + item("break", "remove", t("移除当前位置的分页符"))
+        + item("break", "reset", t("重置全部分页符")), true)}
+      ${menu(t("背景"), RibbonIcons.image, item("background", "set", t("选择本地背景图片…"))
+        + item("background", "clear", t("移除背景")), true)}
+      ${command("layout-setup/titles", t("打印标题"), layoutIcons.titles)}
+      ${command("layout-setup/general", t("页面设置"), layoutIcons.setup)}
+      ${command("print", t("打印预览"), RibbonIcons.print)}
     `)}
-    ${group("缩放以适合", `<div class="ho-sheet-layout-stack ho-sheet-layout-fit">
-      ${fitField("fitWidth", "宽度")}
-      ${fitField("fitHeight", "高度")}
+    ${group(t("缩放以适合"), `<div class="ho-sheet-layout-stack ho-sheet-layout-fit">
+      ${fitField("fitWidth", t("宽度"))}
+      ${fitField("fitHeight", t("高度"))}
     </div>`)}
-    ${group("工作表选项", `
-      ${viewOptions("网格线", "showGridLines", "printGridLines")}
-      ${viewOptions("标题", "showHeadings", "printHeadings")}
+    ${group(t("工作表选项"), `
+      ${viewOptions(t("网格线"), "showGridLines", "printGridLines")}
+      ${viewOptions(t("标题"), "showHeadings", "printHeadings")}
     `)}
   `);
 }
@@ -102,15 +103,15 @@ function item(kind: string, value: string, label: string, colors?: readonly stri
 
 function fitField(key: "fitWidth" | "fitHeight", label: string): string {
   return `<label>${label}<select data-page-field="${key}">
-    <option value="0">自动</option>
-    ${Array.from({ length: 10 }, (_, index) => `<option value="${index + 1}">${index + 1} 页</option>`).join("")}
+    <option value="0">${t("自动")}</option>
+    ${Array.from({ length: 10 }, (_, index) => `<option value="${index + 1}">${t("{0} 页", index + 1)}</option>`).join("")}
   </select></label>`;
 }
 
 function viewOptions(title: string, show: string, print: string): string {
   return `<div class="ho-sheet-layout-checks" role="group" aria-label="${title}">
     <span>${title}</span>
-    <label><input type="checkbox" aria-label="查看${title}" data-page-field="${show}"> 查看</label>
-    <label><input type="checkbox" aria-label="打印${title}" data-page-field="${print}"> 打印</label>
+    <label><input type="checkbox" aria-label="${t("查看{0}", title)}" data-page-field="${show}"> ${t("查看")}</label>
+    <label><input type="checkbox" aria-label="${t("打印{0}", title)}" data-page-field="${print}"> ${t("打印")}</label>
   </div>`;
 }

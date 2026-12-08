@@ -1,12 +1,16 @@
 # hump-office Spreadsheet
 
-hump-office Spreadsheet 是一款在浏览器中运行的工作簿编辑器。可以打开本地 Excel 和 CSV 文件，编辑数据、公式与样式，制作图表，预览打印效果，并下载 `.xlsx` 工作簿。文件读取、编辑和导出都在浏览器内完成。
+简体中文 · [English](README.en.md)
+
+hump-office Spreadsheet 是一款开源的在线 Excel 与 CSV 表格编辑器，支持中文和英文界面。可以打开本地 Excel 和 CSV 文件，编辑数据、公式与样式，制作图表，预览打印效果，并下载 `.xlsx` 工作簿。文件读取、编辑和导出都在浏览器内完成。
 
 ## 在线 Demo
 
-[打开销售工作簿 Demo](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/?demo=sales) · [打开空白工作簿](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/)
+[打开销售工作簿 Demo](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/?demo=sales) · [打开空白工作簿](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/) · [产品介绍](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/about/) · [English Demo](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/en/?demo=sales)
 
 在「销售总览」修改 `B9` 的线上收入，观察总收入、达成率和堆积柱形图随之更新。切换到「年度目标」可修改各月目标并查看跨表公式的计算结果，「渠道说明」列出了示例数据的统计口径。点击右上角的保存图标可下载编辑后的 `.xlsx` 文件。
+
+编辑器右上角的 **EN / 中文** 按钮用于切换界面语言。当前工作簿和已做的编辑会保留。
 
 ## 产品截图
 
@@ -63,7 +67,7 @@ npm ci
 npm run dev
 ```
 
-打开终端中显示的本地地址，默认端口为 `5173`。
+打开终端中显示的本地地址，默认端口为 `5173`。访问 `/en/` 可以直接打开英文编辑器。
 
 ```bash
 npm test          # 运行测试

@@ -1,7 +1,9 @@
+import { getLocale, setLocale, t, type Locale } from "../i18n/locale";
 import type { Workbook } from "../model/Workbook";
 import { packWorkbook, unpackWorkbook, type WorkbookTransfer } from "./workbookTransfer";
 
 type Input = Blob | ArrayBuffer;
+type WorkerRequest = { input: Input; locale: Locale };
 type WorkerResult = { workbook: WorkbookTransfer } | { error: string };
 
 export async function readWorkbookInWorker(
@@ -40,7 +42,7 @@ export async function readWorkbookInWorker(
     };
     worker.onmessageerror = fallback;
     try {
-      worker.postMessage(input);
+      worker.postMessage({ input, locale: getLocale() } satisfies WorkerRequest);
     } catch {
       fallback();
     }
@@ -51,17 +53,18 @@ export async function readWorkbookInWorker(
 
 export function runWorkbookImport(read: (input: Input) => Promise<Workbook>): void {
   const worker = self as unknown as {
-    onmessage: (event: MessageEvent<Input>) => void;
+    onmessage: (event: MessageEvent<WorkerRequest>) => void;
     postMessage(message: WorkerResult, transfer?: Transferable[]): void;
   };
   worker.onmessage = async ({ data }) => {
+    setLocale(data.locale);
     try {
-      const workbook = packWorkbook(await read(data));
+      const workbook = packWorkbook(await read(data.input));
       const buffers = workbook.sheets.flatMap(({ chunks, hiddenRows, viewRows }) =>
         [...chunks, hiddenRows.buffer, viewRows.buffer]);
       worker.postMessage({ workbook }, buffers);
     } catch (error) {
-      worker.postMessage({ error: error instanceof Error ? error.message : "打开工作簿失败。" });
+      worker.postMessage({ error: error instanceof Error ? error.message : t("打开工作簿失败。") });
     }
   };
 }

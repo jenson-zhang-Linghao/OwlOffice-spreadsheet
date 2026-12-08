@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import type { Align, CellStyle, FontStyle, VAlign } from "../../model/CellStyle";
 import { NUMBER_FORMATS, formatCellValue } from "../../model/NumberFormat";
 import { fontSelectMarkup } from "../ribbon/Fonts";
@@ -27,42 +28,42 @@ export function openCellFormatDialog(workspace: Workspace, initialTab = "number"
   dialog.setAttribute("aria-labelledby", "cell-format-title");
   dialog.innerHTML = `
     <form novalidate>
-      <h2 id="cell-format-title">设置单元格格式</h2>
-      <div class="ho-sheet-cell-format-tabs" role="tablist" aria-label="格式类别">
+      <h2 id="cell-format-title">${t("设置单元格格式")}</h2>
+      <div class="ho-sheet-cell-format-tabs" role="tablist" aria-label="${t("格式类别")}">
         ${sections.map(([id, label]) =>
-          `<button type="button" id="cell-format-tab-${id}" data-format-tab="${id}" role="tab" aria-controls="cell-format-panel-${id}">${label}</button>`).join("")}
+          `<button type="button" id="cell-format-tab-${id}" data-format-tab="${id}" role="tab" aria-controls="cell-format-panel-${id}">${t(label)}</button>`).join("")}
       </div>
       ${panel("number", `
-        <label>类别<select name="preset">
-          ${NUMBER_FORMATS.map(({ id, label }) => `<option value="${id}">${label}</option>`).join("")}
-          <option value="custom">自定义</option>
+        <label>${t("类别")}<select name="preset">
+          ${NUMBER_FORMATS.map(({ id, label }) => `<option value="${id}">${t(label)}</option>`).join("")}
+          <option value="custom">${t("自定义")}</option>
         </select></label>
-        <label data-custom-format>类型<input name="numFmt" type="text" maxlength="255" autocomplete="off"></label>
-        <div class="ho-sheet-cell-format-sample"><span>示例</span><output></output></div>
+        <label data-custom-format>${t("类型")}<input name="numFmt" type="text" maxlength="255" autocomplete="off"></label>
+        <div class="ho-sheet-cell-format-sample"><span>${t("示例")}</span><output></output></div>
       `)}
       ${panel("alignment", `
-        <label>水平对齐<select name="align"><option value="">常规</option><option value="left">靠左</option><option value="center">居中</option><option value="right">靠右</option></select></label>
-        <label>垂直对齐<select name="valign"><option value="top">靠上</option><option value="middle">居中</option><option value="bottom">靠下</option></select></label>
-        <label><input name="textwrap" type="checkbox"> 自动换行</label>
+        <label>${t("水平对齐")}<select name="align"><option value="">${t("常规")}</option><option value="left">${t("靠左")}</option><option value="center">${t("居中")}</option><option value="right">${t("靠右")}</option></select></label>
+        <label>${t("垂直对齐")}<select name="valign"><option value="top">${t("靠上")}</option><option value="middle">${t("居中")}</option><option value="bottom">${t("靠下")}</option></select></label>
+        <label><input name="textwrap" type="checkbox"> ${t("自动换行")}</label>
       `)}
       ${panel("font", `
-        <label>字体<select name="fontName">${fontSelectMarkup(style.font?.name)}</select></label>
-        <label>字号<input name="fontSize" type="number" min="1" max="409" step="0.5"></label>
-        <label>文字颜色<input name="color" type="color"></label>
+        <label>${t("字体")}<select name="fontName">${fontSelectMarkup(style.font?.name)}</select></label>
+        <label>${t("字号")}<input name="fontSize" type="number" min="1" max="409" step="0.5"></label>
+        <label>${t("文字颜色")}<input name="color" type="color"></label>
         <div class="ho-sheet-cell-format-options">
-          <label><input name="bold" type="checkbox"> 加粗</label>
-          <label><input name="italic" type="checkbox"> 倾斜</label>
-          <label><input name="strike" type="checkbox"> 删除线</label>
+          <label><input name="bold" type="checkbox"> ${t("加粗")}</label>
+          <label><input name="italic" type="checkbox"> ${t("倾斜")}</label>
+          <label><input name="strike" type="checkbox"> ${t("删除线")}</label>
         </div>
-        <label>下划线<select name="underline"><option value="">无</option><option value="single">单线</option><option value="double">双线</option></select></label>
+        <label>${t("下划线")}<select name="underline"><option value="">${t("无")}</option><option value="single">${t("单线")}</option><option value="double">${t("双线")}</option></select></label>
       `)}
       ${panel("fill", `
-        <label><input name="fillEnabled" type="checkbox"> 填充颜色</label>
-        <label>背景颜色<input name="bgcolor" type="color" aria-label="背景颜色"></label>
+        <label><input name="fillEnabled" type="checkbox"> ${t("填充颜色")}</label>
+        <label>${t("背景颜色")}<input name="bgcolor" type="color" aria-label="${t("背景颜色")}"></label>
       `)}
       ${panel("border", borderPanelMarkup())}
       <p class="ho-sheet-page-error" role="alert" hidden></p>
-      <footer><button type="button" data-cancel>取消</button><button type="submit">确定</button></footer>
+      <footer><button type="button" data-cancel>${t("取消")}</button><button type="submit">${t("确定")}</button></footer>
     </form>
   `;
   const form = dialog.querySelector("form")!;
@@ -147,7 +148,7 @@ export function openCellFormatDialog(workspace: Workspace, initialTab = "number"
     if (changed.has("fontSize")) {
       const size = input("fontSize");
       if (!size.value || !size.validity.valid) {
-        feedback.textContent = "字号应为 1 到 409，支持半磅。";
+        feedback.textContent = t("字号应为 1 到 409，支持半磅。");
         feedback.hidden = false;
         showTab("font");
         size.focus();

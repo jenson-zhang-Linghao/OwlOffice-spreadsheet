@@ -1,3 +1,4 @@
+import { mountLocalized, t } from "../../i18n/locale";
 import type { Sheet } from "../../model/Sheet";
 import {
   CHART_TYPES,
@@ -55,7 +56,7 @@ export class ChartLayer {
     private readonly findSheet?: ChartSheetLookup,
   ) {
     this.element.className = "ho-sheet-chart-layer";
-    this.element.setAttribute("aria-label", "工作表图表");
+    mountLocalized(this.element, () => this.element.setAttribute("aria-label", t("工作表图表")));
     host.append(this.element);
   }
 
@@ -104,7 +105,7 @@ export class ChartLayer {
         card.chart = chart;
         card.revision = revision;
         card.data = resolveChartData(sheet, chart, this.findSheet);
-        card.frame.setAttribute("aria-label", chart.title || CHART_TYPES.find((entry) => entry.id === chart.kind)!.label);
+        card.frame.setAttribute("aria-label", chart.title || t(CHART_TYPES.find((entry) => entry.id === chart.kind)!.label));
       }
       if (changed || wasResized || zoomChanged) this.repaint(card, chart, bounds, zoomChanged);
       for (const button of card.frame.querySelectorAll<HTMLButtonElement>("button")) button.disabled = !editable;
@@ -132,14 +133,16 @@ export class ChartLayer {
     const frame = document.createElement("section");
     frame.tabIndex = 0;
     frame.className = "ho-sheet-chart-card";
-    frame.innerHTML = `
-      <canvas aria-hidden="true"></canvas>
-      <div class="ho-sheet-chart-actions">
-        <button type="button" data-chart-edit>编辑图表</button>
-        <button type="button" data-chart-remove aria-label="删除图表" title="删除图表">删除</button>
-      </div>
-      <span class="ho-sheet-chart-resize" data-chart-resize title="拖动调整图表大小" aria-hidden="true"></span>
-    `;
+    mountLocalized(frame, () => {
+      frame.innerHTML = `
+        <canvas aria-hidden="true"></canvas>
+        <div class="ho-sheet-chart-actions">
+          <button type="button" data-chart-edit>${t("编辑图表")}</button>
+          <button type="button" data-chart-remove aria-label="${t("删除图表")}" title="${t("删除图表")}">${t("删除")}</button>
+        </div>
+        <span class="ho-sheet-chart-resize" data-chart-resize title="${t("拖动调整图表大小")}" aria-hidden="true"></span>
+      `;
+    });
     const draw = new Draw(frame.querySelector("canvas")!);
     const card = { frame, draw };
     this.cards.set(id, card);

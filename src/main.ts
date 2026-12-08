@@ -1,3 +1,4 @@
+import { getLocale, refreshLocalizedUI, setLocale, t, type Locale } from "./i18n/locale";
 import { FormulaBar } from "./ui/formulabar/FormulaBar";
 import { CommentsPane } from "./ui/review/CommentsPane";
 import { openWorkbookStatistics, protectWorkbookStructure } from "./ui/review/ReviewDialogs";
@@ -21,7 +22,9 @@ import "./styles/control.css";
 import "./styles/print.css";
 import "./styles/find.css";
 
-document.title = "hump-office";
+const initialLocale: Locale = document.documentElement.lang === "en" ? "en" : "zh-CN";
+const siteRoot = new URL(initialLocale === "en" ? "../" : "./", location.href);
+setLocale(initialLocale);
 
 const app = document.getElementById("app");
 if (!app) {
@@ -66,6 +69,21 @@ let openRequest = 0;
 
 const pageLayout = new PageLayoutCommands(workspace);
 const ribbon = new Ribbon(ribbonHost, {
+  changeLanguage: () => {
+    const next = getLocale() === "en" ? "zh-CN" : "en";
+    const target = new URL(next === "en" ? "en/" : "./", siteRoot);
+    target.search = location.search;
+    target.hash = location.hash;
+    window.history.replaceState(window.history.state, "", target);
+    document.documentElement.lang = next;
+    document.title = next === "en" ? "Spreadsheet Editor | hump-office Spreadsheet" : "在线表格工作区 | hump-office Spreadsheet";
+    setLocale(next);
+    refreshLocalizedUI();
+    ribbon.refreshLocale();
+    formulaBar.refreshLocale();
+    commentsPane.refreshLocale();
+    workspace.refreshLocale();
+  },
   homeCommand: (command) => workspace.homeCommands.run(command),
   formulaCommand: (command) => {
     switch (command) {
@@ -196,17 +214,19 @@ workbookInput.addEventListener("change", () => {
   workbookInput.value = "";
   if (!file) return;
   if (!/\.(xlsx|xls|csv)$/i.test(file.name)) {
-    window.alert("请选择 .xlsx、.xls 或 .csv 文件。");
+    window.alert(t("请选择 .xlsx、.xls 或 .csv 文件。"));
     return;
   }
   void openWorkbook(file, /\.csv$/i.test(file.name) ? "正在打开 CSV…" : "正在打开 Excel…");
 });
 
 if (new URLSearchParams(window.location.search).get("demo") === "sales") {
+  const demoFile = initialLocale === "en" ? "sales-overview-en.xlsx" : "sales-overview.xlsx";
+  const demoName = t("年度销售示例.xlsx");
   void openWorkbook(async () => {
-    const response = await fetch(`${import.meta.env.BASE_URL}demo/sales-overview.xlsx`);
-    if (!response.ok) throw new Error("示例工作簿加载失败，请刷新页面重试。");
-    return new File([await response.blob()], "年度销售示例.xlsx");
+    const response = await fetch(new URL(`demo/${demoFile}`, siteRoot));
+    if (!response.ok) throw new Error(t("示例工作簿加载失败，请刷新页面重试。"));
+    return new File([await response.blob()], demoName);
   }, "正在打开示例工作簿…");
 }
 
@@ -219,11 +239,11 @@ async function openWorkbook(source: File | (() => Promise<File>), loadingMessage
     if (request !== openRequest) return;
     await workspace.loadFile(file);
     if (request === openRequest && workspace.workbook.importWarnings.length) {
-      window.alert(`已打开旧版 Excel 工作簿。以下内容在查看或保存为 .xlsx 时可能有变化：\n\n${workspace.workbook.importWarnings.join("\n")}`);
+      window.alert(t("已打开旧版 Excel 工作簿。以下内容在查看或保存为 .xlsx 时可能有变化：\n\n{0}", workspace.workbook.importWarnings.map((warning) => t(warning)).join("\n")));
     }
   } catch (error) {
     if (request === openRequest && !(error instanceof DOMException && error.name === "AbortError")) {
-      window.alert(error instanceof Error ? error.message : "打开工作簿失败。");
+      window.alert(error instanceof Error ? error.message : t("打开工作簿失败。"));
     }
   } finally {
     if (statusRequest === saveRequest) statusBar.setSaveStatus("");
@@ -231,13 +251,13 @@ async function openWorkbook(source: File | (() => Promise<File>), loadingMessage
 }
 
 function askAppendRows(): void {
-  const raw = window.prompt("在选区下方追加的行数", "1");
+  const raw = window.prompt(t("在选区下方追加的行数"), "1");
   if (raw == null) {
     return;
   }
   const count = Number(raw);
   if (!Number.isFinite(count) || count < 1) {
-    window.alert("请输入大于 0 的行数");
+    window.alert(t("请输入大于 0 的行数"));
     return;
   }
   workspace.appendRowsBelow(count);
@@ -250,13 +270,13 @@ function renameSheet(index: number, currentName: string): void {
   workspace.commitEdit("none");
   const dialog = document.createElement("dialog");
   dialog.className = "ho-sheet-page-dialog ho-sheet-rename-dialog";
-  dialog.setAttribute("aria-label", "重命名工作表");
+  dialog.setAttribute("aria-label", t("重命名工作表"));
   dialog.innerHTML = `
     <form>
-      <h2>重命名工作表</h2>
-      <label>工作表名称 <input type="text" autocomplete="off"></label>
+      <h2>${t("重命名工作表")}</h2>
+      <label>${t("工作表名称")} <input type="text" autocomplete="off"></label>
       <p class="ho-sheet-page-error" role="status"></p>
-      <footer><button type="button" data-cancel>取消</button><button type="submit">确定</button></footer>
+      <footer><button type="button" data-cancel>${t("取消")}</button><button type="submit">${t("确定")}</button></footer>
     </form>
   `;
   const input = dialog.querySelector("input")!;
@@ -291,13 +311,13 @@ function renameSheet(index: number, currentName: string): void {
 }
 
 function askDropdownOptions(current: string[], apply: (options: string[]) => void): void {
-  const raw = window.prompt("下拉选项，一行一个", current.join("\n"));
+  const raw = window.prompt(t("下拉选项，一行一个"), current.join("\n"));
   if (raw == null) {
     return;
   }
   const options = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   if (!options.length) {
-    window.alert("至少填写一个选项");
+    window.alert(t("至少填写一个选项"));
     return;
   }
   apply(options);
@@ -323,7 +343,7 @@ async function saveWorkbook(): Promise<void> {
     }
   } catch (error) {
     if (request === saveRequest) statusBar.setSaveStatus("保存失败", true);
-    window.alert(error instanceof Error ? error.message : "保存工作簿失败。");
+    window.alert(error instanceof Error ? error.message : t("保存工作簿失败。"));
   }
 }
 

@@ -581,6 +581,15 @@
 .ho-sheet-quick-access .ho-sheet-icon { width: 18px; height: 18px; flex: none; color: inherit; }
 .ho-sheet-history-actions button { background: #ffffff17; }
 
+.ho-sheet-language-control button {
+  width: auto;
+  min-width: 30px;
+  padding-inline: 5px;
+  border: 1px solid #ffffff50;
+  font-size: 11px;
+  font-weight: 600;
+}
+
 @media (max-width: 620px) {
   .ho-sheet-ribbon-title {
     height: auto;
