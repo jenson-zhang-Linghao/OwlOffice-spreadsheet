@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · English
 
-hump-office Spreadsheet is an open-source online Excel editor. View and edit XLSX, unencrypted Excel 97–2003 XLS, and CSV files in your browser. Work with Excel formulas, charts, formatting, and multiple sheets, then download it as CSV or XLSX, depending on the source file.
+hump-office Spreadsheet is an open-source web Excel editor. View and edit XLSX, unencrypted Excel 97–2003 XLS, and CSV files in your browser. Work with Excel formulas, charts, formatting, and multiple sheets, then download it as CSV or XLSX, depending on the source file.
 
 ## Online demo
 

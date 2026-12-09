@@ -6,7 +6,7 @@ hump-office Spreadsheet 是一款开源的在线 Excel 表格编辑器，支持�
 
 ## 在线 Demo
 
-[打开销售工作簿 Demo](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/?demo=sales) · [打开空白工作簿](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/) · [产品介绍](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/about/) · [English Demo](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/en/?demo=sales)
+[打开销售工作簿 Demo](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/?demo=sales) · [打开空白工作簿](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/) · [产品介绍](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/about/) · [Web Excel Editor](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/en/about/) · [English Demo](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/en/?demo=sales)
 
 在「销售总览」修改 `B9` 的线上收入，观察总收入、达成率和堆积柱形图随之更新。切换到「年度目标」可修改各月目标并查看跨表公式的计算结果，「渠道说明」列出了示例数据的统计口径。点击右上角的保存图标可下载编辑后的 `.xlsx` 文件。
 
