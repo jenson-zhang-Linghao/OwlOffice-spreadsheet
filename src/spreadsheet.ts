@@ -14,9 +14,15 @@ import { validateSheetName } from "./model/Workbook";
 import { DEFAULT_SHEET_ZOOM } from "./shared/sheetZoom";
 export type { Locale as SpreadsheetLocale } from "./i18n/locale.js";
 
+export type SpreadsheetToolbarButtons = Partial<Record<
+  "new" | "open" | "save" | "print" | "undo" | "redo" | "language",
+  boolean
+>>;
+
 export interface SpreadsheetOptions {
   locale?: SpreadsheetLocale;
   readOnly?: boolean;
+  toolbarButtons?: SpreadsheetToolbarButtons;
   onChange?: () => void;
   onSave?: (file: File) => void | Promise<void>;
   onLocaleChange?: (locale: SpreadsheetLocale) => void;
@@ -29,6 +35,7 @@ export interface Spreadsheet {
   exportFile(): Promise<File>;
   setReadOnly(readOnly: boolean): void;
   setLocale(locale: SpreadsheetLocale): void;
+  setToolbarButtons(buttons: SpreadsheetToolbarButtons): void;
   destroy(): void;
 }
 
@@ -186,6 +193,8 @@ export function createSpreadsheet(container: HTMLElement, options: SpreadsheetOp
     setSelectionSwitch: () => workspace.setSelectionControl({ kind: "switch" }),
     clearSelectionEditable: () => workspace.setSelectionEditable(false),
   });
+
+  if (options.toolbarButtons) ribbon.setToolbarButtons(options.toolbarButtons);
 
   workspace.onUi(() => {
     ribbon.sync();
@@ -395,6 +404,7 @@ export function createSpreadsheet(container: HTMLElement, options: SpreadsheetOp
     exportFile,
     setReadOnly: (on) => { if (!listeners.signal.aborted) workspace.setReadOnly(on); },
     setLocale: changeLocale,
+    setToolbarButtons: (buttons) => { if (!listeners.signal.aborted) ribbon.setToolbarButtons(buttons); },
     destroy: () => {
       if (listeners.signal.aborted) return;
       listeners.abort();

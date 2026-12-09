@@ -557,7 +557,12 @@
   gap: 2px;
 }
 
-.ho-sheet-file-actions {
+.ho-sheet-title-actions[hidden],
+.ho-sheet-title-actions [hidden] {
+  display: none;
+}
+
+.ho-sheet-history-actions:not([hidden]) + .ho-sheet-file-actions {
   border-left: 1px solid #ffffff38;
   padding-left: 6px;
 }
@@ -600,7 +605,7 @@
 
   .ho-sheet-tabs-label { order: 1; flex-basis: 100%; height: 26px; }
   .ho-sheet-tabs-label button { padding-inline: 9px; }
-  .ho-sheet-file-actions { padding-left: 3px; }
+  .ho-sheet-history-actions:not([hidden]) + .ho-sheet-file-actions { padding-left: 3px; }
   .ho-sheet-caption { max-width: 20%; }
 }
 

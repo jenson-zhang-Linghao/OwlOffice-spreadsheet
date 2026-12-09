@@ -40,6 +40,7 @@ import "@hump-office/spreadsheet/style.css";
 
 const editor = createSpreadsheet(document.querySelector<HTMLElement>("#spreadsheet")!, {
   locale: "zh-CN",
+  toolbarButtons: { new: false, open: false, print: false },
   onChange: () => console.log("工作簿已更改"),
 });
 
@@ -53,6 +54,7 @@ const savedFile = await editor.exportFile();
 - `open(file)` 支持 XLSX、未加密的 Excel 97–2003 XLS 和 CSV。导入错误通过 Promise 拒绝返回，旧版 Excel 导入警告可由 `onImportWarnings` 接收。
 - `exportFile()` 返回浏览器 `File`。CSV 保留原文件名并保存当前工作表的值。Excel 工作簿保存为 XLSX。
 - `setReadOnly(true)` 和 `setLocale("en")` 可更新编辑器的只读状态和语言。宿主可提供 `onSave(file)` 接管工具栏的保存操作。
+- `toolbarButtons` 支持 `new`、`open`、`save`、`print`、`undo`、`redo` 和 `language`。默认显示全部按钮，设为 `false` 可逐个隐藏。挂载后用 `editor.setToolbarButtons({ open: true })` 单独恢复「打开」。这个配置仅控制顶部按钮的显示。
 
 ## 产品功能
 

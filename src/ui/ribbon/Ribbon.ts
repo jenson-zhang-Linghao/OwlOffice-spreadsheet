@@ -19,6 +19,7 @@ import { RibbonOverflow } from "./RibbonOverflow";
 import { reviewRibbonMarkup, syncReviewRibbon, type CommentRibbonState } from "./ReviewRibbon";
 import { syncViewRibbon, viewRibbonMarkup } from "./ViewRibbon";
 import { placeSubmenu } from "../contextmenu/placeMenu";
+import type { SpreadsheetToolbarButtons } from "../../spreadsheet";
 
 const READ_ONLY_ACTIONS = new Set([
   "new", "open", "print", "language", "copy", "find", "go-to", "show-formula-tab",
@@ -117,6 +118,24 @@ export class Ribbon {
     for (const panel of this.overflowPanels) panel.destroy();
     document.removeEventListener("mousedown", this.onDocumentMouseDown, true);
     document.removeEventListener("keydown", this.onKeyDown, true);
+  }
+
+  setToolbarButtons(visibility: SpreadsheetToolbarButtons): void {
+    const toolbar = this.el.querySelector<HTMLElement>(".ho-sheet-title-actions")!;
+    const active = document.activeElement;
+    for (const button of toolbar.querySelectorAll<HTMLButtonElement>("button[data-act]")) {
+      const action = button.dataset.act as keyof SpreadsheetToolbarButtons;
+      const visible = visibility[action];
+      if (visible === undefined) continue;
+      button.hidden = !visible;
+    }
+    for (const group of toolbar.querySelectorAll<HTMLElement>(".ho-sheet-quick-access")) {
+      group.hidden = !group.querySelector("button:not([hidden])");
+    }
+    toolbar.hidden = !toolbar.querySelector(".ho-sheet-quick-access:not([hidden])");
+    if (active instanceof HTMLButtonElement && toolbar.contains(active) && active.hidden) {
+      this.el.querySelector<HTMLElement>("[data-ribbon-tab].is-on")?.focus();
+    }
   }
 
   refreshLocale(): void {

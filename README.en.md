@@ -32,6 +32,7 @@ import "@hump-office/spreadsheet/style.css";
 
 const editor = createSpreadsheet(document.querySelector<HTMLElement>("#spreadsheet")!, {
   locale: "en",
+  toolbarButtons: { new: false, open: false, print: false },
   onChange: () => console.log("Workbook changed"),
 });
 
@@ -45,6 +46,7 @@ Create the editor in a browser after its container mounts and give the container
 - `open(file)` accepts XLSX, unencrypted Excel 97–2003 XLS, and CSV. Import errors reject the promise. Use `onImportWarnings` to receive legacy Excel compatibility warnings.
 - `exportFile()` returns a browser `File`. For CSV it keeps the filename and writes the active sheet's values. Excel workbooks save as XLSX.
 - Call `setReadOnly(true)` or `setLocale("zh-CN")` to update the editor. Provide `onSave(file)` to handle the toolbar Save action in the host application.
+- `toolbarButtons` accepts `new`, `open`, `save`, `print`, `undo`, `redo`, and `language`. Buttons are visible by default. Set any key to `false` to hide its button. After mounting, use `editor.setToolbarButtons({ open: true })` to show Open again. This setting controls the visibility of the top buttons.
 
 ## Features
 
