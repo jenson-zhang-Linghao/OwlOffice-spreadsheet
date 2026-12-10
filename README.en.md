@@ -1,12 +1,12 @@
-# hump-office Spreadsheet
+# OwlOffice Spreadsheet
 
 [简体中文](README.md) · English
 
-hump-office Spreadsheet is an open-source web Excel editor. View and edit XLSX, unencrypted Excel 97–2003 XLS, and CSV files in your browser. Work with Excel formulas, charts, formatting, and multiple sheets, then download it as CSV or XLSX, depending on the source file.
+OwlOffice Spreadsheet is an open-source web Excel editor. View and edit XLSX, unencrypted Excel 97–2003 XLS, and CSV files in your browser. Work with Excel formulas, charts, formatting, and multiple sheets, then download it as CSV or XLSX, depending on the source file.
 
 ## Online demo
 
-[Try the English sales demo](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/en/?demo=sales) · [Open a blank workbook](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/en/) · [Product overview](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/en/about/)
+[Try the English sales demo](https://jenson-zhang-linghao.github.io/OwlOffice-spreadsheet/en/?demo=sales) · [Open a blank workbook](https://jenson-zhang-linghao.github.io/OwlOffice-spreadsheet/en/) · [Product overview](https://jenson-zhang-linghao.github.io/OwlOffice-spreadsheet/en/about/)
 
 Edit cell `B9` on **Sales Overview** to see the totals, attainment rate, and stacked column chart update. Edit a monthly target on **Annual Targets** to try cross-sheet formulas. **Channel Notes** explains the figures. Click **Save Workbook** to download your changes as an `.xlsx` file.
 
@@ -18,8 +18,10 @@ The language button in the upper right switches between English and Simplified C
 
 ## Embed with npm
 
+Build the package archive with `npm ci && npm pack` in this repository, then install the generated archive in your site project.
+
 ```bash
-npm install @hump-office/spreadsheet
+npm install /path/to/owloffice-spreadsheet-*.tgz
 ```
 
 ```html
@@ -27,8 +29,8 @@ npm install @hump-office/spreadsheet
 ```
 
 ```ts
-import { createSpreadsheet } from "@hump-office/spreadsheet";
-import "@hump-office/spreadsheet/style.css";
+import { createSpreadsheet } from "@owloffice/spreadsheet";
+import "@owloffice/spreadsheet/style.css";
 
 const editor = createSpreadsheet(document.querySelector<HTMLElement>("#spreadsheet")!, {
   locale: "en",
@@ -85,8 +87,8 @@ flowchart LR
 Use Node.js 20.19 or later in the 20.x series, or Node.js 22.12 or later.
 
 ```bash
-git clone https://github.com/jenson-zhang-Linghao/hump-office-spreadsheet.git
-cd hump-office-spreadsheet
+git clone https://github.com/jenson-zhang-Linghao/OwlOffice-spreadsheet.git
+cd OwlOffice-spreadsheet
 npm ci
 npm run dev
 ```

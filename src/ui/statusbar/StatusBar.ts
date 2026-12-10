@@ -170,8 +170,8 @@ export class StatusBar {
     dialog.setAttribute("aria-labelledby", "ho-sheet-easter-egg-title");
     dialog.innerHTML = `
       <form method="dialog">
-        <h2 id="ho-sheet-easter-egg-title">${t("你找到了 hump-office Spreadsheet 的彩蛋！")}</h2>
-        <p>${t("感谢大家使用 hump-office Spreadsheet，也感谢每一位分享建议和反馈的朋友。")}</p>
+        <h2 id="ho-sheet-easter-egg-title">${t("你找到了 OwlOffice Spreadsheet 的彩蛋！")}</h2>
+        <p>${t("感谢大家使用 OwlOffice Spreadsheet，也感谢每一位分享建议和反馈的朋友。")}</p>
         <p>${t("张劲涛（zhangjintao）")}<br>QQ：770932122</p>
         <footer><button type="submit" autofocus>${t("确定")}</button></footer>
       </form>

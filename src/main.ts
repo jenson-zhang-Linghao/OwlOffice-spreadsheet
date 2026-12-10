@@ -20,7 +20,7 @@ const editor = createSpreadsheet(app, {
     target.hash = location.hash;
     window.history.replaceState(window.history.state, "", target);
     document.documentElement.lang = next;
-    document.title = next === "en" ? "Spreadsheet Editor | hump-office Spreadsheet" : "在线表格工作区 | hump-office Spreadsheet";
+    document.title = next === "en" ? "Spreadsheet Editor | OwlOffice Spreadsheet" : "在线表格工作区 | OwlOffice Spreadsheet";
   },
 });
 

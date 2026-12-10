@@ -1,13 +1,13 @@
 {
-  "name": "@hump-office/spreadsheet",
+  "name": "@owloffice/spreadsheet",
   "version": "0.1.1",
   "type": "module",
   "description": "Open-source online spreadsheet and Excel editor for XLSX, XLS, and CSV",
-  "homepage": "https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/about/",
+  "homepage": "https://jenson-zhang-linghao.github.io/OwlOffice-spreadsheet/about/",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/jenson-zhang-Linghao/hump-office-spreadsheet.git"
+    "url": "git+https://github.com/jenson-zhang-Linghao/OwlOffice-spreadsheet.git"
   },
   "exports": {
     ".": {

@@ -1,12 +1,12 @@
-# hump-office Spreadsheet
+# OwlOffice Spreadsheet
 
 简体中文 · [English](README.en.md)
 
-hump-office Spreadsheet 是一款开源的在线 Excel 表格编辑器，支持中文和英文界面。可以在浏览器打开 XLSX、未加密的旧版 XLS 和 CSV 文件，编辑 Excel 公式、图表和单元格样式，预览打印效果，并按文件类型保存为 XLSX 或 CSV。
+OwlOffice Spreadsheet 是一款开源的在线 Excel 表格编辑器，支持中文和英文界面。可以在浏览器打开 XLSX、未加密的旧版 XLS 和 CSV 文件，编辑 Excel 公式、图表和单元格样式，预览打印效果，并按文件类型保存为 XLSX 或 CSV。
 
 ## 在线 Demo
 
-[打开销售工作簿 Demo](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/?demo=sales) · [打开空白工作簿](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/) · [产品介绍](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/about/) · [Web Excel Editor](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/en/about/) · [English Demo](https://jenson-zhang-linghao.github.io/hump-office-spreadsheet/en/?demo=sales)
+[打开销售工作簿 Demo](https://jenson-zhang-linghao.github.io/OwlOffice-spreadsheet/?demo=sales) · [打开空白工作簿](https://jenson-zhang-linghao.github.io/OwlOffice-spreadsheet/) · [产品介绍](https://jenson-zhang-linghao.github.io/OwlOffice-spreadsheet/about/) · [Web Excel Editor](https://jenson-zhang-linghao.github.io/OwlOffice-spreadsheet/en/about/) · [English Demo](https://jenson-zhang-linghao.github.io/OwlOffice-spreadsheet/en/?demo=sales)
 
 在「销售总览」修改 `B9` 的线上收入，观察总收入、达成率和堆积柱形图随之更新。切换到「年度目标」可修改各月目标并查看跨表公式的计算结果，「渠道说明」列出了示例数据的统计口径。点击右上角的保存图标可下载编辑后的 `.xlsx` 文件。
 
@@ -26,8 +26,10 @@ hump-office Spreadsheet 是一款开源的在线 Excel 表格编辑器，支持�
 
 ## npm 接入
 
+在本仓库运行 `npm ci && npm pack` 生成安装包，再在宿主项目中安装生成的文件。
+
 ```bash
-npm install @hump-office/spreadsheet
+npm install /path/to/owloffice-spreadsheet-*.tgz
 ```
 
 ```html
@@ -35,8 +37,8 @@ npm install @hump-office/spreadsheet
 ```
 
 ```ts
-import { createSpreadsheet } from "@hump-office/spreadsheet";
-import "@hump-office/spreadsheet/style.css";
+import { createSpreadsheet } from "@owloffice/spreadsheet";
+import "@owloffice/spreadsheet/style.css";
 
 const editor = createSpreadsheet(document.querySelector<HTMLElement>("#spreadsheet")!, {
   locale: "zh-CN",
@@ -93,8 +95,8 @@ flowchart LR
 使用 Node.js 20.19 或更新的 20.x 版本，或 Node.js 22.12 及以上版本。
 
 ```bash
-git clone https://github.com/jenson-zhang-Linghao/hump-office-spreadsheet.git
-cd hump-office-spreadsheet
+git clone https://github.com/jenson-zhang-Linghao/OwlOffice-spreadsheet.git
+cd OwlOffice-spreadsheet
 npm ci
 npm run dev
 ```
@@ -136,7 +138,7 @@ npm run build     # 类型检查并生成 dist/
 
 ## 项目沿革
 
-项目源自作者此前使用 JavaScript 编写的表格引擎（xlsheet / x-spreadsheet），现以 TypeScript 实现，沿用稀疏行列、样式索引和 Canvas 绘制的设计。[姐妹项目 hump-office-docx](https://github.com/jenson-zhang-Linghao/hump-office-docx)
+项目源自作者此前使用 JavaScript 编写的表格引擎（xlsheet / x-spreadsheet），现以 TypeScript 实现，沿用稀疏行列、样式索引和 Canvas 绘制的设计。[姐妹项目 OwlOffice Word](https://github.com/jenson-zhang-Linghao/OwlOffice-docx)
 
 ## 开源许可
 
