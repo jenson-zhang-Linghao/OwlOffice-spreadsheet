@@ -18,10 +18,10 @@ The language button in the upper right switches between English and Simplified C
 
 ## Embed with npm
 
-Build the package archive with `npm ci && npm pack` in this repository, then install the generated archive in your site project.
+Install the package from npm in your site project.
 
 ```bash
-npm install /path/to/owloffice-spreadsheet-*.tgz
+npm install @owloffice/spreadsheet
 ```
 
 ```html

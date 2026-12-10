@@ -26,10 +26,10 @@ OwlOffice Spreadsheet 是一款开源的在线 Excel 表格编辑器，支持中
 
 ## npm 接入
 
-在本仓库运行 `npm ci && npm pack` 生成安装包，再在宿主项目中安装生成的文件。
+在宿主项目中通过 npm 安装。
 
 ```bash
-npm install /path/to/owloffice-spreadsheet-*.tgz
+npm install @owloffice/spreadsheet
 ```
 
 ```html
