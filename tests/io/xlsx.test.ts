@@ -710,6 +710,100 @@ describe("xlsx import", () => {
     expect(image.options.width * (image.options.scaleX ?? 1)).toBeGreaterThan(10);
   });
 
+  async function nativeCharts(...options: Partial<SheetChart>[]) {
+    const book = Workbook.blank("Sales");
+    const sheet = book.active();
+    [["Period", "Sales", "Size", "Rate"], ["1", "100", "5", "0.1"], ["2", "150", "8", "0.3"]]
+      .forEach((row, ri) => row.forEach((value, ci) => sheet.rows.setCellText(ri, ci, value)));
+    new FormulaEngine().recalculate(sheet);
+    sheet.charts = options.map((option, id) => ({
+      id, kind: "column", title: "Sales", legend: true, ref: "A1:D3",
+      direction: "columns", headers: true, categories: true, bounds: { x: 120, y: 20, width: 380, height: 225 },
+      ...option,
+    }));
+    const zip = await JSZip.loadAsync(await new XlsxWriter().write(book));
+    const drawing = "xl/drawings/humpCharts1.xml";
+    zip.file(drawing, (await zip.file(drawing)!.async("string")).replace(/ descr="[^"]*"/g, ""));
+    return zip;
+  }
+
+  it("keeps column/line series, their axes and data references without application metadata", async () => {
+    const format = {
+      xAxis: { title: "Month" }, valueAxis: { title: "Sales" }, secondaryAxis: { title: "Rate", numberFormat: "0%" },
+      showValues: true, series: [{}, { linearTrend: true, errorPercent: 5 }, {}],
+    };
+    const zip = await nativeCharts({ kind: "combo", columnCount: 1, secondary: true, format },
+      { kind: "combo", columnCount: 2 });
+    const book = await prepareXlsxWorkbook(await zip.generateAsync({ type: "arraybuffer" }));
+    const [dual, single] = book.active().charts;
+    expect(dual).toMatchObject({ kind: "combo", columnCount: 1, secondary: true, ref: "A1:D3", format });
+    expect(single.secondary).toBeUndefined();
+    const saved = await JSZip.loadAsync(await new XlsxWriter().write(book));
+    const xml = await saved.file("xl/charts/humpChart1.xml")!.async("string");
+    expect(xml.match(/<c:valAx>/g)).toHaveLength(2);
+    expect(xml.match(/<c:lineChart>.*?<\/c:lineChart>/s)?.[0].match(/<c:ser>/g)).toHaveLength(2);
+    expect(xml).toContain("$D$2:$D$3");
+    expect(xml).toContain('<c:trendlineType val="linear"/>');
+    expect(xml).toContain('<c:errValType val="percentage"/>');
+    expect(xml).toContain('<c:showVal val="1"/>');
+    const other = await saved.file("xl/charts/humpChart2.xml")!.async("string");
+    expect(other.match(/<c:valAx>/g)).toHaveLength(1);
+    expect(other.match(/<c:barChart>.*?<\/c:barChart>/s)?.[0].match(/<c:ser>/g)).toHaveLength(2);
+  });
+
+  it("roundtrips stacked lines and areas, all rings, scatter curves and radar fills", async () => {
+    const options = [
+      { kind: "line", grouping: "stacked" }, { kind: "area", grouping: "percentStacked" },
+      { kind: "doughnut" }, { kind: "scatter", format: { scatterStyle: "smoothMarker" } },
+      { kind: "radar", format: { radarStyle: "filled" } },
+    ] as const;
+    const zip = await nativeCharts(...options);
+    const book = await prepareXlsxWorkbook(await zip.generateAsync({ type: "arraybuffer" }));
+    expect(book.active().charts).toMatchObject(options);
+    const saved = await JSZip.loadAsync(await new XlsxWriter().write(book));
+    const rings = await saved.file("xl/charts/humpChart3.xml")!.async("string");
+    expect(rings.match(/<c:ser>/g)).toHaveLength(3);
+    expect(rings).toContain("$D$2:$D$3");
+  });
+
+  it("keeps bubble size references live across edits and saves", async () => {
+    const zip = await nativeCharts({ kind: "bubble", ref: "A1:C3" });
+    const book = await prepareXlsxWorkbook(await zip.generateAsync({ type: "arraybuffer" }));
+    const sheet = book.active();
+    const chart = sheet.charts[0];
+    expect(chart).toMatchObject({ kind: "bubble", ref: "A1:C3" });
+    expect(resolveChartData(sheet, chart).series[0]).toMatchObject({ values: [100, 150], sizes: [5, 8] });
+    sheet.rows.setCellText(1, 2, "25");
+    new FormulaEngine().recalculate(sheet);
+    expect(resolveChartData(sheet, chart).series[0].sizes).toEqual([25, 8]);
+    const saved = await JSZip.loadAsync(await new XlsxWriter().write(book));
+    const xml = await saved.file("xl/charts/humpChart1.xml")!.async("string");
+    expect(xml).toMatch(/<c:bubbleSize>.*\$C\$2:\$C\$3.*<c:v>25<\/c:v>/s);
+  });
+
+  it("retains unsupported embedded chart XML and style through worker transfer and repeated saves", async () => {
+    const zip = await nativeCharts({ kind: "pie" });
+    const path = "xl/charts/humpChart1.xml";
+    const xml = (await zip.file(path)!.async("string")).replaceAll("c:pieChart", "c:pie3DChart");
+    zip.file(path, xml);
+    zip.file("xl/charts/style1.xml", "<style/>");
+    zip.file("xl/charts/_rels/humpChart1.xml.rels",
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId8" Type="http://schemas.microsoft.com/office/2011/relationships/chartStyle" Target="style1.xml"/></Relationships>');
+    const prepared = await prepareXlsxWorkbook(await zip.generateAsync({ type: "arraybuffer" }));
+    const book = await unpackWorkbook(packWorkbook(prepared), new AbortController().signal);
+    expect(book.importWarnings.join("")).toContain("暂不支持预览");
+    expect(book.active().charts).toHaveLength(0);
+    book.active().rows.setCellText(6, 4, "new");
+    const reloaded = await prepareXlsxWorkbook(await new XlsxWriter().write(book));
+    expect(reloaded.active().preservedCharts).toHaveLength(1);
+    expect(reloaded.active().preservedCharts[0].xml).toBe(xml);
+    const saved = await JSZip.loadAsync(await new XlsxWriter().write(reloaded));
+    expect(await saved.file("xl/charts/preservedChart1.xml")!.async("string")).toBe(xml);
+    expect(await saved.file("xl/charts/chartAsset1_0.xml")!.async("string")).toBe("<style/>");
+    expect(await saved.file("xl/charts/_rels/preservedChart1.xml.rels")!.async("string")).toContain('Id="rId8"');
+  });
+
   it.each(["stacked", "percentStacked"] as const)("roundtrips a native %s column chart without application metadata", async (grouping) => {
     const book = Workbook.blank();
     const sheet = book.active();

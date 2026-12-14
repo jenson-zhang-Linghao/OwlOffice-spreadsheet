@@ -2,7 +2,7 @@ import JSZip from "jszip";
 import { SaxesParser } from "saxes";
 import { copyCellComment, sheetComments, type AnchoredComment, type CommentAuthor } from "../../model/CellComment";
 import type { Sheet } from "../../model/Sheet";
-import { parseChartRange, readSheetCharts, type SheetChart } from "../../model/SheetChart";
+import { parseChartRange, readSheetCharts, type PreservedChart, type SheetChart } from "../../model/SheetChart";
 import type { ImageRect } from "../../model/SheetImage";
 import type { Workbook } from "../../model/Workbook";
 import { readFileSharing, readSheetProtection, readWorkbookProtection } from "../../model/WorkbookProtection";
@@ -21,6 +21,9 @@ import { ARRAY_METADATA_CONTENT_TYPE, ARRAY_METADATA_PATH, arrayMetadataXml, mar
 
 const EMU_PER_PX = 9525;
 const CHART_TYPE = "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
+const CHART_EX = "http://schemas.microsoft.com/office/drawing/2014/chartex";
+const CHART_EX_REL = "http://schemas.microsoft.com/office/2014/relationships/chartEx";
+const CHART_EX_TYPE = "application/vnd.ms-office.chartex+xml";
 const DRAWING_TYPE = "application/vnd.openxmlformats-officedocument.drawing+xml";
 const SPREADSHEET = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
@@ -36,7 +39,7 @@ export async function writeXlsxSheetParts(bytes: ArrayBuffer, book: Workbook): P
   const dynamicArrays = book.sheets.some((sheet) => sheet.spills.active);
   if (!names && !workbookProtection && !fileSharing && !sheetProtections.some(Boolean)
     && !manualRows.some((rows) => rows.length) && !filterColumns.some(Boolean) && !comments.some((entries) => entries.length) && !book.sheets.some((sheet) =>
-    sheet.charts.length || sheet.showFormulas || sheet.dataValidations.length || sheet.pageLayout.rowBreaks.length || sheet.pageLayout.columnBreaks.length)
+    sheet.charts.length || sheet.preservedCharts.length || sheet.showFormulas || sheet.dataValidations.length || sheet.pageLayout.rowBreaks.length || sheet.pageLayout.columnBreaks.length)
     && !linkExtras.some((links) => links.size) && !dynamicArrays) return bytes;
   const zip = await JSZip.loadAsync(bytes);
   let workbook = await text(zip, "xl/workbook.xml");
@@ -106,7 +109,7 @@ export async function writeXlsxSheetParts(bytes: ArrayBuffer, book: Workbook): P
       }
       zip.file(worksheet, writeManualRowVisibility(xml, manualRows[index]));
     }
-    if (!sheet.charts.length) continue;
+    if (!sheet.charts.length && !sheet.preservedCharts.length) continue;
     const drawing = await getOrCreateDrawing(zip, worksheet, index, overrides);
     const relationships = await text(zip, relsPath(drawing)) || emptyRelationships();
     const used = new Set(parseXml(relationships)?.children.map(({ attrs }) => attrs.Id));
@@ -123,6 +126,25 @@ export async function writeXlsxSheetParts(bytes: ArrayBuffer, book: Workbook): P
       anchors.push(chartAnchor(sheet, chart, id, firstId + anchors.length));
       zip.file(part, chartXml(sheet, chart, (name) => book.sheetNamed(name)));
       overrides.push(contentType(part, CHART_TYPE));
+    }
+    for (const original of sheet.preservedCharts) {
+      const filename = `preservedChart${++chartNumber}.xml`;
+      const part = `xl/charts/${filename}`;
+      const id = nextRelationshipId(used);
+      used.add(id);
+      const type = original.extended ? CHART_EX_REL : `${REL}/chart`;
+      links.push(`<Relationship Id="${id}" Type="${type}" Target="../charts/${filename}"/>`);
+      anchors.push(chartAnchor(sheet, original, id, firstId + anchors.length));
+      zip.file(part, original.xml);
+      overrides.push(contentType(part, original.extended ? CHART_EX_TYPE : CHART_TYPE));
+      const resources = original.resources.map((resource, i) => {
+        const extension = resource.contentType.split("/")[0] === "image" ? resource.contentType.slice(6) : "xml";
+        const target = `chartAsset${chartNumber}_${i}.${extension}`;
+        zip.file(`xl/charts/${target}`, resource.data);
+        overrides.push(contentType(`xl/charts/${target}`, resource.contentType));
+        return `<Relationship Id="${xmlEscape(resource.id)}" Type="${xmlEscape(resource.type)}" Target="${target}"/>`;
+      });
+      if (resources.length) zip.file(relsPath(part), beforeClose(emptyRelationships(), "Relationships", resources.join("")));
     }
     drawingXml = beforeClose(drawingXml, "xdr:wsDr", anchors.join(""));
     zip.file(drawing, drawingXml);
@@ -364,6 +386,31 @@ function normalizePrefixes(xml: string, prefixes: Record<string, string>): strin
   }
 }
 
+function chartWarning(book: Workbook, message: string): void {
+  if (!book.importWarnings.includes(message)) book.importWarnings.push(message);
+}
+
+async function preserveChart(zip: JSZip, book: Workbook, part: string, xml: string, bounds: ImageRect, extended: boolean): Promise<PreservedChart> {
+  const resources: PreservedChart["resources"] = [];
+  const relationships = await relationshipsFor(zip, part);
+  for (const { id, type, part: target } of relationships) {
+    const extension = target.split(".").pop()?.toLowerCase();
+    let contentType: string | undefined;
+    if (type.endsWith("/chartStyle")) contentType = "application/vnd.ms-office.chartstyle+xml";
+    else if (type.endsWith("/chartColorStyle")) contentType = "application/vnd.ms-office.chartcolorstyle+xml";
+    else if (type === `${REL}/image` && extension && /^(png|jpe?g|gif|bmp)$/.test(extension)) {
+      contentType = `image/${extension === "jpg" ? "jpeg" : extension}`;
+    }
+    const file = zip.file(target);
+    if (!contentType || !file) {
+      chartWarning(book, "部分图表附属资源无法完整保留。");
+      continue;
+    }
+    resources.push({ id, type, contentType, data: await file.async("uint8array") });
+  }
+  return { xml, bounds, extended, resources };
+}
+
 async function readChartParts(zip: JSZip, book: Workbook, parts: Map<string, string>): Promise<void> {
   for (const sheet of book.sheets) {
     const worksheet = parts.get(sheet.name);
@@ -373,19 +420,29 @@ async function readChartParts(zip: JSZip, book: Workbook, parts: Map<string, str
     const drawing = parseXml(await text(zip, linkedDrawing.part));
     const charts = new Map((await relationshipsFor(zip, linkedDrawing.part)).map((entry) => [entry.id, entry]));
     const configs: SheetChart[] = [];
-    for (const anchor of drawing?.children ?? []) {
-      const frame = child(anchor, "graphicFrame");
+    for (const item of drawing?.children ?? []) {
+      const anchor = item.name === "AlternateContent" ? child(item, "Choice")?.children.find((node) => node.name.endsWith("Anchor")) : item;
+      if (!anchor) continue;
+      const choice = child(child(anchor, "AlternateContent"), "Choice");
+      const frame = child(anchor, "graphicFrame") ?? child(choice, "graphicFrame");
       if (!frame) continue;
       const reference = child(child(child(frame, "graphic"), "graphicData"), "chart");
       const linkedChart = charts.get(idAttr(reference) ?? "");
-      if (!linkedChart?.type.endsWith("/chart")) continue;
+      if (!linkedChart || !(linkedChart.type.endsWith("/chart") || linkedChart.type === CHART_EX_REL)) continue;
       const bounds = readBounds(sheet, anchor);
-      if (!bounds) continue;
       const chartText = await text(zip, linkedChart.part);
+      if (!bounds || !chartText) {
+        chartWarning(book, "部分图表附属资源无法完整保留。");
+        continue;
+      }
       const external = decodeChartXml(chartText, sheet.name);
       const description = child(child(frame, "nvGraphicFramePr"), "cNvPr")?.attrs.descr;
       const local = decodeMetadata(description);
-      if (!external && !local) continue;
+      if (!external && !local) {
+        sheet.preservedCharts.push(await preserveChart(zip, book, linkedChart.part, chartText, bounds, linkedChart.type === CHART_EX_REL));
+        chartWarning(book, "部分图表暂不支持预览，保存时将保留原图表。");
+        continue;
+      }
       const id = local && !configs.some((item) => item.id === local.id)
         ? local.id : configs.reduce((max, item) => Math.max(max, item.id), -1) + 1;
       // Keep original blank and nonnumeric columns when the native chart omits them.
@@ -439,17 +496,18 @@ function drawingId(xml: string): number {
   return max + 1;
 }
 
-function chartAnchor(sheet: Sheet, chart: SheetChart, id: string, objectId: number): string {
+function chartAnchor(sheet: Sheet, chart: SheetChart | PreservedChart, id: string, objectId: number): string {
   const { x, y, width, height } = chart.bounds;
   const col = anchorOffset(x, sheet.cols.len, (ci) => sheet.cols.visibleWidth(ci), 16384);
   const row = anchorOffset(y, sheet.rows.len, (ri) => sheet.visibleRowHeight(ri), 1048576);
-  const meta = CHART_META + JSON.stringify(chart);
+  const meta = "kind" in chart ? ` descr="${xmlEscape(CHART_META + JSON.stringify(chart))}"` : "";
+  const namespace = "extended" in chart && chart.extended ? CHART_EX : CHART;
   return `<xdr:oneCellAnchor><xdr:from><xdr:col>${col.index}</xdr:col><xdr:colOff>${col.offset}</xdr:colOff>
 <xdr:row>${row.index}</xdr:row><xdr:rowOff>${row.offset}</xdr:rowOff></xdr:from>
 <xdr:ext cx="${Math.round(width * EMU_PER_PX)}" cy="${Math.round(height * EMU_PER_PX)}"/>
-<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${objectId}" name="Chart ${objectId}" descr="${xmlEscape(meta)}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>
+<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${objectId}" name="Chart ${objectId}"${meta}/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>
 <xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>
-<a:graphic><a:graphicData uri="${CHART}"><c:chart xmlns:c="${CHART}" xmlns:r="${REL}" r:id="${id}"/></a:graphicData></a:graphic>
+<a:graphic><a:graphicData uri="${namespace}"><c:chart xmlns:c="${namespace}" xmlns:r="${REL}" r:id="${id}"/></a:graphicData></a:graphic>
 </xdr:graphicFrame><xdr:clientData/></xdr:oneCellAnchor>`;
 }
 
@@ -560,7 +618,7 @@ function contentType(part: string, type: string): string {
 }
 
 function beforeClose(xml: string, tag: string, fragment: string): string {
-  return xml.replace(`</${tag}>`, `${fragment}</${tag}>`);
+  return xml.replace(`</${tag}>`, () => `${fragment}</${tag}>`);
 }
 
 async function text(zip: JSZip, path: string): Promise<string> {

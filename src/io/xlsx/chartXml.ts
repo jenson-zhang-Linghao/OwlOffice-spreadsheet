@@ -4,6 +4,7 @@ import type { Sheet } from "../../model/Sheet";
 import {
   CHART_COLORS,
   chartDataForKind,
+  comboColumns,
   parseChartRange,
   readChartFormat,
   readChartGrouping,
@@ -14,6 +15,7 @@ import {
   type ChartReference,
   type ChartSeries,
   type ChartSeriesBinding,
+  type ChartSeriesFormat,
   type ChartSheetLookup,
   type ChartSource,
   type SheetChart,
@@ -81,21 +83,29 @@ export function chartXml(sheet: Sheet, chart: SheetChart, findSheet?: ChartSheet
 ${legend}<c:plotVisOnly val="0"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`;
 }
 
-function chartElement(sheet: string, chart: SheetChart, data: ChartData): string {
+function chartElement(sheet: string, chart: SheetChart, data: ChartData, offset = 0): string {
   const { kind } = chart;
-  const series = data.series.map((value, index) => seriesXml(sheet, chart, data, value, index)).join("");
-  const ids = '<c:axId val="100"/><c:axId val="200"/>';
+  if (kind === "combo") {
+    const split = comboColumns(chart, data.series.length);
+    const columns = chartElement(sheet, { ...chart, kind: "column" }, { ...data, series: data.series.slice(0, split) });
+    const lines = chartElement(sheet, { ...chart, kind: "line" }, { ...data, series: data.series.slice(split) }, split);
+    return columns + lines;
+  }
+  const series = data.series.map((value, index) => seriesXml(sheet, chart, data, value, index + offset)).join("");
+  const labels = chart.format?.showValues ? '<c:dLbls><c:showVal val="1"/></c:dLbls>' : "";
+  const ids = offset && chart.secondary ? '<c:axId val="300"/><c:axId val="400"/>' : '<c:axId val="100"/><c:axId val="200"/>';
   if (kind === "pie" || kind === "doughnut") {
     const hole = kind === "doughnut" ? '<c:holeSize val="52"/>' : "";
-    return `<c:${kind}Chart><c:varyColors val="1"/>${series}<c:firstSliceAng val="270"/>${hole}</c:${kind}Chart>`;
+    return `<c:${kind}Chart><c:varyColors val="1"/>${series}${labels}<c:firstSliceAng val="270"/>${hole}</c:${kind}Chart>`;
   }
   if (kind === "column" || kind === "bar") {
     return `<c:barChart><c:barDir val="${kind === "column" ? "col" : "bar"}"/><c:grouping val="${chart.grouping ?? "clustered"}"/>
-      <c:varyColors val="0"/>${series}<c:gapWidth val="95"/>${chart.grouping ? '<c:overlap val="100"/>' : ""}${ids}</c:barChart>`;
+      <c:varyColors val="0"/>${series}${labels}<c:gapWidth val="95"/>${chart.grouping ? '<c:overlap val="100"/>' : ""}${ids}</c:barChart>`;
   }
-  if (kind === "scatter") return `<c:scatterChart><c:scatterStyle val="marker"/>${series}${ids}</c:scatterChart>`;
-  if (kind === "radar") return `<c:radarChart><c:radarStyle val="marker"/><c:varyColors val="0"/>${series}${ids}</c:radarChart>`;
-  return `<c:${kind}Chart><c:grouping val="standard"/><c:varyColors val="0"/>${series}${ids}</c:${kind}Chart>`;
+  if (kind === "bubble") return `<c:bubbleChart>${series}${labels}<c:sizeRepresents val="area"/>${ids}</c:bubbleChart>`;
+  if (kind === "scatter") return `<c:scatterChart><c:scatterStyle val="${chart.format?.scatterStyle ?? "marker"}"/>${series}${labels}${ids}</c:scatterChart>`;
+  if (kind === "radar") return `<c:radarChart><c:radarStyle val="${chart.format?.radarStyle ?? "marker"}"/><c:varyColors val="0"/>${series}${labels}${ids}</c:radarChart>`;
+  return `<c:${kind}Chart><c:grouping val="${chart.grouping ?? "standard"}"/><c:varyColors val="0"/>${series}${labels}${ids}</c:${kind}Chart>`;
 }
 
 function seriesXml(sheet: string, chart: SheetChart, data: ChartData, series: ChartSeries, index: number): string {
@@ -109,19 +119,29 @@ function seriesXml(sheet: string, chart: SheetChart, data: ChartData, series: Ch
   const fill = `<a:solidFill><a:srgbClr val="${color}"/></a:solidFill>`;
   const dash = style?.dash ? `<a:prstDash val="${style.dash}"/>` : "";
   const shape = kind === "line" || kind === "radar" ? `<c:spPr><a:ln>${fill}${dash}</a:ln></c:spPr>`
-    : ["column", "bar", "area"].includes(kind) ? `<c:spPr>${fill}</c:spPr>` : "";
-  const marker = kind === "line" || kind === "scatter" || kind === "radar"
+    : ["column", "bar", "area", "bubble"].includes(kind) ? `<c:spPr>${fill}</c:spPr>` : "";
+  const hideMarkers = kind === "scatter" && ["smooth", "line"].includes(chart.format?.scatterStyle ?? "");
+  const marker = hideMarkers ? '<c:marker><c:symbol val="none"/></c:marker>' : kind === "line" || kind === "scatter" || kind === "radar"
     ? `<c:marker><c:symbol val="circle"/><c:size val="5"/><c:spPr>${fill}</c:spPr></c:marker>` : "";
-  const properties = `<c:idx val="${index}"/><c:order val="${index}"/><c:tx>${title}</c:tx>${shape}${marker}`;
+  const analysis = kind === "line" || kind === "scatter" || kind === "column" || kind === "area";
+  const trend = analysis && style?.linearTrend ? '<c:trendline><c:trendlineType val="linear"/></c:trendline>' : "";
+  const errors = analysis && style?.errorPercent
+    ? `<c:errBars><c:errDir val="y"/><c:errBarType val="both"/><c:errValType val="percentage"/><c:val val="${style.errorPercent}"/></c:errBars>` : "";
+  const properties = `<c:idx val="${index}"/><c:order val="${index}"/><c:tx>${title}</c:tx>${shape}${marker}${trend}${errors}`;
   const categorySheet = binding?.categories?.sheet ?? sheet;
   const categoryRef = binding?.categories?.ref || data.categoryRef;
   const labels = series.categoryLabels ?? data.labels;
-  if (kind === "scatter") {
+  if (kind === "scatter" || kind === "bubble") {
     const numbers = series.categoryNumbers ?? data.categoryNumbers;
     const values = numbers.some((value) => value !== null)
       ? numberReference(categorySheet, categoryRef, numbers)
       : numberReference(sheet, undefined, labels.map((_, index) => index + 1));
-    return `<c:ser>${properties}<c:xVal>${values}</c:xVal><c:yVal>${dataValues}</c:yVal></c:ser>`;
+    if (kind === "bubble") {
+      const sizes = numberReference(binding?.sizes?.sheet ?? sheet, binding?.sizes?.ref || series.sizeRef, series.sizes ?? []);
+      return `<c:ser>${properties}<c:xVal>${values}</c:xVal><c:yVal>${dataValues}</c:yVal><c:bubbleSize>${sizes}</c:bubbleSize></c:ser>`;
+    }
+    const smooth = chart.format?.scatterStyle?.startsWith("smooth") ? '<c:smooth val="1"/>' : "";
+    return `<c:ser>${properties}<c:xVal>${values}</c:xVal><c:yVal>${dataValues}</c:yVal>${smooth}</c:ser>`;
   }
   const categories = stringReference(categorySheet, categoryRef, labels);
   return `<c:ser>${properties}<c:cat>${categories}</c:cat><c:val>${dataValues}</c:val></c:ser>`;
@@ -146,51 +166,80 @@ function qualifiedRef(sheet: string, ref: string): string {
   return xmlEscape(`'${sheet.replaceAll("'", "''")}'!${absolute}`);
 }
 
+function axisTitle(format?: ChartAxisFormat): string {
+  return format?.title
+    ? `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>${xmlEscape(format.title)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>`
+    : "";
+}
+
 function axes(chart: SheetChart): string {
   const { kind } = chart;
   const bar = kind === "bar";
   const pos = bar ? "l" : "b";
   const valueAxes = (id: number, partner: number, position: string, grid: boolean, format?: ChartAxisFormat) =>
     `<c:valAx><c:axId val="${id}"/><c:scaling><c:orientation val="minMax"/>${axisLimit("max", format?.max)}${axisLimit("min", format?.min)}</c:scaling><c:delete val="0"/><c:axPos val="${position}"/>
-    ${grid ? "<c:majorGridlines/>" : ""}<c:numFmt formatCode="${xmlEscape(format?.numberFormat ?? "General")}" sourceLinked="${Number(!format?.numberFormat)}"/><c:tickLblPos val="nextTo"/>
-    <c:crossAx val="${partner}"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>`;
-  const category = kind === "scatter" ? valueAxes(100, 200, pos, false, chart.format?.xAxis)
+    ${grid ? "<c:majorGridlines/>" : ""}${axisTitle(format)}<c:numFmt formatCode="${xmlEscape(format?.numberFormat ?? "General")}" sourceLinked="${Number(!format?.numberFormat)}"/><c:tickLblPos val="nextTo"/>
+    <c:crossAx val="${partner}"/><c:crosses val="${position === "r" ? "max" : "autoZero"}"/><c:crossBetween val="between"/></c:valAx>`;
+  const category = kind === "scatter" || kind === "bubble" ? valueAxes(100, 200, pos, false, chart.format?.xAxis)
     : `<c:catAx><c:axId val="100"/><c:scaling><c:orientation val="${bar ? "maxMin" : "minMax"}"/></c:scaling>
-      <c:delete val="0"/><c:axPos val="${pos}"/><c:tickLblPos val="nextTo"/><c:crossAx val="200"/><c:crosses val="autoZero"/>
+      <c:delete val="0"/><c:axPos val="${pos}"/>${axisTitle(chart.format?.xAxis)}<c:tickLblPos val="nextTo"/><c:crossAx val="200"/><c:crosses val="autoZero"/>
       <c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/></c:catAx>`;
-  const valueFormat = chart.format?.valueAxis ?? (chart.grouping === "percentStacked" ? { numberFormat: "0%" } : undefined);
-  return category + valueAxes(200, 100, bar ? "b" : "l", true, valueFormat);
+  const valueFormat = chart.grouping === "percentStacked" ? { numberFormat: "0%", ...chart.format?.valueAxis } : chart.format?.valueAxis;
+  const secondary = kind === "combo" && chart.secondary
+    ? '<c:catAx><c:axId val="300"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="1"/><c:axPos val="t"/><c:tickLblPos val="none"/><c:crossAx val="400"/><c:crosses val="max"/></c:catAx>'
+      + valueAxes(400, 300, "r", false, chart.format?.secondaryAxis)
+    : "";
+  return category + valueAxes(200, 100, bar ? "b" : "l", true, valueFormat) + secondary;
 }
 
 function axisLimit(name: "min" | "max", value: number | undefined): string {
   return value === undefined ? "" : `<c:${name} val="${value}"/>`;
 }
 
-export function decodeChartXml(xml: string, sheetName: string): (ChartSource & Pick<SheetChart, "kind" | "grouping" | "title" | "legend" | "format">) | undefined {
+export function decodeChartXml(xml: string, sheetName: string): (ChartSource & Pick<SheetChart, "kind" | "grouping" | "secondary" | "columnCount" | "title" | "legend" | "format">) | undefined {
   const chart = child(parseXml(xml), "chart");
   const plot = child(chart, "plotArea");
-  const chartTypes: Record<string, ChartKind> = { lineChart: "line", areaChart: "area", pieChart: "pie", doughnutChart: "doughnut", scatterChart: "scatter", barChart: "column", radarChart: "radar" };
+  const chartTypes: Record<string, ChartKind> = { lineChart: "line", areaChart: "area", pieChart: "pie", doughnutChart: "doughnut", scatterChart: "scatter", bubbleChart: "bubble", barChart: "column", radarChart: "radar" };
   const types = plot?.children.filter((node) => node.name.endsWith("Chart"));
-  if (types?.length !== 1 || !Object.hasOwn(chartTypes, types[0].name)) return undefined;
-  const [main] = types;
-  const kind = main.name === "barChart" && child(main, "barDir")?.attrs.val === "bar" ? "bar" : chartTypes[main.name];
+  if (!types?.length || types.length > 2) return undefined;
+  const combo = types.length === 2;
+  const main = combo ? types.find((node) => node.name === "barChart") : types[0];
+  const lines = combo ? types.find((node) => node.name === "lineChart") : undefined;
+  if (!main || !Object.hasOwn(chartTypes, main.name)) return undefined;
+  const horizontal = main.name === "barChart" && child(main, "barDir")?.attrs.val === "bar";
   const nativeGrouping = child(main, "grouping")?.attrs.val;
+  const lineGrouping = child(lines, "grouping")?.attrs.val;
+  if (combo && (!lines || horizontal || (lineGrouping && lineGrouping !== "standard"))) return undefined;
+  const kind = combo ? "combo" : horizontal ? "bar" : chartTypes[main.name];
   const grouping = readChartGrouping(kind, nativeGrouping);
   if (nativeGrouping && nativeGrouping !== "standard" && nativeGrouping !== "clustered" && !grouping) return undefined;
-  const series = main.children.filter((node) => node.name === "ser");
+  const columns = main.children.filter((node) => node.name === "ser");
+  const series = columns.concat(lines?.children.filter((node) => node.name === "ser") ?? []);
+  if (combo && (!columns.length || columns.length === series.length)) return undefined;
   const bindings = series.map((entry) => readSeriesBinding(entry, kind, sheetName));
   if (!bindings.some((entry) => entry.values || entry.valueCache?.some((point) => point !== null))) return undefined;
+  if (kind === "bubble" && bindings.some((entry) => !entry.sizes && !entry.sizeCache)) return undefined;
   const source = rectangularSource(bindings) ?? { ref: "", direction: "columns", categories: false, headers: false, bindings } as const;
   const legend = child(chart, "legend");
   const valueAxes = plot!.children.filter((node) => node.name === "valAx");
   const xPosition = (node: XmlNode) => ["t", "b"].includes(child(node, "axPos")?.attrs.val ?? "");
-  const xAxis = kind === "scatter" ? valueAxes.find(xPosition) ?? valueAxes[0] : undefined;
+  const numericAxes = kind === "scatter" || kind === "bubble";
+  const xAxis = numericAxes ? valueAxes.find(xPosition) ?? valueAxes[0] : child(plot, "catAx") ?? child(plot, "dateAx");
+  const valueAxisFor = (group?: XmlNode) => valueAxes.find((axis) =>
+    group?.children.some((node) => node.name === "axId" && node.attrs.val === child(axis, "axId")?.attrs.val));
+  const primary = numericAxes ? valueAxes.find((node) => node !== xAxis) : valueAxisFor(main) ?? valueAxes[0];
+  const lineAxis = valueAxisFor(lines);
+  const secondary = lineAxis && lineAxis !== primary ? lineAxis : undefined;
   const format = readChartFormat({
     legendPosition: child(legend, "legendPos")?.attrs.val,
-    xAxis: readAxis(xAxis), valueAxis: readAxis(valueAxes.find((node) => node !== xAxis)),
+    xAxis: readAxis(xAxis), valueAxis: readAxis(primary), secondaryAxis: readAxis(secondary),
+    radarStyle: child(main, "radarStyle")?.attrs.val,
+    scatterStyle: child(main, "scatterStyle")?.attrs.val,
+    showValues: ["1", "true"].includes(child(child(main, "dLbls"), "showVal")?.attrs.val ?? ""),
     series: series.map((entry, index) => readSeriesFormat(entry, index)),
   });
-  return { ...source, kind, grouping, legend: !!legend, title: xmlText(child(child(chart, "title"), "tx")).trim(), ...(format && { format }) };
+  const split = combo ? { columnCount: columns.length } : {};
+  return { ...source, kind, ...split, ...(secondary && { secondary: true }), grouping, legend: !!legend, title: xmlText(child(child(chart, "title"), "tx")).trim(), ...(format && { format }) };
 }
 
 function rectangularSource(bindings: ChartSeriesBinding[]): ChartSource | undefined {
@@ -200,13 +249,15 @@ function rectangularSource(bindings: ChartSeriesBinding[]): ChartSource | undefi
     || (!title && name && name !== `系列 ${index + 1}`)
     || categoryCache?.some((value, point) => String(value) !== String(point + 1)))) return undefined;
   const valueRanges = bindings.map(({ values }) => parseChartRange(values!.ref)!);
+  if (bindings.some((entry) => entry.sizes?.sheet || entry.sizeCache)) return undefined;
+  const sizes = bindings[0].sizes ? bindings.map((entry) => parseChartRange(entry.sizes!.ref)!) : [];
   const categories = firstCategory ? parseChartRange(firstCategory) : undefined;
   const titleRefs = bindings.map(({ title }) => title && parseChartRange(title.ref));
   const visibleSeries = valueRanges.reduce((range, value) => range.union(value));
-  const source = [...titleRefs, categories].reduce<CellRange>((range, part) => part ? range.union(part) : range, visibleSeries);
+  const source = [...titleRefs, ...sizes, categories].reduce<CellRange>((range, part) => part ? range.union(part) : range, visibleSeries);
   let direction: ChartSource["direction"] | undefined;
   for (const candidate of ["columns", "rows"] as const) {
-    if (isRectangularSeries(source, valueRanges, titleRefs, categories, candidate)) {
+    if (isRectangularSeries(source, valueRanges, titleRefs, categories, candidate, sizes)) {
       direction = candidate;
       break;
     }
@@ -227,8 +278,12 @@ function readRef(container: XmlNode | undefined, sheetName: string): ChartRefere
 
 function readSeriesBinding(entry: XmlNode, kind: ChartKind, sheetName: string): ChartSeriesBinding {
   const tx = child(entry, "tx");
-  const valuesNode = child(entry, kind === "scatter" ? "yVal" : "val");
-  const categoriesNode = child(entry, kind === "scatter" ? "xVal" : "cat");
+  const xy = kind === "scatter" || kind === "bubble";
+  const valuesNode = child(entry, xy ? "yVal" : "val");
+  const categoriesNode = child(entry, xy ? "xVal" : "cat");
+  const sizesNode = kind === "bubble" ? child(entry, "bubbleSize") : undefined;
+  const sizes = readRef(sizesNode, sheetName);
+  const sizeCache = sizes ? undefined : readCache(sizesNode)?.map((value) => typeof value === "number" ? value : null);
   const values = readRef(valuesNode, sheetName);
   const title = readRef(tx, sheetName);
   const categories = readRef(categoriesNode, sheetName);
@@ -237,6 +292,7 @@ function readSeriesBinding(entry: XmlNode, kind: ChartKind, sheetName: string): 
   const categoryCache = categories ? undefined : readCache(categoriesNode);
   return {
     ...(title && { title }), ...(values && { values }), ...(categories && { categories }),
+    ...(sizes && { sizes }), ...(sizeCache && { sizeCache }),
     ...(name && { name }), ...(valueCache && { valueCache }), ...(categoryCache && { categoryCache }),
   };
 }
@@ -261,12 +317,13 @@ function readAxis(axis: XmlNode | undefined): ChartAxisFormat | undefined {
   if (!axis) return undefined;
   const scaling = child(axis, "scaling");
   return {
+    title: xmlText(child(child(axis, "title"), "tx")).trim(),
     numberFormat: child(axis, "numFmt")?.attrs.formatCode,
     min: Number(child(scaling, "min")?.attrs.val), max: Number(child(scaling, "max")?.attrs.val),
   };
 }
 
-function readSeriesFormat(series: XmlNode, index: number): { color?: string; dash?: string } {
+function readSeriesFormat(series: XmlNode, index: number): ChartSeriesFormat {
   const shape = child(series, "spPr");
   const line = child(shape, "ln");
   const marker = child(child(series, "marker"), "spPr");
@@ -274,11 +331,16 @@ function readSeriesFormat(series: XmlNode, index: number): { color?: string; das
   const rgb = child(fill, "srgbClr")?.attrs.val;
   const color = rgb && `#${rgb.toLowerCase()}`;
   const dash = child(line, "prstDash")?.attrs.val;
-  return { color: color === CHART_COLORS[index % CHART_COLORS.length] ? undefined : color, dash };
+  const linearTrend = child(child(series, "trendline"), "trendlineType")?.attrs.val === "linear";
+  const errors = child(series, "errBars");
+  const errorPercent = child(errors, "errValType")?.attrs.val === "percentage"
+    && (child(errors, "errBarType")?.attrs.val ?? "both") === "both"
+    && (child(errors, "errDir")?.attrs.val ?? "y") === "y" ? Number(child(errors, "val")?.attrs.val) : undefined;
+  return { linearTrend, errorPercent, color: color === CHART_COLORS[index % CHART_COLORS.length] ? undefined : color, dash };
 }
 
 function isRectangularSeries(
-  source: CellRange, series: CellRange[], titles: Array<CellRange | undefined>, labels: CellRange | undefined, direction: ChartSource["direction"],
+  source: CellRange, series: CellRange[], titles: Array<CellRange | undefined>, labels: CellRange | undefined, direction: ChartSource["direction"], sizes: CellRange[],
 ): boolean {
   const byColumn = direction === "columns";
   const firstLane = (byColumn ? source.sci : source.sri) + Number(!!labels);
@@ -288,9 +350,11 @@ function isRectangularSeries(
   const expected = (lane: number) => byColumn
     ? new CellRange(minPoint, lane, maxPoint, lane) : new CellRange(lane, minPoint, lane, maxPoint);
   if (labels && !labels.equals(expected(firstLane - 1))) return false;
-  if (source.rowCount() < 1 || source.colCount() < 1 || extent - firstLane + 1 !== series.length) return false;
+  const step = sizes.length ? 2 : 1;
+  if (source.rowCount() < 1 || source.colCount() < 1 || extent - firstLane + 1 !== series.length * step) return false;
   return series.every((range, index) => {
-    const lane = firstLane + index;
+    const lane = firstLane + index * step;
+    if (sizes.length && !sizes[index].equals(expected(lane + 1))) return false;
     const header = byColumn ? CellRange.cell(minPoint - 1, lane) : CellRange.cell(lane, minPoint - 1);
     return range.equals(expected(lane)) && (!titles[index] || titles[index]!.equals(header));
   });

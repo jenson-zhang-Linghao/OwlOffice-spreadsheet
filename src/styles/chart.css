@@ -92,6 +92,9 @@
   gap: 8px;
 }
 
+.ho-sheet-chart-axes summary { cursor: pointer; }
+.ho-sheet-chart-axes label { margin-top: 8px; }
+
 .ho-sheet-chart-fields label[hidden] { display: none; }
 
 .ho-sheet-chart-fields label:not(.ho-sheet-chart-check, [hidden]) {

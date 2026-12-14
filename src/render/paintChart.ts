@@ -1,5 +1,5 @@
 import { getLocale, t, type Locale } from "../i18n/locale";
-import { CHART_COLORS, chartDataForKind, type ChartAxisFormat, type ChartData, type ChartFormat, type SheetChart } from "../model/SheetChart";
+import { CHART_COLORS, chartDataForKind, comboColumns, type ChartAxisFormat, type ChartData, type ChartFormat, type ChartSeriesFormat, type SheetChart } from "../model/SheetChart";
 import { formatCellValue } from "../model/NumberFormat";
 
 const INK = "#17342c";
@@ -13,7 +13,7 @@ const tickFormats: Record<Locale, Intl.NumberFormat> = {
 
 type Plot = { x: number; y: number; w: number; h: number };
 type Axis = { low: number; high: number; factor: number; locate: (value: number) => number };
-type ChartAppearance = Pick<SheetChart, "kind" | "grouping" | "title" | "legend" | "format">;
+type ChartAppearance = Pick<SheetChart, "kind" | "columnCount" | "secondary" | "grouping" | "title" | "legend" | "format">;
 
 export function paintChart(
   ctx: CanvasRenderingContext2D,
@@ -46,7 +46,7 @@ export function paintChart(
   let content: Plot = { x: 0, y: top, w: width, h: height - top };
   if (chart.legend) {
     const entries = circular
-      ? data.labels.flatMap((name, index) => data.series[0].values[index] === null ? [] : [{ name, color: colorAt(index) }])
+      ? data.labels.flatMap((name, index) => data.series.every((entry) => entry.values[index] == null) ? [] : [{ name, color: colorAt(index) }])
       : data.series.map((series, index) => ({
         name: series.unnamedIndex === undefined ? series.name : t("系列 {0}", series.unnamedIndex),
         color: colorAt(index, chart.format),
@@ -69,7 +69,23 @@ export function paintChart(
     paintRadar(ctx, data, content, chart.format);
   } else {
     const left = chart.kind === "bar" ? Math.min(110, Math.max(56, content.w * 0.24)) : 54;
-    const plot = { x: content.x + left, y: content.y + 8, w: content.w - left - 22, h: content.h - 38 };
+    const dual = chart.kind === "combo" && chart.secondary;
+    const vertical = chart.kind === "bar" ? chart.format?.xAxis : chart.format?.valueAxis;
+    const horizontal = chart.kind === "bar" ? chart.format?.valueAxis : chart.format?.xAxis;
+    const start = left + (vertical?.title ? 15 : 0);
+    const right = dual ? 54 + (chart.format?.secondaryAxis?.title ? 15 : 0) : 22;
+    const plot = { x: content.x + start, y: content.y + 8, w: Math.max(1, content.w - start - right),
+      h: Math.max(1, content.h - 38 - (horizontal?.title ? 16 : 0)) };
+    if (horizontal?.title) label(ctx, horizontal.title, plot.x + plot.w / 2, plot.y + plot.h + 32, plot.w, "center", INK);
+    const verticalTitle = (text: string, x: number) => {
+      ctx.save();
+      ctx.translate(x, plot.y + plot.h / 2);
+      ctx.rotate(-Math.PI / 2);
+      label(ctx, text, 0, 0, plot.h, "center", INK);
+      ctx.restore();
+    };
+    if (vertical?.title) verticalTitle(vertical.title, content.x + 10);
+    if (dual && chart.format?.secondaryAxis?.title) verticalTitle(chart.format.secondaryAxis.title, content.x + content.w - 10);
     paintCartesian(ctx, chart, data, plot);
   }
   ctx.restore();
@@ -109,13 +125,20 @@ function paintLegend(
 }
 
 function paintPie(ctx: CanvasRenderingContext2D, data: ChartData, kind: "pie" | "doughnut", p: Plot): void {
-  const values = data.series[0].values;
+  const outer = Math.max(4, Math.min(p.w, p.h) / 2 - 5);
+  const inner = kind === "doughnut" ? outer * 0.52 : 0;
+  const thickness = (outer - inner) / data.series.length;
+  data.series.forEach(({ values }, index) => {
+    const hole = inner + thickness * index;
+    paintRing(ctx, values, p, hole, hole + thickness);
+  });
+}
+
+function paintRing(ctx: CanvasRenderingContext2D, values: Array<number | null>, p: Plot, hole: number, radius: number): void {
   const maximum = values.reduce<number>((max, value) => Math.max(max, value ?? 0), 0);
   const total = values.reduce<number>((sum, value) => sum + (value ?? 0) / maximum, 0);
   const cx = p.x + p.w / 2;
   const cy = p.y + p.h / 2;
-  const radius = Math.max(4, Math.min(p.w, p.h) / 2 - 5);
-  const hole = kind === "doughnut" ? radius * 0.52 : 0;
   let start = -Math.PI / 2;
   values.forEach((value, index) => {
     if (!value) return;
@@ -131,7 +154,7 @@ function paintPie(ctx: CanvasRenderingContext2D, data: ChartData, kind: "pie" | 
     ctx.strokeStyle = FOREGROUND;
     ctx.lineWidth = 1.5;
     ctx.stroke();
-    if (fraction >= 0.08 && radius >= 40) {
+    if (fraction >= 0.08 && radius >= 40 && radius - hole >= 16) {
       const middle = (start + end) / 2;
       const distance = (hole + radius) * 0.52;
       label(ctx, `${Math.round(fraction * 100)}%`, cx + Math.cos(middle) * distance,
@@ -144,14 +167,32 @@ function paintPie(ctx: CanvasRenderingContext2D, data: ChartData, kind: "pie" | 
 function paintCartesian(ctx: CanvasRenderingContext2D, chart: ChartAppearance, data: ChartData, p: Plot): void {
   const { kind, format, grouping } = chart;
   const horizontal = kind === "bar";
-  const scatter = kind === "scatter";
+  const bubble = kind === "bubble";
+  const scatter = kind === "scatter" || bubble;
   const percentTrend = kind === "line" && format?.valueAxis?.numberFormat?.includes("%");
-  const stacks = grouping ? stackedBars(data, grouping === "percentStacked") : undefined;
-  const valueFormat = format?.valueAxis ?? (grouping === "percentStacked" ? { numberFormat: "0%" } : undefined);
-  const yScale = axis(stacks?.limits ?? data.series.flatMap((entry) => entry.values), !scatter && !percentTrend, valueFormat);
+  const columns = kind === "combo" ? comboColumns(chart, data.series.length) : data.series.length;
+  const dual = kind === "combo" && chart.secondary;
+  const primary = dual ? data.series.slice(0, columns) : data.series;
+  const limits = (entries: ChartData["series"], offset = 0) => entries.flatMap((entry, i) => {
+    const percent = format?.series?.[offset + i]?.errorPercent;
+    if (!percent || horizontal) return entry.values;
+    return entry.values.flatMap((value) => {
+      if (value === null) return [];
+      const delta = Math.abs(value) * (percent / 100);
+      return Number.isFinite(delta) ? [value - delta, value + delta] : [value];
+    });
+  });
+  const rightScale = dual ? axis(limits(data.series.slice(columns), columns), true, format?.secondaryAxis) : undefined;
+  const stacks = grouping ? stackedSeries(data, grouping === "percentStacked") : undefined;
+  const valueFormat = grouping === "percentStacked" ? { numberFormat: "0%", ...format?.valueAxis } : format?.valueAxis;
+  const maxSize = bubble ? data.series.reduce((max, entry) =>
+    entry.sizes?.reduce<number>((peak, size) => Math.max(peak, size ?? 0), max) ?? max, 0) : 0;
+  const radius = Math.min(p.w, p.h) * 0.095;
+  const padding = bubble ? radius * 1.1 : 0;
+  const yScale = axis(stacks?.limits ?? limits(primary), !scatter && !percentTrend, valueFormat, padding / p.h);
   const xValues = scatter ? data.series.flatMap((entry) => entry.categoryNumbers ?? data.categoryNumbers) : [];
   const numericX = xValues.some((value) => value !== null);
-  const xScale = numericX ? axis(xValues, false, format?.xAxis) : undefined;
+  const xScale = numericX ? axis(xValues, false, format?.xAxis, padding / p.w) : undefined;
   const valueX = (value: number) => p.x + yScale.locate(value) * p.w;
   const valueY = (value: number) => p.y + (1 - yScale.locate(value)) * p.h;
   const count = data.labels.length;
@@ -176,6 +217,7 @@ function paintCartesian(ctx: CanvasRenderingContext2D, chart: ChartAppearance, d
       const y = p.y + p.h * (1 - ratio);
       line(ctx, p.x, y, p.x + p.w, y);
       label(ctx, formatTick(value, valueFormat), p.x - 6, y, 46, "right", MUTED);
+      if (rightScale) label(ctx, formatTick(axisTick(rightScale, ratio), format?.secondaryAxis), p.x + p.w + 6, y, 46, "left", MUTED);
     }
     if (xScale) {
       const x = p.x + p.w * ratio;
@@ -202,8 +244,11 @@ function paintCartesian(ctx: CanvasRenderingContext2D, chart: ChartAppearance, d
   ctx.clip();
   data.series.forEach((series, index) => {
     const color = colorAt(index, format);
-    if (kind === "column" || kind === "bar") {
-      const bar = band * 0.76 / (stacks ? 1 : data.series.length);
+    const style = format?.series?.[index];
+    const analysis = !stacks && !horizontal && (style?.linearTrend || style?.errorPercent);
+    if (kind === "column" || kind === "bar" || (kind === "combo" && index < columns)) {
+      const centers: ChartPoint[] = [];
+      const bar = band * 0.76 / (stacks ? 1 : columns);
       series.values.forEach((value, point) => {
         if (value === null) return;
         const loc = category(point) - band * 0.38 + (stacks ? 0 : bar * index);
@@ -211,49 +256,97 @@ function paintCartesian(ctx: CanvasRenderingContext2D, chart: ChartAppearance, d
         const position = horizontal ? valueX : valueY;
         const start = stack ? position(stack.start) : base;
         const end = position(stack ? stack.end : value);
+        if (analysis) centers.push({ x: loc + bar / 2, y: end, value });
         ctx.fillStyle = color;
         if (horizontal) ctx.fillRect(Math.min(start, end), loc, Math.abs(start - end), Math.max(0.5, bar - 1));
         else ctx.fillRect(loc, Math.min(start, end), Math.max(0.5, bar - 1), Math.abs(start - end));
+        if (format?.showValues) {
+          const mid = (start + end) / 2;
+          label(ctx, formatTick(value, format.valueAxis), horizontal ? mid : loc + bar / 2,
+            horizontal ? loc + bar / 2 : mid, horizontal ? Math.abs(end - start) : bar, "center", FOREGROUND);
+        }
+      });
+      if (analysis) paintAnalysis(ctx, centers, style!, color, yScale, p);
+      return;
+    }
+    const scale = rightScale && index >= columns ? rightScale : yScale;
+    if (bubble) {
+      if (maxSize <= 0) return;
+      series.values.forEach((value, point) => {
+        const x = centerX(point, series.categoryNumbers ?? data.categoryNumbers);
+        const size = series.sizes?.[point];
+        if (value === null || x === undefined || !size || size <= 0) return;
+        const y = valueY(value);
+        const r = radius * Math.sqrt(size / maxSize);
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, 2 * Math.PI);
+        ctx.fillStyle = color;
+        ctx.globalAlpha = 0.65;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        if (format?.showValues) label(ctx, formatTick(value, valueFormat), x, y, r * 2, "center", INK);
       });
       return;
     }
-    const segments: Array<Array<{ x: number; y: number }>> = [[]];
+    const segments: Array<Array<{ x: number; y: number; bottom: number; value: number }>> = [[]];
     series.values.forEach((value, point) => {
       const x = centerX(point, series.categoryNumbers ?? data.categoryNumbers);
       if (x === undefined || value === null) {
         if (segments[segments.length - 1].length) segments.push([]);
       } else {
-        segments[segments.length - 1].push({ x, y: valueY(value) });
+        const stack = stacks?.series[index][point];
+        const y = p.y + (1 - scale.locate(stack?.end ?? value)) * p.h;
+        segments[segments.length - 1].push({ x, y, bottom: stack ? valueY(stack.start) : base, value });
       }
     });
+    if (analysis) paintAnalysis(ctx, segments.flat(), style!, color, scale, p);
     for (const segment of segments) {
       if (!segment.length) continue;
       ctx.fillStyle = color;
       if (kind === "area" && segment.length > 1) {
         ctx.beginPath();
-        ctx.moveTo(segment[0].x, base);
+        ctx.moveTo(segment[0].x, segment[0].bottom);
         segment.forEach(({ x, y }) => ctx.lineTo(x, y));
-        ctx.lineTo(segment[segment.length - 1].x, base);
+        for (let i = segment.length - 1; i >= 0; i--) ctx.lineTo(segment[i].x, segment[i].bottom);
         ctx.closePath();
-        ctx.globalAlpha = 0.22;
+        ctx.globalAlpha = stacks ? 0.72 : 0.22;
         ctx.fill();
         ctx.globalAlpha = 1;
       }
-      if (!scatter && segment.length > 1) {
+      if ((!scatter || format?.scatterStyle) && segment.length > 1) {
         ctx.beginPath();
         ctx.moveTo(segment[0].x, segment[0].y);
-        segment.slice(1).forEach(({ x, y }) => ctx.lineTo(x, y));
+        for (let i = 1; i < segment.length; i++) {
+          const previous = segment[i - 1];
+          const point = segment[i];
+          if (scatter && format?.scatterStyle?.startsWith("smooth")) {
+            const before = segment[i - 2] ?? previous;
+            const after = segment[i + 1] ?? point;
+            ctx.bezierCurveTo(previous.x + (point.x - before.x) / 6, previous.y + (point.y - before.y) / 6,
+              point.x - (after.x - previous.x) / 6, point.y - (after.y - previous.y) / 6, point.x, point.y);
+          } else ctx.lineTo(point.x, point.y);
+        }
         ctx.strokeStyle = color;
         ctx.lineWidth = 2;
         ctx.setLineDash(seriesDash(format?.series?.[index]?.dash));
         ctx.stroke();
         ctx.setLineDash([]);
       }
-      if (scatter || count < 35 || segment.length === 1) {
+      const markers = scatter ? !["line", "smooth"].includes(format?.scatterStyle ?? "") : count < 35;
+      if (markers || segment.length === 1) {
         for (const { x, y } of segment) {
           ctx.beginPath();
           ctx.arc(x, y, scatter ? 3 : 2.5, 0, Math.PI * 2);
           ctx.fill();
+        }
+      }
+      if (format?.showValues) {
+        for (const { x, y, value } of segment) {
+          label(ctx, formatTick(value, scale === rightScale ? format.secondaryAxis : valueFormat),
+            x, Math.max(p.y + 6, y - 10), 56, "center", INK);
         }
       }
     }
@@ -261,7 +354,39 @@ function paintCartesian(ctx: CanvasRenderingContext2D, chart: ChartAppearance, d
   ctx.restore();
 }
 
-function stackedBars(data: ChartData, percent: boolean) {
+type ChartPoint = { x: number; y: number; value: number };
+
+function paintAnalysis(ctx: CanvasRenderingContext2D, points: ChartPoint[], style: ChartSeriesFormat, color: string, scale: Axis, p: Plot): void {
+  if (style.errorPercent) {
+    for (const { x, y, value } of points) {
+      const half = Math.abs(value / scale.factor) * (style.errorPercent / 100) * p.h / (scale.high - scale.low);
+      if (!Number.isFinite(half)) continue;
+      line(ctx, x, y - half, x, y + half, MUTED);
+      for (const cap of [y - half, y + half]) line(ctx, x - 3, cap, x + 3, cap, MUTED);
+    }
+  }
+  if (!style.linearTrend || points.length < 2) return;
+  // Both axes are linear so least squares also works in plot coordinates.
+  let left = Infinity, right = -Infinity, meanX = 0, meanY = 0;
+  for (const { x, y } of points) {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    meanX += x / points.length;
+    meanY += y / points.length;
+  }
+  let covariance = 0, variance = 0;
+  for (const { x, y } of points) {
+    covariance += (x - meanX) * (y - meanY);
+    variance += (x - meanX) ** 2;
+  }
+  if (!variance) return;
+  const predict = (x: number) => meanY + (x - meanX) * covariance / variance;
+  ctx.setLineDash([5, 3]);
+  line(ctx, left, predict(left), right, predict(right), color);
+  ctx.setLineDash([]);
+}
+
+function stackedSeries(data: ChartData, percent: boolean) {
   const positive = new Array<number>(data.labels.length).fill(0);
   const negative = new Array<number>(data.labels.length).fill(0);
   const maxima = percent ? data.labels.map((_, point) =>
@@ -324,6 +449,12 @@ function paintRadar(ctx: CanvasRenderingContext2D, data: ChartData, p: Plot, for
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.fillStyle = ctx.strokeStyle;
+    if (format?.radarStyle === "filled") {
+      ctx.globalAlpha = 0.35;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    if (format?.radarStyle) return;
     for (const [point, level] of levels.entries()) {
       if (level === null) continue;
       ctx.beginPath();
@@ -345,7 +476,7 @@ function formatTick(value: number, axisFormat?: ChartAxisFormat): string {
   return axisFormat?.numberFormat ? formatCellValue(value, axisFormat.numberFormat) : tickFormats[getLocale()].format(value);
 }
 
-function axis(values: Array<number | null>, includeZero: boolean, axisFormat?: ChartAxisFormat): Axis {
+function axis(values: Array<number | null>, includeZero: boolean, axisFormat?: ChartAxisFormat, padding = 0): Axis {
   let minimum = includeZero ? 0 : Infinity;
   let maximum = includeZero ? 0 : -Infinity;
   for (const value of values) {
@@ -366,6 +497,11 @@ function axis(values: Array<number | null>, includeZero: boolean, axisFormat?: C
   if (low === high) {
     low -= 0.1;
     high += 0.1;
+  }
+  if (padding > 0) {
+    const margin = (high - low) * padding / (1 - 2 * padding);
+    if (axisFormat?.min === undefined) low -= margin;
+    if (axisFormat?.max === undefined) high += margin;
   }
   return { low, high, factor, locate: (value) => (value / factor - low) / (high - low) };
 }

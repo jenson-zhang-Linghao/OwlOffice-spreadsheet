@@ -11,12 +11,14 @@ const chartIcons: Record<ChartKind, string> = {
   pie: ribbonOutline('<path d="M12 4v8h8a8 8 0 1 1-8-8zm3-1v6h6a7 7 0 0 0-6-6z"/>'),
   doughnut: ribbonOutline('<path d="M20 12a8 8 0 1 1-8-8v4a4 4 0 1 0 4 4zm-5-9v5a4 4 0 0 1 1 1h5a8 8 0 0 0-6-6z"/>'),
   scatter: ribbonOutline('<path d="M4 4v16h17"/><circle cx="8" cy="15" r="1"/><circle cx="12" cy="11" r="1"/><circle cx="16" cy="13" r="1"/><circle cx="19" cy="6" r="1"/>'),
+  bubble: ribbonOutline('<path d="M3 3v18h18"/><circle cx="9" cy="14" r="3"/><circle cx="16" cy="8" r="5"/><circle cx="19" cy="17" r="1.5"/>'),
+  combo: ribbonOutline('<path d="M3 4v16h18M6 17v-5h3v5m3 0V9h3v8m3 0v-7h3v7M5 9l7-5 5 2 4-3"/>'),
   radar: ribbonOutline('<path d="m12 3 9 7-3 10H6L3 10zM12 3v10l9-3m-9 3 6 7m-6-7-6 7m6-7-9-3"/>'),
 };
 
 export function insertRibbonMarkup(): string {
-  const primaryCharts = CHART_TYPES.slice(0, 4).map(({ id, label }) => command(`insert-chart-${id}`, t(label), chartIcons[id])).join("");
-  const secondaryCharts = CHART_TYPES.slice(4).map(({ id, label }) => command(`insert-chart-${id}`, t(label), chartIcons[id])).join("");
+  const primaryCharts = CHART_TYPES.slice(0, 5).map(({ id, label }) => command(`insert-chart-${id}`, t(label), chartIcons[id])).join("");
+  const secondaryCharts = CHART_TYPES.slice(5).map(({ id, label }) => command(`insert-chart-${id}`, t(label), chartIcons[id])).join("");
   return overflowRibbonMarkup("insert", `
     ${group(t("表格"), command("table-green", t("表格"), RibbonIcons.tableFormat, true))}
     ${group(t("插图"), command("insert-image", t("图片"), RibbonIcons.image, true))}

@@ -29,7 +29,7 @@ import { Cols } from "./Cols";
 import { createPageLayout } from "./PageLayout";
 import { Merges } from "./Merges";
 import { Rows } from "./Rows";
-import type { SheetChart } from "./SheetChart";
+import type { PreservedChart, SheetChart } from "./SheetChart";
 import { SheetImages } from "./SheetImages";
 import { DEFAULT_SHEET_ZOOM } from "../shared/sheetZoom";
 import type { SheetViewMode } from "./SheetView";
@@ -49,6 +49,7 @@ export class Sheet {
   conditionalRules: ConditionalRule[] = [];
   styledTables: StyledTable[] = [];
   charts: SheetChart[] = [];
+  preservedCharts: PreservedChart[] = [];
   dataValidations: DataValidation[] = [];
   readonly spills = new FormulaSpills();
   pageLayout = createPageLayout();

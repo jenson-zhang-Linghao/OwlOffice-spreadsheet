@@ -279,6 +279,7 @@ export function createSpreadsheet(container: HTMLElement, options: SpreadsheetOp
       const warnings = workspace.workbook.importWarnings.map((warning) => t(warning));
       if (warnings.length) {
         if (options.onImportWarnings) options.onImportWarnings(warnings);
+        else if (/\.xlsx$/i.test(file.name)) window.alert(warnings.join("\n"));
         else window.alert(t("已打开旧版 Excel 工作簿。以下内容在查看或保存为 .xlsx 时可能有变化：\n\n{0}", warnings.join("\n")));
       }
     } finally {

@@ -1,4 +1,5 @@
 import type { RowData } from "../model/Rows";
+import type { PreservedChart } from "../model/SheetChart";
 import type { SheetJson } from "../model/SheetJson";
 import { Workbook } from "../model/Workbook";
 import type { FileSharing, WorkbookProtection } from "../model/WorkbookProtection";
@@ -20,6 +21,7 @@ export interface WorkbookTransfer {
   enforceEditLock: boolean;
   sheets: {
     data: SheetJson;
+    preservedCharts: PreservedChart[];
     hiddenRows: Uint32Array<ArrayBuffer>;
     viewRows: Uint32Array<ArrayBuffer>;
     spills: SpillEntry[];
@@ -58,6 +60,7 @@ export function packWorkbook(book: Workbook): WorkbookTransfer {
       if (rows.length) flush();
       return {
         data: writer.writeSheet(sheet, false),
+        preservedCharts: sheet.preservedCharts,
         hiddenRows: Uint32Array.from(sheet.autoFilter.hiddenRows),
         viewRows: Uint32Array.from(sheet.autoFilter.viewRows),
         spills: sheet.spills.entries(),
@@ -73,9 +76,10 @@ export async function unpackWorkbook(packed: WorkbookTransfer, signal: AbortSign
   const reader = new WorkbookReader();
   const decoder = new TextDecoder();
   let deadline = performance.now() + 8;
-  for (const { data, chunks, hiddenRows, viewRows, spills } of sheets) {
+  for (const { data, chunks, hiddenRows, viewRows, spills, preservedCharts } of sheets) {
     signal.throwIfAborted();
     const sheet = reader.readSheet(data, false);
+    sheet.preservedCharts = preservedCharts;
     for (const chunk of chunks) {
       const rows = JSON.parse(decoder.decode(chunk)) as RowEntry[];
       for (const [index, row] of rows) Object.assign(sheet.rows.getOrNew(index), row);

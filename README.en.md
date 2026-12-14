@@ -45,7 +45,7 @@ const savedFile = await editor.exportFile();
 
 Create the editor in a browser after its container mounts and give the container a height. In React or Vue, call `editor.destroy()` during unmount. Version 0.1 supports one mounted editor per page.
 
-- `open(file)` accepts XLSX, unencrypted Excel 97–2003 XLS, and CSV. Import errors reject the promise. Use `onImportWarnings` to receive legacy Excel compatibility warnings.
+- `open(file)` accepts XLSX, unencrypted Excel 97–2003 XLS, and CSV. Import errors reject the promise. Use `onImportWarnings` to receive XLS and XLSX compatibility warnings.
 - `exportFile()` returns a browser `File`. For CSV it keeps the filename and writes the active sheet's values. Excel workbooks save as XLSX.
 - Call `setReadOnly(true)` or `setLocale("zh-CN")` to update the editor. Provide `onSave(file)` to handle the toolbar Save action in the host application.
 - Set `showBrowseMode: true` to offer the viewing mode button in an embedded editor.
@@ -63,7 +63,7 @@ In the online editor, select **View** at the top right to hide the toolbar, form
 | Editing | Undo and redo, paste special, format painter, fill handle, merge and unmerge cells, resize or hide selected rows and columns, sort and filter, and find or replace across sheets. |
 | Formatting | Set fonts, alignment, wrapping, number formats, and conditional formatting. Apply table styles and cell styles, choose border colors and line styles, and draw or erase borders. |
 | Excel formulas | Use functions including `SUM`, `IF`, `XLOOKUP`, `SUMIFS`, and `TEXTJOIN`. Work with spilled arrays, autocomplete, argument hints, cross-sheet references, and manual recalculation. |
-| Charts and pictures | Create column, bar, line, area, pie, doughnut, scatter, and radar charts. Column and bar charts support stacked and 100% stacked layouts. Charts update when their source data changes and save with the workbook. Insert and position floating pictures. |
+| Charts and pictures | Create column, bar, line, area, pie, multi-ring doughnut, scatter, bubble, radar, and column/line combo charts. Column, bar, line, and area charts support stacked and 100% stacked layouts. Charts update when their source data changes and save with the workbook. Insert and position floating pictures. |
 | Review and protection | Review workbook statistics, add notes and threaded comments, switch to read-only mode, and preserve sheet protection and visibility settings. |
 | View and print | Zoom the grid, freeze panes, see selection statistics, and show or hide gridlines and headings. Set margins, orientation, print areas, page breaks, and repeated titles before previewing pages. |
 
@@ -111,7 +111,10 @@ npm run build
 - XLSX supports common styles, existing validation dropdowns, named ranges, hyperlinks, sheet protection, and hidden sheets.
 - Legacy XLS files may show compatibility notices for charts, older notes, or macros. Some formulas display the result saved in the original file.
 - System clipboard operations use plain text. Copy and paste within the editor can preserve styles.
-- Combination charts, pivot tables, collaborative editing, and editing named ranges or data validation rules are pending.
+- For a combo chart, select two or more numeric series. Choose how many to display as columns and optionally use a secondary axis for the remaining line series. For a bubble chart, arrange the columns as X, Y, and positive size. Append Y and size pairs to share the same X values.
+- XLSX import supports common axis titles, value labels, linear trendlines, and two-sided percentage error bars. Some styles and complex combinations may change.
+- Unsupported embedded charts such as stock, surface, and 3D charts trigger an XLSX import warning. Their chart XML is retained on save. They cannot be previewed or edited online, and their references do not follow sheet renames or structural edits. External resources and standalone chart sheets are outside this coverage.
+- Pivot tables, collaborative editing, and editing named ranges or data validation rules are pending.
 
 ## License
 

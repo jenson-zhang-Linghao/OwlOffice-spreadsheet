@@ -14,14 +14,24 @@ export const CHART_TYPES = [
   { id: "doughnut", label: "圆环图" },
   { id: "scatter", label: "散点图" },
   { id: "radar", label: "雷达图" },
+  { id: "bubble", label: "气泡图" },
+  { id: "combo", label: "柱形折线组合图" },
 ] as const;
 
 export type ChartKind = typeof CHART_TYPES[number]["id"];
 export type ChartDirection = "columns" | "rows";
 export type ChartGrouping = "stacked" | "percentStacked";
 
+export function supportsStacking(kind: ChartKind): boolean {
+  return kind === "bar" || kind === "column" || kind === "line" || kind === "area";
+}
+
+export function comboColumns(chart: Pick<SheetChart, "columnCount">, count: number): number {
+  return Math.max(1, Math.min(chart.columnCount ?? count - 1, count - 1));
+}
+
 export function readChartGrouping(kind: ChartKind, value: unknown): ChartGrouping | undefined {
-  if ((kind === "bar" || kind === "column") && (value === "stacked" || value === "percentStacked")) return value;
+  if (supportsStacking(kind) && (value === "stacked" || value === "percentStacked")) return value;
   return undefined;
 }
 
@@ -45,11 +55,14 @@ export interface ChartSeriesBinding {
   values?: ChartReference;
   categories?: ChartReference;
   name?: string;
+  sizes?: ChartReference;
+  sizeCache?: Array<number | null>;
   valueCache?: Array<number | null>;
   categoryCache?: Array<string | number | null>;
 }
 
 export interface ChartAxisFormat {
+  title?: string;
   numberFormat?: string;
   min?: number;
   max?: number;
@@ -58,19 +71,35 @@ export interface ChartAxisFormat {
 export interface ChartSeriesFormat {
   color?: string;
   dash?: string;
+  linearTrend?: boolean;
+  errorPercent?: number;
 }
 
 export interface ChartFormat {
   legendPosition?: "t" | "b" | "l" | "r" | "tr";
   valueAxis?: ChartAxisFormat;
   xAxis?: ChartAxisFormat;
+  secondaryAxis?: ChartAxisFormat;
+  scatterStyle?: "line" | "lineMarker" | "smooth" | "smoothMarker";
+  radarStyle?: "filled" | "standard";
+  showValues?: boolean;
   series?: ChartSeriesFormat[];
+}
+
+// Stored separately from editable charts so a deleted chart cannot reappear on save.
+export interface PreservedChart {
+  bounds: ImageRect;
+  xml: string;
+  extended: boolean;
+  resources: Array<{ id: string; type: string; contentType: string; data: Uint8Array }>;
 }
 
 export interface SheetChart extends ChartSource {
   id: number;
   kind: ChartKind;
   grouping?: ChartGrouping;
+  columnCount?: number;
+  secondary?: boolean;
   title: string;
   legend: boolean;
   bounds: ImageRect;
@@ -82,6 +111,8 @@ export interface ChartSeries {
   unnamedIndex?: number;
   titleRef?: string;
   valueRef?: string;
+  sizeRef?: string;
+  sizes?: Array<number | null>;
   binding?: ChartSeriesBinding;
   categoryLabels?: string[];
   categoryNumbers?: Array<number | null>;
@@ -118,7 +149,7 @@ export function guessChartSource(sheet: Sheet, range: CellRange, kind?: ChartKin
   const point = (lane: number, index: number) => sourceCell(range, direction, lane, index);
   const firstLaneHasLabel = points > 1 && Array.from({ length: points - 1 }, (_, offset) => point(0, offset + 1))
     .some(({ ri, ci }) => !!display(sheet, ri, ci) && numericValue(sheet, ri, ci) === null);
-  const categories = lanes > 1 && (kind === "scatter" || firstLaneHasLabel);
+  const categories = lanes > 1 && (kind === "scatter" || kind === "bubble" || firstLaneHasLabel);
   const primaryLane = Number(categories);
   const first = point(primaryLane, 0);
   const headers = points > 1 && !!display(sheet, first.ri, first.ci)
@@ -131,7 +162,7 @@ export function recommendChart(data: ChartData): ChartKind {
   return data.labels.some((label) => label.length > 12) ? "bar" : "column";
 }
 
-export function resolveChartData(sheet: Sheet, source: ChartSource, findSheet?: ChartSheetLookup): ChartData {
+export function resolveChartData(sheet: Sheet, source: ChartSource & { kind?: ChartKind }, findSheet?: ChartSheetLookup): ChartData {
   if (source.bindings) return resolveSeriesBindings(sheet, source.bindings, findSheet);
   const result: ChartData = { labels: [], categoryNumbers: [], series: [] };
   const range = parseChartRange(source.ref);
@@ -156,21 +187,28 @@ export function resolveChartData(sheet: Sheet, source: ChartSource, findSheet?: 
     result.labels.push(label || String(index - firstIndex + 1));
     result.categoryNumbers.push(source.categories ? numericValue(sheet, ri, ci) : null);
   }
-  for (let lane = Number(source.categories); lane < lanes; lane += 1) {
+  const bubble = source.kind === "bubble";
+  const step = bubble ? 2 : 1;
+  for (let lane = Number(source.categories); lane + step <= lanes; lane += step) {
     const values = [];
     for (let index = firstIndex; index < points; index += 1) {
       const { ri, ci } = point(lane, index);
       values.push(numericValue(sheet, ri, ci));
     }
-    if (values.every((value) => value === null)) continue;
+    if (!bubble && source.kind !== "combo" && values.every((value) => value === null)) continue;
+    const sizes = bubble ? values.map((_, offset) => {
+      const { ri, ci } = point(lane + 1, firstIndex + offset);
+      return numericValue(sheet, ri, ci);
+    }) : undefined;
     const heading = point(lane, 0);
     const name = source.headers ? display(sheet, heading.ri, heading.ci) : "";
-    const seriesIndex = lane - Number(source.categories) + 1;
+    const seriesIndex = (lane - Number(source.categories)) / step + 1;
     result.series.push({
       name: name || `系列 ${seriesIndex}`,
       unnamedIndex: name ? undefined : seriesIndex,
       titleRef: source.headers ? address(lane, 0) : undefined,
       valueRef: rangeRef(lane),
+      ...(sizes && { sizes, sizeRef: rangeRef(lane + 1) }),
       values,
     });
   }
@@ -197,6 +235,7 @@ function resolveSeriesBindings(sheet: Sheet, bindings: ChartSeriesBinding[], fin
       binding,
       name: name || `系列 ${index + 1}`,
       unnamedIndex: name ? undefined : index + 1,
+      ...(binding.sizes || binding.sizeCache ? { sizes: binding.sizes ? cells(binding.sizes, numericValue) : binding.sizeCache } : {}),
       values, categoryNumbers: numbers,
       categoryLabels: Array.from({ length: Math.max(values.length, names.length) }, (_, point) => {
         const name = names[point];
@@ -211,9 +250,11 @@ function resolveSeriesBindings(sheet: Sheet, bindings: ChartSeriesBinding[], fin
 
 export function chartDataForKind(kind: ChartKind, data: ChartData): ChartData {
   if (kind !== "pie" && kind !== "doughnut") return data;
-  const series = data.series.find((entry) => entry.values.some((value) => value !== null && value > 0));
-  if (!series) return { ...data, series: [] };
-  return { ...data, series: [{ ...series, values: series.values.map((value) => value !== null && value > 0 ? value : null) }] };
+  const series = data.series.filter((entry) => entry.values.some((value) => value !== null && value > 0));
+  const rings = kind === "pie" ? series.slice(0, 1) : series;
+  return { ...data, series: rings.map((entry) => ({
+    ...entry, values: entry.values.map((value) => value !== null && value > 0 ? value : null),
+  })) };
 }
 
 export function readSheetCharts(value: unknown): SheetChart[] {
@@ -234,6 +275,8 @@ export function readSheetCharts(value: unknown): SheetChart[] {
       id: chart.id,
       kind: chart.kind,
       ...(grouping && { grouping }),
+      ...(chart.kind === "combo" && Number.isSafeInteger(chart.columnCount) && chart.columnCount > 0 && { columnCount: chart.columnCount }),
+      ...(chart.kind === "combo" && chart.secondary === true && { secondary: true }),
       ref: ref?.toString() ?? "",
       direction: chart.direction === "rows" ? "rows" : "columns",
       title: typeof chart.title === "string" ? chart.title : "",
@@ -263,8 +306,12 @@ function readBindings(value: unknown): ChartSeriesBinding[] | undefined {
     const title = reference(entry.title);
     const values = reference(entry.values);
     const categories = reference(entry.categories);
+    const sizes = reference(entry.sizes);
     return {
       ...(title && { title }), ...(values && { values }), ...(categories && { categories }),
+      ...(sizes && { sizes }),
+      ...(Array.isArray(entry.sizeCache) && { sizeCache: entry.sizeCache.map((point: unknown) =>
+        typeof point === "number" && Number.isFinite(point) ? point : null) }),
       ...(typeof entry.name === "string" && { name: entry.name }),
       ...(Array.isArray(entry.valueCache) && { valueCache: entry.valueCache.map((point: unknown) =>
         typeof point === "number" && Number.isFinite(point) ? point : null) }),
@@ -282,21 +329,29 @@ export function readChartFormat(value: unknown): ChartFormat | undefined {
     const numberFormat = typeof input.numberFormat === "string" && input.numberFormat !== "General" ? input.numberFormat : undefined;
     const min = Number.isFinite(input.min) ? input.min : undefined;
     const max = Number.isFinite(input.max) ? input.max : undefined;
-    if (numberFormat === undefined && min === undefined && max === undefined) return undefined;
-    return { ...(numberFormat && { numberFormat }), ...(min !== undefined && { min }), ...(max !== undefined && { max }) };
+    const title = typeof input.title === "string" ? input.title.trim() : "";
+    if (!title && numberFormat === undefined && min === undefined && max === undefined) return undefined;
+    return { ...(title && { title }), ...(numberFormat && { numberFormat }), ...(min !== undefined && { min }), ...(max !== undefined && { max }) };
   };
   const legendPosition = format.legendPosition && ["b", "l", "r", "tr"].includes(format.legendPosition) ? format.legendPosition : undefined;
   const valueAxis = axis(format.valueAxis);
   const xAxis = axis(format.xAxis);
+  const secondaryAxis = axis(format.secondaryAxis);
+  const scatterStyle = ["line", "lineMarker", "smooth", "smoothMarker"].includes(format.scatterStyle ?? "") ? format.scatterStyle : undefined;
+  const radarStyle = format.radarStyle === "filled" || format.radarStyle === "standard" ? format.radarStyle : undefined;
   const series = Array.isArray(format.series) ? format.series.map((entry) => ({
+    ...(entry?.linearTrend === true && { linearTrend: true }),
+    ...(entry && Number.isFinite(entry.errorPercent) && entry.errorPercent! > 0 && { errorPercent: entry.errorPercent }),
     ...(entry && /^#[0-9a-f]{6}$/i.test(entry.color ?? "") && { color: entry.color }),
     ...(entry && /^(?:sysDash|sysDot|sysDashDot|sysDashDotDot|dot|dash|lgDash|dashDot|lgDashDot|lgDashDotDot)$/.test(entry.dash ?? "") && { dash: entry.dash }),
   })) : [];
-  if (!legendPosition && !valueAxis && !xAxis && !series.some((entry) => entry.color || entry.dash)) return undefined;
-  return {
+  const result: ChartFormat = {
+    ...(secondaryAxis && { secondaryAxis }), ...(scatterStyle && { scatterStyle }), ...(radarStyle && { radarStyle }),
+    ...(format.showValues === true && { showValues: true }),
     ...(legendPosition && { legendPosition }), ...(valueAxis && { valueAxis }), ...(xAxis && { xAxis }),
-    ...(series.some((entry) => entry.color || entry.dash) && { series }),
+    ...(series.some((entry) => Object.keys(entry).length) && { series }),
   };
+  return Object.keys(result).length ? result : undefined;
 }
 
 export function mapChartReferences(
@@ -314,7 +369,8 @@ export function mapChartReferences(
     const title = map(binding.title);
     const values = map(binding.values);
     const categories = map(binding.categories);
-    return { ...binding, ...(title && { title }), ...(values && { values }), ...(categories && { categories }) };
+    const sizes = map(binding.sizes);
+    return { ...binding, ...(sizes && { sizes }), ...(title && { title }), ...(values && { values }), ...(categories && { categories }) };
   });
   return changed ? { ...chart, bindings } : chart;
 }
