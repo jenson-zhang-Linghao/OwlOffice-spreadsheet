@@ -6,6 +6,34 @@
   font-family: "Segoe UI", "PingFang SC", sans-serif;
 }
 
+.ho-sheet-app.is-browsing > :is(.ho-sheet-ribbon, .ho-sheet-statusbar),
+.ho-sheet-app.is-browsing :is(.ho-sheet-comments-pane, .ho-sheet-tab-add) {
+  display: none;
+}
+
+.ho-sheet-browse-exit {
+  position: absolute;
+  z-index: 7;
+  inset-block-start: 8px;
+  inset-inline-end: 24px;
+  padding: 6px 11px;
+  border: 1px solid #a7c8b7;
+  border-radius: 5px;
+  background: #fff;
+  color: #174c3d;
+  font: 12px/1.4 system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.ho-sheet-browse-exit:hover {
+  background: #edf6ef;
+}
+
+.ho-sheet-browse-exit:focus-visible {
+  outline: 2px solid #217346;
+  outline-offset: 2px;
+}
+
 .ho-sheet-overlays { display: contents; }
 
 .ho-sheet-workspace {

@@ -14,6 +14,7 @@ if (!app) {
 app.replaceChildren();
 const editor = createSpreadsheet(app, {
   locale: initialLocale,
+  showBrowseMode: true,
   onLocaleChange(next) {
     const target = new URL(next === "en" ? "en/" : "./", siteRoot);
     target.search = location.search;

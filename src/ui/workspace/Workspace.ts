@@ -132,6 +132,7 @@ export class Workspace implements EditHost {
   private sheetViews = new WeakMap<Sheet, { selection: Selection; left: number; top: number }>();
   private previewZooms = new WeakMap<Sheet, number>();
   private readOnlyMode = false;
+  private browseMode = false;
   private openedReadOnly = false;
   readonly cellBadges = new CellBadges();
   readonly clipboard = new Clipboard();
@@ -484,7 +485,7 @@ export class Workspace implements EditHost {
     const active = document.activeElement;
     return (
       active instanceof HTMLElement
-      && !!active.closest(".ho-sheet-formulabar, .ho-sheet-fx-input, .ho-sheet-addr, .ho-sheet-ribbon, .ho-sheet-tabs, .ho-sheet-statusbar, .ho-sheet-contextmenu, .ho-sheet-sort-filter, .ho-sheet-note-editor, .ho-sheet-comments-pane, .ho-sheet-find, .ho-sheet-print, dialog, .ho-sheet-chart-card, .ant-modal")
+      && !!active.closest(".ho-sheet-formulabar, .ho-sheet-fx-input, .ho-sheet-addr, .ho-sheet-ribbon, .ho-sheet-browse-exit, .ho-sheet-tabs, .ho-sheet-statusbar, .ho-sheet-contextmenu, .ho-sheet-sort-filter, .ho-sheet-note-editor, .ho-sheet-comments-pane, .ho-sheet-find, .ho-sheet-print, dialog, .ho-sheet-chart-card, .ant-modal")
     );
   }
 
@@ -599,31 +600,47 @@ export class Workspace implements EditHost {
     return this.workbook.enforceEditLock && !this.templateMode;
   }
 
+  isBrowsing(): boolean {
+    return this.browseMode;
+  }
+
   isReadOnly(): boolean {
-    return this.readOnlyMode || this.openedReadOnly || this.workbook.writeReserved;
+    return this.browseMode || this.readOnlyMode || this.openedReadOnly || this.workbook.writeReserved;
+  }
+
+  setBrowseMode(on: boolean): void {
+    if (on === this.browseMode) return;
+    if (on && !this.isReadOnly()) this.finishEditingForReadOnly();
+    this.browseMode = on;
+    this.refreshReadOnlyMode();
   }
 
   setReadOnly(on: boolean): void {
-    if (on === this.isReadOnly() || this.workbook.writeReserved) return;
-    this.printUi.close();
-    if (on) {
-      this.commitFormulaBar();
-      this.commitEdit("none");
-      this.pointer.cancelGesture();
-      this.clearBorderTool(false);
-      this.cancelResize();
-      this.cancelPaintFormat(false);
-      this.chartLayer.cancelDrag();
-      this.chartEditor.close();
-      this.menu.hide();
-      this.filterMenu.hide();
-      this.cellSelect.hide();
-      this.noteEditor.hide();
-    } else {
-      this.previewZooms = new WeakMap();
-    }
+    if (on === (this.readOnlyMode || this.openedReadOnly) || this.workbook.writeReserved) return;
+    if (on && !this.isReadOnly()) this.finishEditingForReadOnly();
     this.readOnlyMode = on;
     this.openedReadOnly = false;
+    this.refreshReadOnlyMode();
+  }
+
+  private finishEditingForReadOnly(): void {
+    this.commitFormulaBar();
+    this.commitEdit("none");
+    this.pointer.cancelGesture();
+    this.clearBorderTool(false);
+    this.cancelResize();
+    this.cancelPaintFormat(false);
+    this.chartLayer.cancelDrag();
+    this.chartEditor.close();
+    this.menu.hide();
+    this.filterMenu.hide();
+    this.cellSelect.hide();
+    this.noteEditor.hide();
+  }
+
+  private refreshReadOnlyMode(): void {
+    this.printUi.close();
+    if (!this.isReadOnly()) this.previewZooms = new WeakMap();
     this.syncReadOnly();
     this.syncSizer();
     this.render();

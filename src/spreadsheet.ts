@@ -1,4 +1,4 @@
-import { getLocale, refreshLocalizedUI, setLocale, t } from "./i18n/locale";
+import { getLocale, mountLocalized, refreshLocalizedUI, setLocale, t } from "./i18n/locale";
 import type { Locale as SpreadsheetLocale } from "./i18n/locale.js";
 import { FormulaBar } from "./ui/formulabar/FormulaBar";
 import { CommentsPane } from "./ui/review/CommentsPane";
@@ -22,6 +22,7 @@ export type SpreadsheetToolbarButtons = Partial<Record<
 export interface SpreadsheetOptions {
   locale?: SpreadsheetLocale;
   readOnly?: boolean;
+  showBrowseMode?: boolean;
   toolbarButtons?: SpreadsheetToolbarButtons;
   onChange?: () => void;
   onSave?: (file: File) => void | Promise<void>;
@@ -62,6 +63,7 @@ export function createSpreadsheet(container: HTMLElement, options: SpreadsheetOp
     <div class="ho-sheet-body">
       <div data-sheet-slot="workspace"></div>
       <aside data-sheet-slot="comments-pane" hidden></aside>
+      <button type="button" class="ho-sheet-browse-exit" aria-keyshortcuts="Escape" hidden></button>
     </div>
     <div data-sheet-slot="tabs"></div>
     <div data-sheet-slot="statusbar"></div>
@@ -74,11 +76,21 @@ export function createSpreadsheet(container: HTMLElement, options: SpreadsheetOp
   const commentsHost = app.querySelector<HTMLElement>('[data-sheet-slot=comments-pane]');
   const tabsHost = app.querySelector<HTMLElement>('[data-sheet-slot=tabs]');
   const statusHost = app.querySelector<HTMLElement>('[data-sheet-slot=statusbar]');
-  if (!ribbonHost || !barHost || !workbookInput || !workspaceHost || !commentsHost || !tabsHost || !statusHost) {
+  const exitBrowse = app.querySelector<HTMLButtonElement>(".ho-sheet-browse-exit");
+  if (!ribbonHost || !barHost || !workbookInput || !workspaceHost || !commentsHost || !tabsHost || !statusHost || !exitBrowse) {
     throw new Error("app chrome missing");
   }
+  mountLocalized(exitBrowse, () => {
+    exitBrowse.textContent = t("退出浏览");
+    exitBrowse.title = t("退出浏览 (Esc)");
+  });
 
   const workspace = new Workspace(workspaceHost, { overlayHost: overlays, editorHost: app });
+  const setBrowseMode = (on: boolean): void => {
+    workspace.setBrowseMode(on);
+    if (on) workspace.capture.focus({ preventScroll: true });
+    else ribbonHost.querySelector<HTMLButtonElement>("[data-act=browse-mode]")?.focus({ preventScroll: true });
+  };
   const commentsPane = new CommentsPane(commentsHost, workspace);
   workspace.onRequestComment = (compose) => commentsPane.open(compose);
   workspace.onRequestAppendRows = () => askAppendRows();
@@ -93,6 +105,7 @@ export function createSpreadsheet(container: HTMLElement, options: SpreadsheetOp
   const pageLayout = new PageLayoutCommands(workspace);
   const ribbon = new Ribbon(ribbonHost, {
     changeLanguage: () => changeLocale(getLocale() === "en" ? "zh-CN" : "en"),
+    enterBrowseMode: options.showBrowseMode ? () => setBrowseMode(true) : undefined,
     homeCommand: (command) => workspace.homeCommands.run(command),
     formulaCommand: (command) => {
       switch (command) {
@@ -197,15 +210,24 @@ export function createSpreadsheet(container: HTMLElement, options: SpreadsheetOp
   if (options.toolbarButtons) ribbon.setToolbarButtons(options.toolbarButtons);
 
   workspace.onUi(() => {
+    const browsing = workspace.isBrowsing();
+    app.classList.toggle("is-browsing", browsing);
+    exitBrowse.hidden = !browsing;
     ribbon.sync();
     commentsPane.sync();
-    barHost.hidden = !workspace.formulaBarVisible && workspace.formulaSession?.source !== "bar";
+    barHost.hidden = browsing ||
+      (!workspace.formulaBarVisible && workspace.formulaSession?.source !== "bar");
     formulaBar.sync();
     tabs.sync();
     statusBar.sync();
   });
 
-
+  exitBrowse.addEventListener("click", () => setBrowseMode(false), { signal: listeners.signal });
+  app.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !workspace.isBrowsing()) return;
+    event.preventDefault();
+    setBrowseMode(false);
+  }, { signal: listeners.signal });
 
   if (options.readOnly) workspace.setReadOnly(true);
   if (options.onChange) workspace.onChange(options.onChange);

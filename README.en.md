@@ -48,7 +48,12 @@ Create the editor in a browser after its container mounts and give the container
 - `open(file)` accepts XLSX, unencrypted Excel 97–2003 XLS, and CSV. Import errors reject the promise. Use `onImportWarnings` to receive legacy Excel compatibility warnings.
 - `exportFile()` returns a browser `File`. For CSV it keeps the filename and writes the active sheet's values. Excel workbooks save as XLSX.
 - Call `setReadOnly(true)` or `setLocale("zh-CN")` to update the editor. Provide `onSave(file)` to handle the toolbar Save action in the host application.
+- Set `showBrowseMode: true` to offer the viewing mode button in an embedded editor.
 - `toolbarButtons` accepts `new`, `open`, `save`, `print`, `undo`, `redo`, and `language`. Buttons are visible by default. Set any key to `false` to hide its button. After mounting, use `editor.setToolbarButtons({ open: true })` to show Open again. This setting controls the visibility of the top buttons.
+
+## Viewing a workbook
+
+In the online editor, select **View** at the top right to hide the toolbar, formula bar, and status bar. Use the sheet tabs to switch worksheets and `Ctrl+F` or `Cmd+F` to find content. Select the floating **Exit view** button or press `Esc` to restore the full interface.
 
 ## Features
 

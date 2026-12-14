@@ -22,7 +22,7 @@ import { placeSubmenu } from "../contextmenu/placeMenu";
 import type { SpreadsheetToolbarButtons } from "../../spreadsheet";
 
 const READ_ONLY_ACTIONS = new Set([
-  "new", "open", "print", "language", "copy", "find", "go-to", "show-formula-tab",
+  "new", "open", "print", "language", "browse-mode", "copy", "find", "go-to", "show-formula-tab",
   "select-formulas", "select-constants", "select-blanks",
   "review-read-only", "review-statistics", "review-comment-prev", "review-comment-next",
   "review-comments-show", "review-note-prev", "review-note-next", "review-note-show", "review-notes-all",
@@ -37,6 +37,7 @@ const PROTECTED_SHEET_ACTIONS = new Set([
 
 export interface RibbonActions {
   changeLanguage?(): void;
+  enterBrowseMode?(): void;
   homeCommand?(command: string): void;
   formulaCommand?(command: string): void;
   pageLayoutCommand?(command: string): void;
@@ -379,6 +380,8 @@ export class Ribbon {
       this.actions.redo();
     } else if (act === "language") {
       this.actions.changeLanguage?.();
+    } else if (act === "browse-mode") {
+      this.actions.enterBrowseMode?.();
     } else if (act === "new") {
       this.actions.newBlank();
     } else if (act === "open") {
@@ -710,6 +713,10 @@ export class Ribbon {
             ${this.actions.loadTemplate ? ribbonButton("load-template", t("加载模版"), RibbonIcons.fileTemplate) : ""}
             ${ribbonButton("print", t("打印预览"), RibbonIcons.print)}
           </div>
+          ${this.actions.enterBrowseMode ? `
+            <div class="ho-sheet-quick-access ho-sheet-browse-controls">
+              <button type="button" data-act="browse-mode" title="${t("浏览模式")}">${t("浏览")}</button>
+            </div>` : ""}
           ${this.actions.changeLanguage ? '<div class="ho-sheet-quick-access ho-sheet-language-control"><button type="button" data-act="language"></button></div>' : ""}
         </div>
       </div>

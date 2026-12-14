@@ -56,6 +56,7 @@ const savedFile = await editor.exportFile();
 - `open(file)` 支持 XLSX、未加密的 Excel 97–2003 XLS 和 CSV。导入错误通过 Promise 拒绝返回，旧版 Excel 导入警告可由 `onImportWarnings` 接收。
 - `exportFile()` 返回浏览器 `File`。CSV 保留原文件名并保存当前工作表的值。Excel 工作簿保存为 XLSX。
 - `setReadOnly(true)` 和 `setLocale("en")` 可更新编辑器的只读状态和语言。宿主可提供 `onSave(file)` 接管工具栏的保存操作。
+- 嵌入时可设置 `showBrowseMode: true`，在顶部显示「浏览」按钮。
 - `toolbarButtons` 支持 `new`、`open`、`save`、`print`、`undo`、`redo` 和 `language`。默认显示全部按钮，设为 `false` 可逐个隐藏。挂载后用 `editor.setToolbarButtons({ open: true })` 单独恢复「打开」。这个配置仅控制顶部按钮的显示。
 
 ## 产品功能
@@ -110,6 +111,8 @@ npm run build     # 类型检查并生成 dist/
 ```
 
 ## 快速上手
+
+只想查看文件时，点击右上角的 **浏览**。浏览模式隐藏顶部工具栏、公式栏和状态栏，保留工作表页签。按 `Ctrl+F` 或 `Cmd+F` 可查找内容。点击浮动的 **退出浏览** 按钮或按 `Esc` 返回完整界面。
 
 1. 点击右上角的 **打开** 图标选择本地文件，或点击 **新建** 从空白工作簿开始。
 2. 双击单元格编辑数据，在公式栏查看或修改公式。使用 **开始** 选项卡设置样式和边框。

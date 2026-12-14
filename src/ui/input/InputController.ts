@@ -512,5 +512,5 @@ function isField(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
     return false;
   }
-  return !!target.closest("input, select, textarea, [contenteditable], dialog, .ho-sheet-ribbon button, .ho-sheet-tabs, .ho-sheet-statusbar, .ho-sheet-contextmenu, .ho-sheet-find, .ho-sheet-print");
+  return !!target.closest("input, select, textarea, [contenteditable], dialog, .ho-sheet-ribbon button, .ho-sheet-browse-exit, .ho-sheet-tabs, .ho-sheet-statusbar, .ho-sheet-contextmenu, .ho-sheet-find, .ho-sheet-print");
 }
