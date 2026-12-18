@@ -67,8 +67,10 @@ export function filledCell(
     return undefined;
   }
   delete src.merge;
+  delete src.xlsResultOnly;
   if (src.text && isFormula(src.text)) {
     src.text = translateFormula(src.text, ri - srcRi, ci - srcCi, sheet.name);
+    delete src.cachedFormula;
     delete src.value;
   }
   return src;

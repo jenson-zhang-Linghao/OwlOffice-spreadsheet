@@ -11,14 +11,35 @@ const DECIMAL = /^[+-]?((?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 
 type Separator = "," | ";" | "\t";
 
-export async function readCsvWorkbook(input: Blob | ArrayBuffer, signal?: AbortSignal): Promise<Workbook> {
+export async function readCsvWorkbook(input: Blob | ArrayBuffer, signal?: AbortSignal, progress?: (fraction: number) => void): Promise<Workbook> {
+  signal?.throwIfAborted();
   const bytes = input instanceof ArrayBuffer ? input : await input.arrayBuffer();
   signal?.throwIfAborted();
   const name = "name" in input && typeof input.name === "string" ? input.name : undefined;
-  return parseCsvWorkbook(bytes, name);
+  if (!signal) return parseCsvWorkbook(bytes, name);
+  const parser = parseRows(bytes, name);
+  let deadline = performance.now() + 8;
+  for (;;) {
+    signal.throwIfAborted();
+    const step = parser.next();
+    if (step.done) return step.value;
+    if (performance.now() >= deadline) {
+      progress?.(step.value);
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      deadline = performance.now() + 8;
+    }
+  }
 }
 
 export function parseCsvWorkbook(bytes: ArrayBuffer, name = "Sheet1"): Workbook {
+  const parser = parseRows(bytes, name);
+  for (;;) {
+    const step = parser.next();
+    if (step.done) return step.value;
+  }
+}
+
+function* parseRows(bytes: ArrayBuffer, name = "Sheet1"): Generator<number, Workbook> {
   const book = Workbook.blank(csvSheetName(name));
   const sheet = book.active();
   sheet.styles = [{ numFmt: "@" }, { numFmt: "@", textwrap: true }];
@@ -31,16 +52,19 @@ export function parseCsvWorkbook(bytes: ArrayBuffer, name = "Sheet1"): Workbook 
   let ri = 0;
   let ci = 0;
   let pos = start;
+  let fields = 0;
   for (;;) {
     if (ri >= MAX_ROWS || ci >= MAX_COLS) {
       throw new Error(t("CSV 超出 Excel 每张工作表最多 1,048,576 行、16,384 列的限制。"));
     }
+    if (++fields % 2048 === 0) yield pos / text.length;
     const field = readField(text, pos, separator);
     if (!field) throw new Error(t("CSV 第 {0} 行第 {1} 列的引号格式有误。", ri + 1, ci + 1));
     if (field.value) {
       const lines = field.value.match(/\r\n|\r|\n/g)?.length ?? 0;
       const cell = csvCell(field.value, lines > 0);
-      sheet.rows.setCell(ri, ci, cell);
+      const row = sheet.rows.getOrNew(ri);
+      (row.cells ??= {})[ci] = cell;
       if (lines) {
         const height = Math.min(545, (lines + 1) * DEFAULT_ROW_HEIGHT);
         if (height > sheet.rows.getHeight(ri)) sheet.rows.setHeight(ri, height);

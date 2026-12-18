@@ -23,6 +23,10 @@ export class BiffStream {
     this.view = binaryView(bytes);
   }
 
+  slice(start: number, end: number): Uint8Array {
+    return this.bytes.slice(start, end);
+  }
+
   record(offset: number): BiffRecord {
     if (offset < 0 || offset + 4 > this.bytes.length) throw new RangeError("BIFF record header");
     const id = this.view.getUint16(offset, true);

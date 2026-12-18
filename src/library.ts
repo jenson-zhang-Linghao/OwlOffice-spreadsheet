@@ -1,6 +1,7 @@
 import "./styles/workspace.css";
 import "./styles/ribbon.css";
 import "./styles/chart.css";
+import "./styles/data.css";
 import "./styles/contextmenu.css";
 import "./styles/filter.css";
 import "./styles/note.css";

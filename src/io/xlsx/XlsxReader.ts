@@ -3,7 +3,9 @@ import { readExcelPageLayout } from "./pageLayout";
 import { normalizeSheetZoom } from "../../shared/sheetZoom";
 import { normalizeSheetViewMode } from "../../model/SheetView";
 import ExcelJS from "exceljs";
-import { storeFormulaValue } from "../../formula/Evaluator";
+import { Lexer } from "../../formula/Lexer";
+import { Parser } from "../../formula/Parser";
+import { storeFormulaValue, supportedExpression } from "../../formula/Evaluator";
 import { isSpillFormula } from "../../formula/dynamicArrays";
 import type { Cell } from "../../model/Cell";
 import { CellRange } from "../../model/CellRange";
@@ -52,7 +54,7 @@ export class XlsxReader {
       if (isCheckmarksSheet(worksheet.name) || isEditablesSheet(worksheet.name) || isCellMarksSheet(worksheet.name)) {
         return;
       }
-      book.sheets.push(this.readSheet(excel, worksheet));
+      book.sheets.push(this.readSheet(excel, worksheet, book.importWarnings));
     });
     if (book.sheets.length === 0) {
       book.sheets.push(new Sheet("Sheet1"));
@@ -76,7 +78,7 @@ export class XlsxReader {
     return book;
   }
 
-  private readSheet(excel: ExcelJS.Workbook, worksheet: ExcelJS.Worksheet): Sheet {
+  private readSheet(excel: ExcelJS.Workbook, worksheet: ExcelJS.Worksheet, warnings: string[]): Sheet {
     const rowCount = Math.max(DEFAULT_ROW_LEN, worksheet.rowCount || 0);
     const columns = worksheet.columns ?? [];
     let colCount = Math.max(DEFAULT_COL_LEN, columns.length);
@@ -134,6 +136,7 @@ export class XlsxReader {
         }
         if (value == null && styleIndex < 0) return;
         const cell = cached ? {} : convertCell(excelCell, value);
+        if (cell.cachedFormula && !warnings.includes(CACHE_WARNING)) warnings.push(CACHE_WARNING);
         if (styleIndex >= 0) cell.style = styleIndex;
         if (cell.text || cell.style !== undefined || cell.hyperlink) {
           sheet.rows.setCell(ri, ci, cell);
@@ -165,6 +168,8 @@ export class XlsxReader {
     applyMerges(worksheet, sheet);
     readExcelImages(excel, worksheet, sheet);
     readHomeStyles(worksheet, sheet);
+    if (sheet.conditionalRules.some((rule) => rule.kind === "native" || (rule.kind === "expression"
+      && !canRecalculate("=" + rule.first))) && !warnings.includes(FORMAT_WARNING)) warnings.push(FORMAT_WARNING);
     const filterRef = readAutoFilterRef(worksheet) ?? sheet.styledTables.find((table) => table.header)?.ref;
     if (filterRef) {
       sheet.autoFilter.setData({ ref: filterRef, filters: [], sort: null });
@@ -173,6 +178,18 @@ export class XlsxReader {
     }
     applyFreeze(worksheet, sheet);
     return sheet;
+  }
+}
+
+const FORMAT_WARNING = "部分条件格式仅保留规则，在线预览可能与 Excel 不同。";
+const CACHE_WARNING = "部分公式暂不支持重算，已保留 Excel 缓存值。修改源数据后，这些值及其关联结果可能过期。";
+
+function canRecalculate(formula: string): boolean {
+  try {
+    return supportedExpression(new Parser(new Lexer(formula.slice(1)).tokenize()).parse());
+  } catch {
+    // Excel accepts syntax outside the local parser, e.g. structured references.
+    return false;
   }
 }
 
@@ -189,6 +206,7 @@ function convertCell(excelCell: ExcelJS.Cell, value: ExcelJS.CellValue): Cell {
     } else {
       cell.value = valueToText(result);
     }
+    if (result != null && !canRecalculate(cell.text)) cell.cachedFormula = cell.text;
     return cell;
   }
   if (typeof value === "number" && Number.isFinite(value)) {

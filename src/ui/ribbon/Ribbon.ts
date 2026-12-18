@@ -10,6 +10,7 @@ import { cssFontFamily } from "../../model/FontFamily";
 import { ensureFontOption } from "./Fonts";
 import { RibbonIcons, ribbonButton } from "./RibbonIcons";
 
+import { dataRibbonMarkup } from "./DataRibbon";
 import { formulaRibbonMarkup, syncFormulaRibbon } from "./FormulaRibbon";
 import { homeRibbonMarkup } from "./HomeRibbon";
 import { insertRibbonMarkup } from "./InsertRibbon";
@@ -40,6 +41,7 @@ export interface RibbonActions {
   enterBrowseMode?(): void;
   homeCommand?(command: string): void;
   formulaCommand?(command: string): void;
+  dataCommand?(command: string): void;
   pageLayoutCommand?(command: string): void;
   pageLayoutField?(field: string, value: string | boolean): void;
   viewCommand?(command: string): void;
@@ -174,6 +176,9 @@ export class Ribbon {
     this.toggle("valign-middle", state.valign === "middle");
     this.toggle("valign-bottom", state.valign === "bottom");
     this.toggle("autofilter", state.autoFilter);
+    this.toggle("data-filter", state.autoFilter);
+    this.setDisabled("data-clear", !state.autoFilter);
+    this.setDisabled("data-reapply", !state.autoFilter);
     this.toggle("freeze", state.freeze);
     this.toggle("paintformat", state.paintFormat);
     this.setDisabled("insert-sheet", !state.canChangeSheetTabs);
@@ -412,6 +417,8 @@ export class Ribbon {
       this.actions.pageLayoutCommand?.(act.slice("layout-".length));
     } else if (act?.startsWith("view-")) {
       this.actions.viewCommand?.(act.slice("view-".length));
+    } else if (act?.startsWith("data-")) {
+      this.actions.dataCommand?.(act.slice(5));
     } else if (act?.startsWith("review-")) {
       this.actions.reviewCommand?.(act.slice("review-".length));
     } else if (act?.startsWith("formula-")) {
@@ -515,7 +522,7 @@ export class Ribbon {
     this.el.querySelectorAll("[data-ribbon-tab]").forEach((button) => {
       button.classList.toggle("is-on", button.getAttribute("data-ribbon-tab") === name);
     });
-    for (const panel of ["home", "insert", "layout", "formula", "review", "view", "options"]) {
+    for (const panel of ["home", "insert", "layout", "formula", "data", "review", "view", "options"]) {
       this.el.querySelector(`.ho-sheet-ribbon-${panel}`)?.classList.toggle("is-on", name === panel);
     }
   }
@@ -694,6 +701,7 @@ export class Ribbon {
           <button type="button" data-ribbon-tab="insert">${t("插入")}</button>
           <button type="button" data-ribbon-tab="layout">${t("页面布局")}</button>
           <button type="button" data-ribbon-tab="formula">${t("公式")}</button>
+          <button type="button" data-ribbon-tab="data">${t("数据")}</button>
           <button type="button" data-ribbon-tab="review">${t("审阅")}</button>
           <button type="button" data-ribbon-tab="view">${t("视图")}</button>
           ${this.templateMode ? `<button type="button" data-ribbon-tab="options">${t("选项")}</button>` : ""}
@@ -723,6 +731,7 @@ export class Ribbon {
       ${homeRibbonMarkup()}
       ${insertRibbonMarkup()}
       ${layoutRibbonMarkup()}
+      ${dataRibbonMarkup()}
       ${reviewRibbonMarkup()}
       ${viewRibbonMarkup()}
       ${formulaRibbonMarkup()}

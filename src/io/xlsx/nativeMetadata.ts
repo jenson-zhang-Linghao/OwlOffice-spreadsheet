@@ -87,7 +87,7 @@ export function nativeLinksXml(xml: string, extras: ReturnType<typeof nativeLink
 
 function attributesXml(attributes: Record<string, string | undefined>): string {
   return Object.entries(attributes).filter(([key, value]) => /^[\w.:-]+$/.test(key) && value !== undefined)
-    .map(([key, value]) => ` ${key}="${xmlEscape(value!)}"`).join("");
+    .map(([key, value]) => ` ${key}="${xmlEscape(value!).replaceAll("\n", "&#10;").replaceAll("\r", "&#13;").replaceAll("\t", "&#9;")}"`).join("");
 }
 
 function formulaXml(tag: string, value: string | undefined): string {

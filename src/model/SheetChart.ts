@@ -22,6 +22,10 @@ export type ChartKind = typeof CHART_TYPES[number]["id"];
 export type ChartDirection = "columns" | "rows";
 export type ChartGrouping = "stacked" | "percentStacked";
 
+export function supportsChartAnalysis(kind: ChartKind, grouping?: ChartGrouping): boolean {
+  return !grouping && ["column", "line", "area", "scatter", "combo"].includes(kind);
+}
+
 export function supportsStacking(kind: ChartKind): boolean {
   return kind === "bar" || kind === "column" || kind === "line" || kind === "area";
 }
@@ -68,21 +72,63 @@ export interface ChartAxisFormat {
   max?: number;
 }
 
+export const LABEL_KEYS = ["showSeriesName", "showCategory", "showValues", "showPercent", "showBubbleSize"] as const;
+export type ChartLabels = Partial<Record<typeof LABEL_KEYS[number], boolean>>;
+
+export function chartLabels(labels?: ChartLabels, kind?: ChartKind): ChartLabels {
+  const result: ChartLabels = {};
+  for (const key of LABEL_KEYS) {
+    if (kind && key === "showPercent" && kind !== "pie" && kind !== "doughnut") continue;
+    if (kind && key === "showBubbleSize" && kind !== "bubble") continue;
+    if (labels?.[key] === true) result[key] = true;
+  }
+  return result;
+}
+
+export function seriesLabels(format: ChartFormat | undefined, index: number, kind: ChartKind) {
+  return chartLabels(format?.series?.[index]?.labels ?? format, kind);
+}
+
+// Use chart-level flags for uniform labels and per-series overrides for mixed plots.
+export function applyChartLabels(format: ChartFormat, labels: ChartLabels[]) {
+  if (!labels.length) return;
+  const first = labels[0];
+  if (labels.every(item => LABEL_KEYS.every(key => !!item[key] === !!first[key]))) {
+    Object.assign(format, chartLabels(first));
+  } else {
+    const series = format.series ??= [];
+    labels.forEach((item, index) => {
+      if (LABEL_KEYS.some(key => item[key])) (series[index] ??= {}).labels = chartLabels(item);
+    });
+  }
+}
+
 export interface ChartSeriesFormat {
+  labels?: ChartLabels;
   color?: string;
   dash?: string;
   linearTrend?: boolean;
+  polynomialOrder?: number;
+  showEquation?: boolean;
+  showRSquared?: boolean;
   errorPercent?: number;
 }
 
-export interface ChartFormat {
+export function isPolynomialOrder(order: unknown): order is number {
+  return typeof order === "number" && Number.isInteger(order) && order >= 2 && order <= 6;
+}
+
+export function trendOrder(style?: ChartSeriesFormat): number {
+  return isPolynomialOrder(style?.polynomialOrder) ? style.polynomialOrder : style?.linearTrend === true ? 1 : 0;
+}
+
+export interface ChartFormat extends ChartLabels {
   legendPosition?: "t" | "b" | "l" | "r" | "tr";
   valueAxis?: ChartAxisFormat;
   xAxis?: ChartAxisFormat;
   secondaryAxis?: ChartAxisFormat;
   scatterStyle?: "line" | "lineMarker" | "smooth" | "smoothMarker";
   radarStyle?: "filled" | "standard";
-  showValues?: boolean;
   series?: ChartSeriesFormat[];
 }
 
@@ -95,6 +141,8 @@ export interface PreservedChart {
 }
 
 export interface SheetChart extends ChartSource {
+  /** Original XLS drawing slot. Chart IDs may be reused after deletion. */
+  xlsIndex?: number;
   id: number;
   kind: ChartKind;
   grouping?: ChartGrouping;
@@ -127,6 +175,7 @@ export interface ChartData {
 }
 
 export const CHART_COLORS = ["#20766b", "#4569a5", "#d2783c", "#805898", "#5d833e", "#c34b65", "#4387a0", "#a67b28"];
+export const MAX_XLS_SERIES_POINTS = 32767;
 export const MIN_CHART_WIDTH = 280;
 export const MIN_CHART_HEIGHT = 190;
 export const MAX_CHART_WIDTH = 1600;
@@ -195,7 +244,9 @@ export function resolveChartData(sheet: Sheet, source: ChartSource & { kind?: Ch
       const { ri, ci } = point(lane, index);
       values.push(numericValue(sheet, ri, ci));
     }
-    if (!bubble && source.kind !== "combo" && values.every((value) => value === null)) continue;
+    // Keep empty lanes in editable plots so series-specific labels and analysis
+    // do not migrate to a different series when a column is cleared temporarily.
+    if (!bubble && !(source.kind && supportsChartAnalysis(source.kind)) && values.every(value => value === null)) continue;
     const sizes = bubble ? values.map((_, offset) => {
       const { ri, ci } = point(lane + 1, firstIndex + offset);
       return numericValue(sheet, ri, ci);
@@ -273,6 +324,7 @@ export function readSheetCharts(value: unknown): SheetChart[] {
     const grouping = readChartGrouping(chart.kind, chart.grouping);
     return [{
       id: chart.id,
+      ...(Number.isSafeInteger(chart.xlsIndex) && chart.xlsIndex >= 0 && { xlsIndex: chart.xlsIndex }),
       kind: chart.kind,
       ...(grouping && { grouping }),
       ...(chart.kind === "combo" && Number.isSafeInteger(chart.columnCount) && chart.columnCount > 0 && { columnCount: chart.columnCount }),
@@ -340,14 +392,19 @@ export function readChartFormat(value: unknown): ChartFormat | undefined {
   const scatterStyle = ["line", "lineMarker", "smooth", "smoothMarker"].includes(format.scatterStyle ?? "") ? format.scatterStyle : undefined;
   const radarStyle = format.radarStyle === "filled" || format.radarStyle === "standard" ? format.radarStyle : undefined;
   const series = Array.isArray(format.series) ? format.series.map((entry) => ({
-    ...(entry?.linearTrend === true && { linearTrend: true }),
+    ...(entry?.labels && typeof entry.labels === "object" && { labels: chartLabels(entry.labels) }),
+    ...(trendOrder(entry) > 0 && {
+      ...(isPolynomialOrder(entry.polynomialOrder) ? { polynomialOrder: entry.polynomialOrder } : { linearTrend: true }),
+      ...(entry.showEquation === true && { showEquation: true }),
+      ...(entry.showRSquared === true && { showRSquared: true }),
+    }),
     ...(entry && Number.isFinite(entry.errorPercent) && entry.errorPercent! > 0 && { errorPercent: entry.errorPercent }),
     ...(entry && /^#[0-9a-f]{6}$/i.test(entry.color ?? "") && { color: entry.color }),
     ...(entry && /^(?:sysDash|sysDot|sysDashDot|sysDashDotDot|dot|dash|lgDash|dashDot|lgDashDot|lgDashDotDot)$/.test(entry.dash ?? "") && { dash: entry.dash }),
   })) : [];
   const result: ChartFormat = {
     ...(secondaryAxis && { secondaryAxis }), ...(scatterStyle && { scatterStyle }), ...(radarStyle && { radarStyle }),
-    ...(format.showValues === true && { showValues: true }),
+    ...chartLabels(format),
     ...(legendPosition && { legendPosition }), ...(valueAxis && { valueAxis }), ...(xAxis && { xAxis }),
     ...(series.some((entry) => Object.keys(entry).length) && { series }),
   };

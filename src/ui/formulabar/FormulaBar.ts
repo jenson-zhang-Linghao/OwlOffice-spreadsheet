@@ -13,6 +13,7 @@ export class FormulaBar {
   private readonly input: HTMLTextAreaElement;
   private readonly expand: HTMLButtonElement;
   private editing = false;
+  private initialText?: string;
   private committing = false;
 
   constructor(host: HTMLElement, private readonly workspace: Workspace, openFunctionDialog: () => void) {
@@ -22,6 +23,7 @@ export class FormulaBar {
       host.innerHTML = `
         <input class="ho-sheet-addr" aria-label="${t("编辑位置")}" readonly />
         <button class="ho-sheet-fx" type="button" aria-label="${t("插入函数")}" title="${t("插入函数")}">fx</button>
+        <span class="ho-sheet-cache-hint" hidden title="${t("结果来自 Excel 缓存，可能已过期。")}">${t("未重算")}</span>
         <textarea id="ho-sheet-formula-input" class="ho-sheet-fx-input" rows="1" wrap="off"
           aria-label="${t("公式栏")}" spellcheck="false" autocomplete="off"></textarea>
         <button class="ho-sheet-fx-expand" type="button" aria-controls="ho-sheet-formula-input" aria-expanded="false">
@@ -47,6 +49,7 @@ export class FormulaBar {
         this.input.blur();
         return;
       }
+      if (!this.editing) this.initialText = this.input.value;
       this.editing = true;
       this.workspace.cancelCaptureFocus();
       if (!this.workspace.formulaSession && isFormulaText(this.input.value)) this.startSession();
@@ -89,7 +92,7 @@ export class FormulaBar {
           if (!this.el.classList.contains("is-expanded")) this.toggleExpanded();
           this.input.dispatchEvent(new Event("input", { bubbles: true }));
         } else {
-          this.commit(event.shiftKey ? "up" : "down");
+          this.commit(event.ctrlKey || event.metaKey ? "selection" : event.shiftKey ? "up" : "down");
         }
         return;
       }
@@ -125,6 +128,8 @@ export class FormulaBar {
     });
     this.workspace.formulaBarCommit = () => this.commitIfEditing();
     this.workspace.formulaBarApply = (text, cursor) => {
+      // A draft transferred from the grid can already be mirrored in the bar.
+      if (!this.editing) this.initialText = undefined;
       this.editing = true;
       this.input.value = text;
       const pos = Math.min(cursor, text.length);
@@ -161,11 +166,12 @@ export class FormulaBar {
     this.workspace.formulaAssist.refresh(this.input);
   }
 
-  commitIfEditing(): void {
-    if (this.committing || !this.editing) {
-      return;
-    }
-    this.commit("none");
+  hasPendingEdit(): boolean {
+    return this.editing && this.input.value !== this.initialText;
+  }
+
+  commitIfEditing(): boolean {
+    return this.committing || !this.editing || this.commit("none");
   }
 
   private startSession(): void {
@@ -184,19 +190,18 @@ export class FormulaBar {
     this.workspace.focusCapture();
   }
 
-  private commit(move: "down" | "up" | "right" | "left" | "none"): void {
+  private commit(move: "down" | "up" | "right" | "left" | "none" | "selection"): boolean {
     if (this.committing) {
-      return;
+      return true;
     }
     this.committing = true;
     const text = this.input.value;
     this.editing = false;
     this.workspace.endFormulaEdit(true);
     this.input.blur();
-    if (this.workspace.canEditCell()) {
-      this.workspace.setCellText(text);
-    }
-    if (move !== "none") {
+    const applied = move === "selection" ? this.workspace.enterSelection(text)
+      : text === this.initialText || (this.workspace.canEditCell() && this.workspace.setCellText(text));
+    if (move !== "none" && move !== "selection") {
       const deltas = { right: [0, 1], left: [0, -1], down: [1, 0], up: [-1, 0] };
       const [dr, dc] = deltas[move];
       this.workspace.selection.move(dr, dc, this.workspace.sheet());
@@ -206,12 +211,16 @@ export class FormulaBar {
     this.committing = false;
     this.workspace.emitUi();
     this.workspace.focusCapture();
+    return applied;
   }
 
   sync(): void {
     const state = this.workspace.formatState();
     this.addr.value = state.address;
     this.addr.title = state.address;
+    const { ri, ci } = this.workspace.selection;
+    const cell = this.workspace.sheet().getCell(ri, ci);
+    this.el.querySelector<HTMLElement>(".ho-sheet-cache-hint")!.hidden = !cell?.cachedFormula || cell.cachedFormula !== cell.text;
     if (this.editing || this.committing || document.activeElement === this.input) {
       return;
     }

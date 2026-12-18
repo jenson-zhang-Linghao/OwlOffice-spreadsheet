@@ -11,15 +11,16 @@ export interface BiffFormulaContext {
 
 type Location = { ri: number; ci: number };
 
-const BINARY_OPERATORS = ["+", "-", "*", "/", "^", "&", "<", "<=", "=", ">=", ">", "<>"] as const;
+export const BINARY_OPERATORS = ["+", "-", "*", "/", "^", "&", "<", "<=", "=", ">=", ">", "<>"] as const;
 
 // BIFF Ftab IDs for functions that the sheet's evaluator already calculates.
-const FUNCTIONS: Record<number, readonly [string, number?]> = {
+export const FUNCTIONS: Record<number, readonly [string, number?]> = {
   0: ["COUNT"], 1: ["IF"], 2: ["ISNA", 1], 3: ["ISERROR", 1],
   4: ["SUM"], 5: ["AVERAGE"], 6: ["MIN"], 7: ["MAX"],
   20: ["SQRT", 1], 24: ["ABS", 1], 25: ["INT", 1], 27: ["ROUND", 2],
   31: ["MID", 3], 32: ["LEN", 1], 34: ["TRUE", 0], 35: ["FALSE", 0],
   36: ["AND"], 37: ["OR"], 38: ["NOT", 1], 39: ["MOD", 2],
+  48: ["TEXT", 2],
   56: ["PV"], 57: ["FV"], 59: ["PMT"], 64: ["MATCH"], 65: ["DATE", 3],
   67: ["DAY", 1], 68: ["MONTH", 1], 69: ["YEAR", 1],
   100: ["CHOOSE"], 102: ["VLOOKUP"], 29: ["INDEX"],
@@ -31,17 +32,42 @@ const FUNCTIONS: Record<number, readonly [string, number?]> = {
   337: ["POWER", 2], 336: ["CONCAT"], 345: ["SUMIF"], 346: ["COUNTIF"],
 };
 
+// Native functions that can be round-tripped but cannot be calculated locally.
+// Keep the formula visible and let Excel refresh its cached result on open.
+export const CACHED_FUNCTIONS: typeof FUNCTIONS = {
+  12: ["STDEV"], 15: ["SIN", 1], 16: ["COS", 1], 17: ["TAN", 1], 18: ["ATAN", 1],
+  19: ["PI", 0], 21: ["EXP", 1], 22: ["LN", 1], 23: ["LOG10", 1], 33: ["VALUE", 1],
+  46: ["VAR"], 63: ["RAND", 0], 66: ["TIME", 3], 71: ["HOUR", 1], 72: ["MINUTE", 1],
+  73: ["SECOND", 1], 74: ["NOW", 0], 82: ["SEARCH"], 97: ["ATAN2", 2], 98: ["ASIN", 1],
+  99: ["ACOS", 1], 101: ["HLOOKUP"], 109: ["LOG"], 111: ["CHAR", 1], 119: ["REPLACE", 4],
+  121: ["CODE", 1], 124: ["FIND"], 140: ["DATEVALUE", 1], 141: ["TIMEVALUE", 1],
+  184: ["FACT", 1], 193: ["STDEVP"], 194: ["VARP"], 216: ["RANK"],
+  325: ["LARGE", 2], 326: ["SMALL", 2], 347: ["COUNTBLANK", 1],
+};
+
 /** Converts supported BIFF8 reverse-Polish tokens to ordinary editable A1 formula text. */
-export function decodeBiffFormula(bytes: Uint8Array, at: Location, context: BiffFormulaContext): string | undefined {
+export function decodeBiffFormula(bytes: Uint8Array, at: Location, context: BiffFormulaContext, onCached?: () => void): string | undefined {
   try {
-    return decode(bytes, at, context);
+    return decode(bytes, at, context, onCached);
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
     return undefined;
   }
 }
 
-function decode(bytes: Uint8Array, at: Location, context: BiffFormulaContext): string | undefined {
+// A standalone RPN expression has no workbook-indexed, shared, array or
+// external tokens. Its variable-arity calls carry their own stack counts.
+// Check the full expression before copying it into a rebuilt stream.
+export function standaloneFormula(bytes: Uint8Array): boolean {
+  try {
+    return !!decode(bytes, { ri: 0, ci: 0 }, { names: [], referenceSheets: [] }, undefined, true);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return false;
+  }
+}
+
+function decode(bytes: Uint8Array, at: Location, context: BiffFormulaContext, onCached?: () => void, standalone = false): string | undefined {
   const view = binaryView(bytes);
   const stack: string[] = [];
   let pos = 0;
@@ -63,7 +89,17 @@ function decode(bytes: Uint8Array, at: Location, context: BiffFormulaContext): s
     return first === "#REF!" || last === "#REF!" ? "#REF!" : `${first}:${last}`;
   }
   function call(id: number, count?: number): boolean {
-    const fn = FUNCTIONS[id];
+    // Only allow built-in calls. Exclude add-ins, command tables and macro functions.
+    if (standalone && count !== undefined && !FUNCTIONS[id] && !CACHED_FUNCTIONS[id]) {
+      // Passive financial and statistical functions with no evaluator or text codec.
+      // NPV, IRR, IPMT, PPMT, AVEDEV and the A-family of statistical functions.
+      if (![11, 62, 167, 168, 269, 361, 362, 363, 364, 365, 366, 367].includes(id)) return false;
+      if (!count || count > 30 || count > stack.length) return false;
+      stack.splice(stack.length - count, count, "?");
+      return true;
+    }
+    const fn = FUNCTIONS[id] ?? ((onCached || standalone) && CACHED_FUNCTIONS[id]);
+    if (!FUNCTIONS[id] && fn) onCached?.();
     const args = count ?? fn?.[1];
     if (!fn || args === undefined || args > stack.length) return false;
     stack.push(`${fn[0]}(${stack.splice(stack.length - args, args).join(",")})`);
@@ -72,7 +108,10 @@ function decode(bytes: Uint8Array, at: Location, context: BiffFormulaContext): s
 
   while (pos < bytes.length) {
     const raw = byte();
+    if (standalone && raw >= 0x80) return;
     const token = raw >= 0x20 ? (raw & 0x1f) | 0x20 : raw;
+    if (standalone && !(token >= 0x03 && token <= 0x0e || token >= 0x12 && token <= 0x17
+      || token >= 0x1c && token <= 0x1f || token === 0x21 || token === 0x22 || token === 0x24 || token === 0x25)) return;
     if (token >= 0x03 && token <= 0x0e) {
       const right = pop();
       stack.push(`(${pop()}${BINARY_OPERATORS[token - 3]}${right})`);

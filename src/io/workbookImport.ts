@@ -2,12 +2,14 @@ import { getLocale, setLocale, t, type Locale } from "../i18n/locale";
 import type { Workbook } from "../model/Workbook";
 import { packWorkbook, unpackWorkbook, type WorkbookTransfer } from "./workbookTransfer";
 
+export type ImportProgress = (stage: "csv" | "rows", fraction: number) => void;
+
 type Input = Blob | ArrayBuffer;
 type WorkerRequest = { input: Input; locale: Locale };
 type WorkerResult = { workbook: WorkbookTransfer } | { error: string };
 
 export async function readWorkbookInWorker(
-  input: Input, signal: AbortSignal, createWorker: () => Worker,
+  input: Input, signal: AbortSignal, createWorker: () => Worker, progress?: ImportProgress,
 ): Promise<Workbook | undefined> {
   signal.throwIfAborted();
   const packed = await new Promise<WorkbookTransfer | undefined>((resolve, reject) => {
@@ -48,7 +50,7 @@ export async function readWorkbookInWorker(
     }
   });
   signal.throwIfAborted();
-  return packed ? unpackWorkbook(packed, signal) : undefined;
+  return packed ? unpackWorkbook(packed, signal, fraction => progress?.("rows", fraction)) : undefined;
 }
 
 export function runWorkbookImport(read: (input: Input) => Promise<Workbook>): void {
@@ -60,8 +62,9 @@ export function runWorkbookImport(read: (input: Input) => Promise<Workbook>): vo
     setLocale(data.locale);
     try {
       const workbook = packWorkbook(await read(data.input));
-      const buffers = workbook.sheets.flatMap(({ chunks, hiddenRows, viewRows }) =>
-        [...chunks, hiddenRows.buffer, viewRows.buffer]);
+      const buffers = workbook.sheets.flatMap(({ chunks, hiddenRows, viewRows, xlsCharts }) =>
+        [...chunks, hiddenRows.buffer, viewRows.buffer, ...xlsCharts.map(chart => chart.data.buffer as ArrayBuffer)]);
+      if (workbook.xlsSource) buffers.push(workbook.xlsSource);
       worker.postMessage({ workbook }, buffers);
     } catch (error) {
       worker.postMessage({ error: error instanceof Error ? error.message : t("打开工作簿失败。") });

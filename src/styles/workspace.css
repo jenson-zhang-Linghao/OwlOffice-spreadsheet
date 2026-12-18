@@ -206,6 +206,8 @@
   display: none;
 }
 
+.ho-sheet-cache-hint { color: #8a4c00; font-size: 12px; white-space: nowrap; }
+
 .ho-sheet-formulabar {
   display: flex;
   box-sizing: border-box;
@@ -723,3 +725,42 @@
   background: #dceee4;
   border-color: #8ab2a0;
 }
+
+.ho-sheet-open-progress:not([hidden]) {
+  position: absolute;
+  z-index: 35;
+  bottom: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100% - 36px);
+  padding: 8px 12px;
+  border: 1px solid #c8d9d1;
+  border-radius: 6px;
+  background: white;
+  color: #234b3d;
+  font: 13px/1.4 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 3px 14px #10291d20;
+}
+
+.ho-sheet-open-progress progress {
+  width: min(130px, 22vw);
+  accent-color: #217346;
+}
+
+.ho-sheet-open-progress button {
+  background: white;
+  color: #18583d;
+  border: 1px solid #92b6a4;
+  padding: 4px 9px;
+  border-radius: 4px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.ho-sheet-open-progress button:hover { background: #edf7f1; }

@@ -25,6 +25,7 @@ const COL_CHAR_PX = 8;
 export class XlsxWriter {
   async write(book: Workbook, persistedCheckmarksOnly = false): Promise<ArrayBuffer> {
     const excel = new ExcelJS.Workbook();
+    excel.calcProperties.fullCalcOnLoad = true;
     const firstSheet = book.sheets.findIndex(({ visibility }) => visibility === "visible");
     excel.views = [{
       x: 0, y: 0, width: 16000, height: 9000, visibility: "visible",
@@ -107,7 +108,7 @@ function writeCell(worksheet: ExcelJS.Worksheet, sheet: Sheet, ri: number, ci: n
       excelCell.value = literal;
     }
   } else if (isFormula(text)) {
-    const formula = excelFormula(text.slice(1), sheet.name);
+    const formula = cell.cachedFormula === text ? text.slice(1) : excelFormula(text.slice(1), sheet.name);
     const array = sheet.spills.atAnchor(ri, ci);
     const result = formulaResult(cell);
     excelCell.value = array ? { formula, result, shareType: "array", ref: spillRange(array).toString() } as ExcelJS.CellFormulaValue

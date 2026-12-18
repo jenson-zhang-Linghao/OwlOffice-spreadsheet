@@ -57,8 +57,10 @@ export function syncReviewRibbon(
   const readOnly = button("read-only");
   readOnly.classList.toggle("is-on", state.readOnly);
   readOnly.setAttribute("aria-pressed", String(state.readOnly));
-  readOnly.disabled = state.writeReserved;
-  readOnly.title = state.writeReserved ? t("此文件设置了修改密码，请在 Excel 中进行编辑") : state.readOnly ? t("退出只读模式") : t("进入只读模式");
+  readOnly.disabled = state.writeReserved || state.hostReadOnly;
+  readOnly.title = state.writeReserved ? t("此文件设置了修改密码，请在 Excel 中进行编辑")
+    : state.hostReadOnly ? t("当前工作簿处于只读模式")
+    : state.readOnly ? t("退出只读模式") : t("进入只读模式");
   const recommendation = button("recommend-read-only");
   recommendation.classList.toggle("is-on", state.readOnlyRecommended);
   recommendation.setAttribute("aria-pressed", String(state.readOnlyRecommended));

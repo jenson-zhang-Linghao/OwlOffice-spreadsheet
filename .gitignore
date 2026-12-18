@@ -3,3 +3,4 @@ dist
 dist-lib
 .DS_Store
 *.log
+/artifacts/owloffice-spreadsheet-*.tgz

@@ -1,5 +1,5 @@
 import { t } from "../../i18n/locale";
-const SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+export const SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 const FREE = 0xffffffff;
 const END = 0xfffffffe;
 const DIRECTORY_ENTRY_SIZE = 128;
@@ -23,7 +23,7 @@ interface DirectoryEntry {
   size: number;
 }
 
-/** Read-only Compound File Binary storage (MS-CFB), shared with HumpWord's legacy reader. */
+/** Compound File Binary storage with read and same-size stream replacement. */
 export class CompoundFile {
   private readonly sectorSize: number;
   private readonly sectorCount: number;
@@ -131,6 +131,11 @@ export class CompoundFile {
     this.miniFatCount = header.getUint32(64, true);
   }
 
+  hasExtraStreams(): boolean {
+    const normal = ["WORKBOOK", "BOOK", "\x05SUMMARYINFORMATION", "\x05DOCUMENTSUMMARYINFORMATION", "\x01COMPOBJ", "\x01OLE"];
+    return [...this.entries.keys()].some(name => !normal.includes(name));
+  }
+
   has(name: string): boolean {
     return this.entries.has(name.toUpperCase());
   }
@@ -153,6 +158,26 @@ export class CompoundFile {
     for (const [index, id] of chain.entries()) {
       const start = id * 64;
       output.set(this.miniStream.subarray(start, start + Math.min(64, output.length - index * 64)), index * 64);
+    }
+    return output;
+  }
+
+  /** Scatter a same-size stream into a copy, including fragmented mini-streams. */
+  replaceStream(name: string, bytes: Uint8Array): ArrayBuffer | undefined {
+    const entry = this.entries.get(name.toUpperCase());
+    if (entry?.type !== 2 || entry.size !== bytes.length || !entry.size) return;
+    const output = this.data.slice(0);
+    const target = new Uint8Array(output);
+    const mini = entry.size < 4096;
+    const size = mini ? 64 : this.sectorSize;
+    const root = mini ? this.chain(this.root.start, this.fat, Math.ceil(this.root.size / this.sectorSize)) : [];
+    if (mini && !this.miniFat) this.read(name);
+    const sectors = this.chain(entry.start, mini ? this.miniFat! : this.fat, Math.ceil(entry.size / size));
+    for (const [i, sector] of sectors.entries()) {
+      const offset = sector * size;
+      const physical = mini ? root[Math.floor(offset / this.sectorSize)] : sector;
+      if (physical === undefined) return;
+      target.set(bytes.subarray(i * size, (i + 1) * size), (physical + 1) * this.sectorSize + offset % this.sectorSize);
     }
     return output;
   }

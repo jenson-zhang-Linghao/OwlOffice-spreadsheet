@@ -1,6 +1,7 @@
 import { getLocale, mountLocalized, refreshLocalizedUI, setLocale, t } from "./i18n/locale";
 import type { Locale as SpreadsheetLocale } from "./i18n/locale.js";
 import { FormulaBar } from "./ui/formulabar/FormulaBar";
+import { runDataCommand } from "./ui/data/DataCommands";
 import { CommentsPane } from "./ui/review/CommentsPane";
 import { openWorkbookStatistics, protectWorkbookStructure } from "./ui/review/ReviewDialogs";
 import { Ribbon } from "./ui/ribbon/Ribbon";
@@ -23,10 +24,13 @@ export interface SpreadsheetOptions {
   locale?: SpreadsheetLocale;
   readOnly?: boolean;
   showBrowseMode?: boolean;
+  /** Prompt before replacing unsaved work or leaving the page. Off by default for hosts. */
+  protectUnsavedChanges?: boolean;
   toolbarButtons?: SpreadsheetToolbarButtons;
   onChange?: () => void;
   onSave?: (file: File) => void | Promise<void>;
   onLocaleChange?: (locale: SpreadsheetLocale) => void;
+  onExportWarnings?: (warnings: readonly string[]) => void;
   onImportWarnings?: (warnings: readonly string[]) => void;
   onError?: (error: unknown) => void;
 }
@@ -39,6 +43,8 @@ export interface Spreadsheet {
   setToolbarButtons(buttons: SpreadsheetToolbarButtons): void;
   destroy(): void;
 }
+
+class RejectedEditError extends Error {}
 
 let mounted = false;
 
@@ -101,12 +107,104 @@ export function createSpreadsheet(container: HTMLElement, options: SpreadsheetOp
   const statusBar = new StatusBar(statusHost, workspace);
   let saveRequest = 0;
   let openRequest = 0;
+  let opening = false;
+  let cancelPendingSource: (() => void) | undefined;
+  let progressTimer = 0;
+  const panel = document.createElement("div");
+  panel.className = "ho-sheet-open-progress";
+  panel.hidden = true;
+  mountLocalized(panel, () => {
+    panel.innerHTML = `<span role="status"></span><progress max="1" aria-label="${t("打开进度")}"></progress>
+      <button type="button" data-cancel-open>${t("取消打开")}</button>`;
+  });
+  workspaceHost.append(panel);
+  const stage = panel.querySelector("span")!;
+  const meter = panel.querySelector("progress")!;
+  function finishOpen() {
+    window.clearTimeout(progressTimer);
+    panel.hidden = true;
+    opening = false;
+    workspace.onImportProgress = undefined;
+    cancelPendingSource?.();
+    cancelPendingSource = undefined;
+  }
+  function cancelOpen() {
+    if (!opening) return;
+    openRequest++;
+    workspace.cancelOpen();
+    finishOpen();
+    restoreStatus();
+  }
+  panel.querySelector("button")!.onclick = cancelOpen;
+  window.addEventListener("keydown", event => {
+    if (opening && event.key === "Escape" && !event.isComposing && owns(event.target)) {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelOpen();
+    }
+  }, { capture: true, signal: listeners.signal });
+  let revision = 0;
+  let currentBook = workspace.workbook;
+  let dirty = false;
+  let statusTimer = 0;
+  const uploads = new Map<string, Promise<void>>();
+  let releaseWaiter: (() => void) | undefined;
+  let readOnly = false;
+  let lockVersion = 0;
+
+  function supersedeSave() {
+    // Release a superseded File immediately, even if the host is still uploading.
+    releaseWaiter?.();
+    releaseWaiter = undefined;
+    clearStatusTimer();
+    return ++saveRequest;
+  }
+
+  function clearStatusTimer() {
+    window.clearTimeout(statusTimer);
+    statusTimer = 0;
+  }
+
+  function hasChanges(): boolean {
+    return dirty || formulaBar.hasPendingEdit() || workspace.hasPendingCellEdit();
+  }
+
+  function restoreStatus() {
+    statusBar.setSaveStatus(dirty ? "有未保存的更改" : "");
+  }
+
+  function confirmReplace(): boolean {
+    return !options.protectUnsavedChanges || !hasChanges() ||
+      window.confirm(t("“{0}”有未保存的更改。放弃更改并继续吗？", workspace.caption));
+  }
+
+  if (options.protectUnsavedChanges) {
+    workspace.confirmFileReplace = confirmReplace;
+    window.addEventListener("beforeunload", event => {
+      if (!hasChanges()) return;
+      event.preventDefault();
+      event.returnValue = true;
+    }, { signal: listeners.signal });
+  }
+
+  workspace.onChange(viewOnly => {
+    revision++;
+    if (currentBook !== workspace.workbook) {
+      currentBook = workspace.workbook;
+      dirty = false;
+    } else if (!viewOnly) {
+      dirty = true;
+      clearStatusTimer();
+      if (!opening) restoreStatus();
+    }
+  });
 
   const pageLayout = new PageLayoutCommands(workspace);
   const ribbon = new Ribbon(ribbonHost, {
     changeLanguage: () => changeLocale(getLocale() === "en" ? "zh-CN" : "en"),
     enterBrowseMode: options.showBrowseMode ? () => setBrowseMode(true) : undefined,
     homeCommand: (command) => workspace.homeCommands.run(command),
+    dataCommand: (command) => runDataCommand(workspace, command),
     formulaCommand: (command) => {
       switch (command) {
         case "insert": openFunctionDialog(workspace); break;
@@ -146,7 +244,7 @@ export function createSpreadsheet(container: HTMLElement, options: SpreadsheetOp
         case "notes-all": workspace.toggleAllNotes(); break;
         case "protect-book": protectWorkbookStructure(workspace); break;
         case "protect-sheet": workspace.toggleSheetProtection(); break;
-        case "read-only": workspace.setReadOnly(!workspace.isReadOnly()); break;
+        case "read-only": workspace.toggleWorkbookReadOnly(); break;
         case "recommend-read-only": workspace.toggleReadOnlyRecommendation(); break;
       }
     },
@@ -181,8 +279,10 @@ export function createSpreadsheet(container: HTMLElement, options: SpreadsheetOp
       workspace.emitUi();
     },
     newBlank: () => {
+      if (!confirmReplace()) return;
+      supersedeSave();
+      finishOpen();
       openRequest += 1;
-      saveRequest += 1;
       workspace.newBlank();
       statusBar.setSaveStatus("");
     },
@@ -210,6 +310,16 @@ export function createSpreadsheet(container: HTMLElement, options: SpreadsheetOp
   if (options.toolbarButtons) ribbon.setToolbarButtons(options.toolbarButtons);
 
   workspace.onUi(() => {
+    if (readOnly !== workspace.isReadOnly()) {
+      readOnly = workspace.isReadOnly();
+      if (readOnly) {
+        lockVersion++;
+        if (!opening) {
+          supersedeSave();
+          restoreStatus();
+        }
+      }
+    }
     const browsing = workspace.isBrowsing();
     app.classList.toggle("is-browsing", browsing);
     exitBrowse.hidden = !browsing;
@@ -230,7 +340,7 @@ export function createSpreadsheet(container: HTMLElement, options: SpreadsheetOp
   }, { signal: listeners.signal });
 
   if (options.readOnly) workspace.setReadOnly(true);
-  if (options.onChange) workspace.onChange(options.onChange);
+  if (options.onChange) workspace.onChange(() => options.onChange?.());
 
   function owns(target: EventTarget | null): boolean {
     return target instanceof Node && (app.contains(target) || overlays.contains(target));
@@ -265,25 +375,42 @@ export function createSpreadsheet(container: HTMLElement, options: SpreadsheetOp
   async function open(source: File | Promise<File>): Promise<void> {
     const request = ++openRequest;
     checkOpen(request);
+    const statusRequest = supersedeSave();
+    finishOpen();
+    opening = true;
     workspace.cancelOpen();
-    const statusRequest = ++saveRequest;
+    stage.textContent = t("正在读取文件…");
+    meter.removeAttribute("value");
+    progressTimer = window.setTimeout(() => { panel.hidden = false; }, 150);
+    workspace.onImportProgress = (phase, fraction) => {
+      if (request !== openRequest) return;
+      meter.value = fraction;
+      const percent = Math.floor(fraction * 100);
+      stage.textContent = phase === "csv" ? t("解析 CSV {0}%", percent) : t("载入表格数据 {0}%", percent);
+    };
     statusBar.setSaveStatus(source instanceof File
       ? (/\.csv$/i.test(source.name) ? "正在打开 CSV…" : "正在打开 Excel…")
       : "正在打开示例工作簿…");
     try {
-      const file = await source;
+      const file = source instanceof File ? source : await Promise.race([source, new Promise<never>((_, reject) => {
+        cancelPendingSource = () => reject(new DOMException("Open cancelled", "AbortError"));
+      })]);
       checkOpen(request);
+      cancelPendingSource = undefined;
       if (!/\.(xlsx|xls|csv)$/i.test(file.name)) throw new Error(t("请选择 .xlsx、.xls 或 .csv 文件。"));
+      stage.textContent = /\.csv$/i.test(file.name) ? t("正在打开 CSV…") : t("正在解析 Excel…");
       await workspace.loadFile(file);
       checkOpen(request);
+      finishOpen();
       const warnings = workspace.workbook.importWarnings.map((warning) => t(warning));
       if (warnings.length) {
         if (options.onImportWarnings) options.onImportWarnings(warnings);
         else if (/\.xlsx$/i.test(file.name)) window.alert(warnings.join("\n"));
-        else window.alert(t("已打开旧版 Excel 工作簿。以下内容在查看或保存为 .xlsx 时可能有变化：\n\n{0}", warnings.join("\n")));
+        else window.alert(t("已打开旧版 Excel 工作簿。以下内容在查看或保存为 .xls 时可能有变化：\n\n{0}", warnings.join("\n")));
       }
     } finally {
-      if (statusRequest === saveRequest) statusBar.setSaveStatus("");
+      if (request === openRequest) finishOpen();
+      if (statusRequest === saveRequest) restoreStatus();
     }
   }
 
@@ -378,47 +505,116 @@ export function createSpreadsheet(container: HTMLElement, options: SpreadsheetOp
     apply(options);
   }
 
-  async function exportFile(): Promise<File> {
+  async function createFile() {
     if (listeners.signal.aborted) throw new DOMException("The editor was destroyed", "AbortError");
+    if (opening) throw new Error(t("正在打开工作簿，请稍后再保存。"));
     if (workspace.isReadOnly()) throw new Error(t("当前处于只读模式。"));
-    formulaBar.commitIfEditing();
-    workspace.commitEdit("none");
+    const request = openRequest;
+    const lock = lockVersion;
+    const checkExport = () => {
+      checkOpen(request);
+      if (lock !== lockVersion || workspace.isReadOnly()) throw new DOMException("The operation was cancelled", "AbortError");
+    };
+    if (!formulaBar.commitIfEditing() || !workspace.commitEdit("none")) {
+      throw new RejectedEditError(t("单元格编辑未通过验证，保存已取消。"));
+    }
+    checkExport();
+    // XLSX writes cells and metadata in separate async passes. Never deliver
+    // bytes from different revisions, or warnings from a superseded export.
+    const version = revision;
+    const warnings: string[] = [];
+    const name = workspace.caption;
+    let file: File;
     if (workspace.saveFormat === "csv") {
       const csv = workspace.exportCsv();
-      return new File([csv], workspace.caption, { type: csv.type });
+      file = new File([csv], name, { type: csv.type });
+    } else if (workspace.saveFormat === "xls") {
+      const xls = await workspace.exportXls(items => warnings.push(...items));
+      file = new File([xls], name, { type: "application/vnd.ms-excel" });
+    } else {
+      const xlsx = await workspace.exportXlsx();
+      file = new File([xlsx], name.replace(/\.(xlsx|xls|csv)$/i, "") + ".xlsx",
+        { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
     }
-    const name = workspace.caption.replace(/\.(xlsx|xls|csv)$/i, "") + ".xlsx";
-    const xlsx = await workspace.exportXlsx();
-    if (listeners.signal.aborted) throw new DOMException("The editor was destroyed", "AbortError");
-    return new File([xlsx], name, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    checkExport();
+    if (revision !== version) throw new Error(t("生成文件时工作簿已更改，请重新保存。"));
+    return { file, warnings, version, checkExport };
   }
 
-  let statusTimer = 0;
+  async function exportFile(): Promise<File> {
+    const { file, warnings, checkExport } = await createFile();
+    checkExport();
+    if (warnings.length && options.onExportWarnings) {
+      options.onExportWarnings(warnings);
+      checkExport();
+    }
+    return file;
+  }
 
   async function saveWorkbook(): Promise<void> {
-    if (workspace.isReadOnly()) return;
+    if (opening || workspace.isReadOnly()) return;
     const csv = workspace.saveFormat === "csv";
     if (csv && workspace.workbook.sheets.length > 1 &&
       !window.confirm(t("CSV 只保存当前工作表「{0}」的值。是否继续？", workspace.sheet().name))) return;
-    const request = ++saveRequest;
+    const request = supersedeSave();
     statusBar.setSaveStatus(csv ? "正在生成 CSV…" : "正在生成 Excel…");
     try {
-      const file = await exportFile();
+      const { file, warnings, version, checkExport } = await createFile();
       if (request !== saveRequest || listeners.signal.aborted) return;
-      if (options.onSave) await options.onSave(file);
-      else downloadFile(file);
-      if (request === saveRequest && !listeners.signal.aborted) {
-        statusBar.setSaveStatus(options.onSave ? "已保存" : "已开始下载");
-        window.clearTimeout(statusTimer);
-        statusTimer = window.setTimeout(() => {
-          if (request === saveRequest) statusBar.setSaveStatus("");
-        }, 4000);
+      // An upload handed to the host cannot be revoked. Wait for it to settle
+      // before delivering a newer file to the same destination.
+      const previous = uploads.get(file.name);
+      if (previous) {
+        statusBar.setSaveStatus("等待上一次保存完成…");
+        await new Promise<void>(resolve => {
+          releaseWaiter = resolve;
+          previous.then(resolve, resolve);
+        });
+        if (request !== saveRequest || listeners.signal.aborted) return;
+        releaseWaiter = undefined;
       }
+      checkExport();
+      if (warnings.length) {
+        if (options.onExportWarnings) options.onExportWarnings(warnings);
+        else if (!window.confirm(t("以下内容可能无法完整写入 XLS：\n\n{0}\n\n是否继续保存？", warnings.join("\n")))) {
+          restoreStatus();
+          return;
+        }
+      }
+      // Warning handlers can synchronously open another workbook, lock or destroy the editor.
+      if (request !== saveRequest || listeners.signal.aborted) return;
+      checkExport();
+      if (options.onSave) {
+        statusBar.setSaveStatus("正在保存…");
+        const upload = Promise.resolve(options.onSave(file));
+        uploads.set(file.name, upload);
+        try {
+          await upload;
+        } finally {
+          uploads.delete(file.name);
+        }
+      } else downloadFile(file);
+      if (request !== saveRequest || listeners.signal.aborted) return;
+      // A multi-sheet CSV download only contains the active sheet.
+      if (version === revision && !(csv && workspace.workbook.sheets.length > 1)) dirty = false;
+      if (hasChanges()) {
+        restoreStatus();
+        return;
+      }
+      statusBar.setSaveStatus(options.onSave ? "已保存" : "已开始下载");
+      statusTimer = window.setTimeout(() => {
+        statusTimer = 0;
+        restoreStatus();
+      }, 4000);
     } catch (error) {
       if (request !== saveRequest || listeners.signal.aborted) return;
+      if (workspace.isReadOnly() && error instanceof DOMException && error.name === "AbortError") {
+        restoreStatus();
+        return;
+      }
       statusBar.setSaveStatus("保存失败", true);
       if (options.onError) options.onError(error);
-      else window.alert(error instanceof Error ? error.message : t("保存工作簿失败。"));
+      else if (!(error instanceof RejectedEditError)) window.alert(error instanceof Error ? error.message : t("保存工作簿失败。"));
     }
   }
 
@@ -430,8 +626,9 @@ export function createSpreadsheet(container: HTMLElement, options: SpreadsheetOp
     setToolbarButtons: (buttons) => { if (!listeners.signal.aborted) ribbon.setToolbarButtons(buttons); },
     destroy: () => {
       if (listeners.signal.aborted) return;
+      supersedeSave();
+      finishOpen();
       listeners.abort();
-      window.clearTimeout(statusTimer);
       tabs.destroy();
       statusBar.destroy();
       ribbon.destroy();

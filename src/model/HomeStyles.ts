@@ -1,3 +1,8 @@
+import type ExcelJS from "exceljs";
+import { translateFormula } from "../edit/fillSeries";
+import { Evaluator, supportedExpression } from "../formula/Evaluator";
+import { Parser } from "../formula/Parser";
+import { Lexer } from "../formula/Lexer";
 import { cellDisplay, type Cell } from "./Cell";
 import { CellRange } from "./CellRange";
 import type { Sheet } from "./Sheet";
@@ -18,7 +23,10 @@ export const TABLE_STYLE_PRESETS = [
 
 export type ConditionalRule = {
   ref: string;
-  kind: "greaterThan" | "lessThan" | "equal" | "between" | "text" | "duplicate" | "colorScale";
+  kind: "greaterThan" | "lessThan" | "equal" | "between" | "text" | "duplicate" | "colorScale" | "expression" | "native";
+  native?: ExcelJS.ConditionalFormattingRule;
+  stopIfTrue?: boolean;
+  sourcePriority?: number;
   first?: number | string;
   second?: number;
   scope?: string;
@@ -53,6 +61,7 @@ export function displayStyleForSheet(sheet: Sheet): (ri: number, ci: number) => 
     return (ri, ci) => sheet.getCellStyle(ri, ci);
   }
   const tables = sheet.styledTables.map((table) => ({ ...table, range: CellRange.valueOf(table.ref) }));
+  let evaluator: Evaluator | undefined;
   const rules = sheet.conditionalRules.map((rule) => ({
     rule,
     range: CellRange.valueOf(rule.ref),
@@ -75,25 +84,61 @@ export function displayStyleForSheet(sheet: Sheet): (ri: number, ci: number) => 
       }
     }
     const cell = sheet.getCell(ri, ci);
+    // Higher priority wins per property. Only stopIfTrue blocks all later rules.
+    let filled = false, colored = false, bold = false, italic = false, strike = false;
     for (const entry of rules) {
-      if (!entry.range.includes(ri, ci) || !cell) continue;
-      if (entry.rule.kind === "colorScale") {
-        if (typeof cell.value !== "number" || !entry.rule.stops) continue;
+      if (!entry.range.includes(ri, ci) || entry.rule.kind === "native") continue;
+      if (entry.rule.kind === "expression") {
+        const formula = translateFormula("=" + entry.rule.first, ri - entry.range.sri, ci - entry.range.sci, sheet.name);
+        try {
+          evaluator ??= new Evaluator(sheet, [sheet], new Set(), { dirty: new Set(), computed: new Set() });
+          const ast = new Parser(new Lexer(formula.slice(1)).tokenize()).parse();
+          if (!supportedExpression(ast)) continue;
+          const result = evaluator.evaluate(ast);
+          if (result !== true && !(typeof result === "number" && result !== 0)) continue;
+        } catch {
+          continue;
+        }
+      } else if (entry.rule.kind === "colorScale") {
+        if (filled || typeof cell?.value !== "number" || !entry.rule.stops) continue;
         entry.scale ??= colorScaleThresholds(sheet, entry.range, entry.rule.stops);
         const shade = colorScaleFill(cell.value, entry.scale);
-        if (!shade) continue;
-        style.bgcolor = shade;
-        break;
+        if (shade) {
+          style.bgcolor = shade;
+          filled = true;
+        }
+        continue;
+      } else {
+        if (!cell) continue;
+        if (entry.rule.kind === "duplicate") {
+          const scope = entry.rule.scope ? CellRange.valueOf(entry.rule.scope) : entry.range;
+          entry.counts ??= duplicateCounts(sheet, scope);
+        }
+        if (!matches(entry.rule, cell, style, entry.counts)) continue;
       }
-      if (entry.rule.kind === "duplicate") {
-        const scope = entry.rule.scope ? CellRange.valueOf(entry.rule.scope) : entry.range;
-        entry.counts ??= duplicateCounts(sheet, scope);
+      const rule = entry.rule;
+      const font = rule.native?.style?.font;
+      if (!bold && font?.bold !== undefined) {
+        style.font = { ...style.font, bold: font.bold };
+        bold = true;
       }
-      if (matches(entry.rule, cell, style, entry.counts)) {
-        style.bgcolor = entry.rule.fill ?? "#fce0e4";
-        style.color = entry.rule.color ?? "#992037";
-        break;
+      if (!italic && font?.italic !== undefined) {
+        style.font = { ...style.font, italic: font.italic };
+        italic = true;
       }
+      if (!strike && font?.strike !== undefined) {
+        style.strike = font.strike;
+        strike = true;
+      }
+      if (!colored && (rule.color || (rule.kind !== "expression" && !rule.native))) {
+        style.color = rule.color ?? "#992037";
+        colored = true;
+      }
+      if (!filled && (rule.fill || (rule.kind !== "expression" && !rule.native))) {
+        style.bgcolor = rule.fill ?? "#fce0e4";
+        filled = true;
+      }
+      if (rule.stopIfTrue) break;
     }
     return style;
   };
@@ -198,6 +243,11 @@ export function readConditionalRules(value: unknown): ConditionalRule[] {
   return value.flatMap((item): ConditionalRule[] => {
     if (!item || typeof item.ref !== "string" || !parseHomeRange(item.ref)) return [];
     const { kind, first, second } = item;
+    const metadata = {
+      ...(item.stopIfTrue === true && { stopIfTrue: true }),
+      ...(item.native && typeof item.native === "object" && { native: item.native }),
+    };
+    if (kind === "native" && metadata.native) return [{ ref: item.ref, kind, ...metadata }];
     if (kind === "colorScale" && Array.isArray(item.stops) && [2, 3].includes(item.stops.length)) {
       const stops: ColorScaleStop[] = [];
       for (const stop of item.stops) {
@@ -207,14 +257,14 @@ export function readConditionalRules(value: unknown): ConditionalRule[] {
         else if (["num", "percent", "percentile"].includes(type) && Number.isFinite(value)) stops.push({ type, value, color });
         else return [];
       }
-      return [{ ref: item.ref, kind, stops }];
+      return [{ ref: item.ref, kind, stops, ...metadata }];
     }
-    const valid = kind === "duplicate" || (kind === "text" && typeof first === "string" && !!first)
+    const valid = kind === "duplicate" || ((kind === "text" || kind === "expression") && typeof first === "string" && !!first)
       || (["equal", "greaterThan", "lessThan", "between"].includes(kind)
         && Number.isFinite(first) && (kind !== "between" || Number.isFinite(second)));
     if (!valid) return [];
     return [{
-      ref: item.ref, kind, first, second,
+      ref: item.ref, kind, first, second, ...metadata,
       scope: typeof item.scope === "string" && parseHomeRange(item.scope) ? item.scope : undefined,
       color: /^#[\da-f]{6}$/i.test(item.color) ? item.color : undefined,
       fill: /^#[\da-f]{6}$/i.test(item.fill) ? item.fill : undefined,
@@ -261,12 +311,15 @@ export function clearRulesInRanges(rules: ConditionalRule[], ranges: CellRange[]
     return remaining.map((range) => ({
       ...rule,
       ref: range.toString(),
+      ...(rule.kind === "expression" && {
+        first: translateFormula("=" + rule.first, range.sri - original.sri, range.sci - original.sci, "").slice(1),
+      }),
       scope: rule.kind === "duplicate" ? rule.scope ?? rule.ref : undefined,
     }));
   });
 }
 
-function subtractRange(source: CellRange, cut: CellRange): CellRange[] {
+export function subtractRange(source: CellRange, cut: CellRange): CellRange[] {
   if (!source.intersects(cut)) return [source];
   const top = Math.max(source.sri, cut.sri);
   const bottom = Math.min(source.eri, cut.eri);

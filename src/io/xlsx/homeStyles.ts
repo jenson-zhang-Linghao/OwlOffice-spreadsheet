@@ -1,4 +1,5 @@
 import type ExcelJS from "exceljs";
+import { translateFormula } from "../../edit/fillSeries";
 import { CellRange } from "../../model/CellRange";
 import { parseHomeRange, readConditionalRules, readStyledTables, type ConditionalRule } from "../../model/HomeStyles";
 import type { Sheet } from "../../model/Sheet";
@@ -7,6 +8,15 @@ import { cssToArgb, excelColorToCss } from "./excelColor";
 
 type ExcelTableModel = { name: string; tableRef: string; headerRow: boolean; totalsRow: boolean; style?: ExcelJS.TableStyleProperties };
 
+function ruleColors(rule: ExcelJS.ConditionalFormattingRule) {
+  const style = rule.style;
+  const color = style?.font?.color ? excelColorToCss(style.font.color, "#992037") : undefined;
+  const pattern = style?.fill?.type === "pattern" ? style.fill : undefined;
+  const background = pattern?.fgColor ?? pattern?.bgColor;
+  const fill = background ? excelColorToCss(background, "#fce0e4") : undefined;
+  return { color, fill };
+}
+
 export function readHomeStyles(worksheet: ExcelJS.Worksheet, sheet: Sheet): void {
   // The worksheet model also rebuilds the complete cell data. Read just the style metadata.
   const { conditionalFormattings = [] } = worksheet as ExcelJS.Worksheet & {
@@ -14,6 +24,19 @@ export function readHomeStyles(worksheet: ExcelJS.Worksheet, sheet: Sheet): void
   };
   const tables = worksheet.getTables() as unknown as { model: ExcelTableModel }[];
   const rules = conditionalFormattings.flatMap(({ ref, rules }) => rules.flatMap<ConditionalRule & { priority: number }>((rule) => {
+    const areas = ref.trim().split(/\s+/).map((address) => address.replaceAll("$", ""));
+    if (areas.length > 1 && rule.type === "expression" && rule.formulae?.[0]) {
+      // Excel evaluates relative references from the first area's top-left cell.
+      const origin = parseHomeRange(areas[0]);
+      if (!origin || !areas.every(parseHomeRange)) return [];
+      const formula = "=" + String(rule.formulae[0]).replace(/^=/, "");
+      return areas.map((area) => {
+        const start = CellRange.valueOf(area);
+        const first = translateFormula(formula, start.sri - origin.sri, start.sci - origin.sci, sheet.name).slice(1);
+        return { ref: area, kind: "expression" as const, first, native: rule, priority: rule.priority, ...ruleColors(rule) };
+      });
+    }
+    if (areas.length === 1) ref = areas[0];
     if (!parseHomeRange(ref)) return [];
     if (rule.type === "colorScale") {
       const stops = rule.cfvo?.map(({ type, value }, i) => ({
@@ -21,16 +44,17 @@ export function readHomeStyles(worksheet: ExcelJS.Worksheet, sheet: Sheet): void
       }));
       return readConditionalRules([{ ref, kind: "colorScale", stops }]).map((entry) => ({ ...entry, priority: rule.priority }));
     }
-    const style = rule.style;
-    const color = style?.font?.color ? excelColorToCss(style.font.color, "#992037") : undefined;
-    const fill = style?.fill?.type === "pattern" && style.fill.fgColor ? excelColorToCss(style.fill.fgColor, "#fce0e4") : undefined;
-    if (rule.type === "cellIs" && rule.operator) {
+    const { color, fill } = ruleColors(rule);
+    if (rule.type === "cellIs" && (rule.operator === "greaterThan" || rule.operator === "lessThan"
+        || rule.operator === "equal" || rule.operator === "between")) {
       const first = Number(rule.formulae?.[0]);
       const second = rule.operator === "between" ? Number(rule.formulae?.[1]) : undefined;
-      return [{ ref, kind: rule.operator, first, second, color, fill, priority: rule.priority }];
+      if (Number.isFinite(first) && (rule.operator !== "between" || Number.isFinite(second))) {
+        return [{ ref, kind: rule.operator, first, second, color, fill, native: rule, priority: rule.priority }];
+      }
     }
     if (rule.type === "containsText" && rule.operator === "containsText") {
-      return [{ ref, kind: "text", first: rule.text, color, fill, priority: rule.priority }];
+      return [{ ref, kind: "text", first: rule.text, color, fill, native: rule, priority: rule.priority }];
     }
     if (rule.type === "expression") {
       const formula = String(rule.formulae?.[0] ?? "");
@@ -45,10 +69,12 @@ export function readHomeStyles(worksheet: ExcelJS.Worksheet, sheet: Sheet): void
         const first = match[1].replace(/""/g, '"').replace(/~([~*?])/g, "$1");
         return [{ ref, kind: "text", first, color, fill, priority: rule.priority }];
       }
+      if (formula) return [{ ref, kind: "expression", first: formula.replace(/^=/, ""), color, fill, native: rule, priority: rule.priority }];
     }
-    return [];
+    return [{ ref, kind: "native", native: rule, priority: rule.priority }];
   }));
-  sheet.conditionalRules = readConditionalRules(rules.sort((a, b) => a.priority - b.priority));
+  sheet.conditionalRules = rules.sort((a, b) => a.priority - b.priority).flatMap((rule) =>
+    readConditionalRules([rule]).map((entry) => ({ ...entry, sourcePriority: rule.priority })));
   sheet.styledTables = readStyledTables(tables.flatMap(({ model: table }) => {
     const range = parseHomeRange(table.tableRef);
     if (!range || (table.totalsRow && range.rowCount() < 2)) return [];
@@ -107,6 +133,7 @@ export function writeHomeStyles(worksheet: ExcelJS.Worksheet, sheet: Sheet, tabl
 }
 
 function writeRule(rule: ConditionalRule, range: CellRange, priority: number): ExcelJS.ConditionalFormattingRule | undefined {
+  if (rule.kind === "native") return rule.native && { ...rule.native, priority };
   if (rule.kind === "colorScale") {
     if (!rule.stops) return undefined;
     return {
@@ -115,10 +142,16 @@ function writeRule(rule: ConditionalRule, range: CellRange, priority: number): E
       color: rule.stops.map(({ color }) => ({ argb: cssToArgb(color) })),
     };
   }
-  const style: Partial<ExcelJS.Style> = {
-    font: { color: { argb: cssToArgb(rule.color ?? "#992037") } },
-    fill: { type: "pattern", pattern: "solid", fgColor: { argb: cssToArgb(rule.fill ?? "#fce0e4") } },
-  };
+  const style: Partial<ExcelJS.Style> = { ...rule.native?.style };
+  const defaults = !rule.native && rule.kind !== "expression";
+  const color = rule.color ?? (defaults ? "#992037" : undefined);
+  const fill = rule.fill ?? (defaults ? "#fce0e4" : undefined);
+  const original = rule.native && ruleColors(rule.native);
+  if (color && color !== original?.color) style.font = { ...style.font, color: { argb: cssToArgb(color) } };
+  if (fill && fill !== original?.fill) style.fill = { type: "pattern", pattern: "solid", fgColor: { argb: cssToArgb(fill) } };
+  if (rule.kind === "expression") {
+    return { type: "expression", formulae: [String(rule.first)], style, priority };
+  }
   if (rule.kind === "duplicate") {
     return { type: "expression", formulae: [duplicateFormula(range, rule.scope ? CellRange.valueOf(rule.scope) : range)], priority, style };
   }

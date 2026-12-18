@@ -1,7 +1,7 @@
 import { t } from "../../i18n/locale";
 import { RibbonIcons } from "./RibbonIcons";
 
-export function overflowRibbonMarkup(tab: "home" | "insert" | "layout" | "view" | "formula" | "review", content: string): string {
+export function overflowRibbonMarkup(tab: "home" | "insert" | "layout" | "view" | "formula" | "data" | "review", content: string): string {
   return `<div class="ho-sheet-ribbon-${tab}${tab === "home" ? " is-on" : ""}" data-ribbon-overflow>
     <div class="ho-sheet-home-scroll">${content}</div>
     <button type="button" class="ho-sheet-home-overflow" aria-label="${t("查看更多命令")}" title="${t("查看更多命令")}" hidden>

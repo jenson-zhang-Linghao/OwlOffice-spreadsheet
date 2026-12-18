@@ -38,7 +38,7 @@ function sheetStatistics(sheet: Sheet) {
     notes,
     comments,
     tables: sheet.styledTables.length,
-    charts: sheet.charts.length,
+    charts: sheet.charts.length + sheet.xlsCharts.filter(chart => !chart.preview).length,
     images: sheet.images.size(),
   };
 }

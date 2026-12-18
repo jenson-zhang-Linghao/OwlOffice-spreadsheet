@@ -1,5 +1,6 @@
 import { getLocale, t, type Locale } from "../i18n/locale";
-import { CHART_COLORS, chartDataForKind, comboColumns, type ChartAxisFormat, type ChartData, type ChartFormat, type ChartSeriesFormat, type SheetChart } from "../model/SheetChart";
+import { CHART_COLORS, chartDataForKind, comboColumns, seriesLabels, supportsChartAnalysis, type ChartAxisFormat, type ChartData, type ChartFormat, type ChartSeriesFormat, type SheetChart } from "../model/SheetChart";
+import { chartTrends, type TrendCurve } from "../model/ChartTrend";
 import { formatCellValue } from "../model/NumberFormat";
 
 const INK = "#17342c";
@@ -21,6 +22,7 @@ export function paintChart(
   input: ChartData,
   width: number,
   height: number,
+  fits = chartTrends(chart, input),
 ): void {
   ctx.save();
   ctx.beginPath();
@@ -64,10 +66,37 @@ export function paintChart(
     }
   }
   if (chart.kind === "pie" || chart.kind === "doughnut") {
-    paintPie(ctx, data, chart.kind, { x: content.x + 14, y: content.y, w: content.w - 28, h: content.h - 14 });
+    paintPie(ctx, data, chart.kind, chart.format, { x: content.x + 14, y: content.y, w: content.w - 28, h: content.h - 14 });
   } else if (chart.kind === "radar") {
     paintRadar(ctx, data, content, chart.format);
   } else {
+    fits.forEach((fit, index) => {
+      const entry = data.series[index];
+      const style = chart.format?.series?.[index];
+      if (!fit || !style || content.h < 110) return;
+      const parts: string[] = [];
+      if (style.showEquation) parts.push(...fit.equation.split(/ (?=[+−] )/));
+      if (style.showRSquared && fit.rSquared !== undefined) parts.push(`R² = ${Number(fit.rSquared.toPrecision(5))}`);
+      if (!parts.length) return;
+      if (data.series.length > 1) parts.unshift(entry.unnamedIndex ? t("系列 {0}", entry.unnamedIndex) : entry.name);
+      const font = "600 11px system-ui";
+      ctx.font = font;
+      const width = content.w - 14;
+      const lines = [""];
+      for (const word of parts) {
+        const last = lines.length - 1;
+        const space = word.startsWith("R²") || word.startsWith("y =") ? "   " : " ";
+        const text = lines[last] ? lines[last] + space + word : word;
+        if (lines[last] && ctx.measureText(text).width > width) lines.push(word);
+        else lines[last] = text;
+      }
+      for (const text of lines) {
+        if (content.h < 90) break;
+        label(ctx, text, content.x + content.w / 2, content.y + 6, width, "center", colorAt(index, chart.format), font);
+        content.y += 16;
+        content.h -= 16;
+      }
+    });
     const left = chart.kind === "bar" ? Math.min(110, Math.max(56, content.w * 0.24)) : 54;
     const dual = chart.kind === "combo" && chart.secondary;
     const vertical = chart.kind === "bar" ? chart.format?.xAxis : chart.format?.valueAxis;
@@ -86,7 +115,7 @@ export function paintChart(
     };
     if (vertical?.title) verticalTitle(vertical.title, content.x + 10);
     if (dual && chart.format?.secondaryAxis?.title) verticalTitle(chart.format.secondaryAxis.title, content.x + content.w - 10);
-    paintCartesian(ctx, chart, data, plot);
+    paintCartesian(ctx, chart, data, plot, fits);
   }
   ctx.restore();
 }
@@ -124,17 +153,68 @@ function paintLegend(
   return 25;
 }
 
-function paintPie(ctx: CanvasRenderingContext2D, data: ChartData, kind: "pie" | "doughnut", p: Plot): void {
+// Draw labels after all series, so later bars, fills and markers cannot cover them.
+function dataLabels(ctx: CanvasRenderingContext2D, chart: Pick<ChartAppearance, "kind" | "format">, data: ChartData, p: Plot) {
+  const labels: Array<Plot & { text: string }> = [];
+  const flags = data.series.map((_, i) => {
+    const options = seriesLabels(chart.format, i, chart.kind);
+    return Object.keys(options).length ? options : undefined;
+  });
+  // Sample across dense series rather than filling the preview with the first points.
+  const capacity = Math.max(1, Math.min(256, Math.floor(p.w * p.h / 400)));
+  const strides = data.series.map(entry => Math.ceil(entry.values.length / capacity));
+  const font = "500 11px system-ui";
+  return {
+    add(index: number, point: number, x: number, y: number, axis?: ChartAxisFormat, fraction?: number) {
+      const options = flags[index];
+      if (!options || point % strides[index] !== 0 || p.h < 16 || p.w < 20 || labels.length >= capacity) return;
+      const entry = data.series[index];
+      const value = entry.values[point];
+      if (value == null) return;
+      const parts: string[] = [];
+      if (options.showSeriesName) parts.push(entry.unnamedIndex ? t("系列 {0}", entry.unnamedIndex) : entry.name);
+      if (options.showCategory) parts.push(entry.categoryLabels?.[point] ?? data.labels[point] ?? "");
+      if (options.showValues) parts.push(axis?.numberFormat ? formatCellValue(value, axis.numberFormat) : String(value));
+      if (options.showPercent && fraction !== undefined) parts.push(`${Math.round(fraction * 100)}%`);
+      const size = entry.sizes?.[point];
+      if (options.showBubbleSize && size != null) parts.push(String(size));
+      const text = parts.filter(Boolean).join(", ");
+      if (!text) return;
+      ctx.font = font;
+      const w = Math.min(p.w, 160, ctx.measureText(text.slice(0, 160)).width + 8);
+      const left = Math.min(p.x + p.w - w, Math.max(p.x, x - w / 2));
+      for (const offset of [0, -16, 16]) {
+        const top = Math.min(p.y + p.h - 15, Math.max(p.y, y - 7.5 + offset));
+        if (labels.some(box => top < box.y + box.h && top + 15 > box.y && left < box.x + box.w && left + w > box.x)) continue;
+        labels.push({ x: left, y: top, w, h: 15, text });
+        break;
+      }
+    },
+    paint() {
+      for (const { x, y, w, h, text } of labels) {
+        ctx.fillStyle = "rgba(255,255,255,0.9)";
+        ctx.fillRect(x, y, w, h);
+        label(ctx, text, x + w / 2, y + h / 2, w - 6, "center", INK, font);
+      }
+    },
+  };
+}
+
+function paintPie(ctx: CanvasRenderingContext2D, data: ChartData, kind: "pie" | "doughnut", format: ChartFormat | undefined, p: Plot): void {
+  const labels = dataLabels(ctx, { kind, format }, data, p);
   const outer = Math.max(4, Math.min(p.w, p.h) / 2 - 5);
   const inner = kind === "doughnut" ? outer * 0.52 : 0;
   const thickness = (outer - inner) / data.series.length;
   data.series.forEach(({ values }, index) => {
     const hole = inner + thickness * index;
-    paintRing(ctx, values, p, hole, hole + thickness);
+    paintRing(ctx, values, p, hole, hole + thickness, (point, x, y, fraction) =>
+      labels.add(index, point, x, y, format?.valueAxis, fraction));
   });
+  labels.paint();
 }
 
-function paintRing(ctx: CanvasRenderingContext2D, values: Array<number | null>, p: Plot, hole: number, radius: number): void {
+function paintRing(ctx: CanvasRenderingContext2D, values: Array<number | null>, p: Plot, hole: number, radius: number,
+  addLabel: (point: number, x: number, y: number, fraction: number) => void): void {
   const maximum = values.reduce<number>((max, value) => Math.max(max, value ?? 0), 0);
   const total = values.reduce<number>((sum, value) => sum + (value ?? 0) / maximum, 0);
   const cx = p.x + p.w / 2;
@@ -154,18 +234,16 @@ function paintRing(ctx: CanvasRenderingContext2D, values: Array<number | null>, 
     ctx.strokeStyle = FOREGROUND;
     ctx.lineWidth = 1.5;
     ctx.stroke();
-    if (fraction >= 0.08 && radius >= 40 && radius - hole >= 16) {
-      const middle = (start + end) / 2;
-      const distance = (hole + radius) * 0.52;
-      label(ctx, `${Math.round(fraction * 100)}%`, cx + Math.cos(middle) * distance,
-        cy + Math.sin(middle) * distance, 40, "center", FOREGROUND, "600 10px system-ui");
-    }
+    const middle = (start + end) / 2;
+    const distance = hole ? (hole + radius) / 2 : radius * 0.62;
+    addLabel(index, cx + Math.cos(middle) * distance, cy + Math.sin(middle) * distance, fraction);
     start = end;
   });
 }
 
-function paintCartesian(ctx: CanvasRenderingContext2D, chart: ChartAppearance, data: ChartData, p: Plot): void {
+function paintCartesian(ctx: CanvasRenderingContext2D, chart: ChartAppearance, data: ChartData, p: Plot, fits: Array<TrendCurve | undefined>): void {
   const { kind, format, grouping } = chart;
+  const labels = dataLabels(ctx, chart, data, p);
   const horizontal = kind === "bar";
   const bubble = kind === "bubble";
   const scatter = kind === "scatter" || bubble;
@@ -173,14 +251,16 @@ function paintCartesian(ctx: CanvasRenderingContext2D, chart: ChartAppearance, d
   const columns = kind === "combo" ? comboColumns(chart, data.series.length) : data.series.length;
   const dual = kind === "combo" && chart.secondary;
   const primary = dual ? data.series.slice(0, columns) : data.series;
+  const canAnalyze = supportsChartAnalysis(kind, grouping);
   const limits = (entries: ChartData["series"], offset = 0) => entries.flatMap((entry, i) => {
     const percent = format?.series?.[offset + i]?.errorPercent;
-    if (!percent || horizontal) return entry.values;
-    return entry.values.flatMap((value) => {
+    const trend = fits[offset + i]?.samples ?? [];
+    if (!percent || !canAnalyze) return trend.length ? entry.values.concat(trend) : entry.values;
+    return trend.concat(entry.values.flatMap((value) => {
       if (value === null) return [];
       const delta = Math.abs(value) * (percent / 100);
       return Number.isFinite(delta) ? [value - delta, value + delta] : [value];
-    });
+    }));
   });
   const rightScale = dual ? axis(limits(data.series.slice(columns), columns), true, format?.secondaryAxis) : undefined;
   const stacks = grouping ? stackedSeries(data, grouping === "percentStacked") : undefined;
@@ -242,10 +322,11 @@ function paintCartesian(ctx: CanvasRenderingContext2D, chart: ChartAppearance, d
   ctx.beginPath();
   ctx.rect(p.x - 3, p.y - 3, p.w + 6, p.h + 6);
   ctx.clip();
+  const overlays: Array<() => void> = [];
   data.series.forEach((series, index) => {
     const color = colorAt(index, format);
     const style = format?.series?.[index];
-    const analysis = !stacks && !horizontal && (style?.linearTrend || style?.errorPercent);
+    const analysis = canAnalyze && (fits[index] || style?.errorPercent);
     if (kind === "column" || kind === "bar" || (kind === "combo" && index < columns)) {
       const centers: ChartPoint[] = [];
       const bar = band * 0.76 / (stacks ? 1 : columns);
@@ -260,13 +341,10 @@ function paintCartesian(ctx: CanvasRenderingContext2D, chart: ChartAppearance, d
         ctx.fillStyle = color;
         if (horizontal) ctx.fillRect(Math.min(start, end), loc, Math.abs(start - end), Math.max(0.5, bar - 1));
         else ctx.fillRect(loc, Math.min(start, end), Math.max(0.5, bar - 1), Math.abs(start - end));
-        if (format?.showValues) {
-          const mid = (start + end) / 2;
-          label(ctx, formatTick(value, format.valueAxis), horizontal ? mid : loc + bar / 2,
-            horizontal ? loc + bar / 2 : mid, horizontal ? Math.abs(end - start) : bar, "center", FOREGROUND);
-        }
+        const mid = (start + end) / 2;
+        labels.add(index, point, horizontal ? mid : loc + bar / 2, horizontal ? loc + bar / 2 : mid, format?.valueAxis);
       });
-      if (analysis) paintAnalysis(ctx, centers, style!, color, yScale, p);
+      if (analysis) overlays.push(() => paintAnalysis(ctx, centers, style!, color, yScale, p, fits[index]));
       return;
     }
     const scale = rightScale && index >= columns ? rightScale : yScale;
@@ -287,7 +365,7 @@ function paintCartesian(ctx: CanvasRenderingContext2D, chart: ChartAppearance, d
         ctx.strokeStyle = color;
         ctx.lineWidth = 1;
         ctx.stroke();
-        if (format?.showValues) label(ctx, formatTick(value, valueFormat), x, y, r * 2, "center", INK);
+        labels.add(index, point, x, y, valueFormat);
       });
       return;
     }
@@ -299,10 +377,11 @@ function paintCartesian(ctx: CanvasRenderingContext2D, chart: ChartAppearance, d
       } else {
         const stack = stacks?.series[index][point];
         const y = p.y + (1 - scale.locate(stack?.end ?? value)) * p.h;
+        labels.add(index, point, x, y - 10, scale === rightScale ? format?.secondaryAxis : format?.valueAxis);
         segments[segments.length - 1].push({ x, y, bottom: stack ? valueY(stack.start) : base, value });
       }
     });
-    if (analysis) paintAnalysis(ctx, segments.flat(), style!, color, scale, p);
+    if (analysis) overlays.push(() => paintAnalysis(ctx, segments.flat(), style!, color, scale, p, fits[index]));
     for (const segment of segments) {
       if (!segment.length) continue;
       ctx.fillStyle = color;
@@ -343,20 +422,16 @@ function paintCartesian(ctx: CanvasRenderingContext2D, chart: ChartAppearance, d
           ctx.fill();
         }
       }
-      if (format?.showValues) {
-        for (const { x, y, value } of segment) {
-          label(ctx, formatTick(value, scale === rightScale ? format.secondaryAxis : valueFormat),
-            x, Math.max(p.y + 6, y - 10), 56, "center", INK);
-        }
-      }
     }
   });
+  for (const draw of overlays) draw();
+  labels.paint();
   ctx.restore();
 }
 
 type ChartPoint = { x: number; y: number; value: number };
 
-function paintAnalysis(ctx: CanvasRenderingContext2D, points: ChartPoint[], style: ChartSeriesFormat, color: string, scale: Axis, p: Plot): void {
+function paintAnalysis(ctx: CanvasRenderingContext2D, points: ChartPoint[], style: ChartSeriesFormat, color: string, scale: Axis, p: Plot, fit?: TrendCurve): void {
   if (style.errorPercent) {
     for (const { x, y, value } of points) {
       const half = Math.abs(value / scale.factor) * (style.errorPercent / 100) * p.h / (scale.high - scale.low);
@@ -365,24 +440,22 @@ function paintAnalysis(ctx: CanvasRenderingContext2D, points: ChartPoint[], styl
       for (const cap of [y - half, y + half]) line(ctx, x - 3, cap, x + 3, cap, MUTED);
     }
   }
-  if (!style.linearTrend || points.length < 2) return;
-  // Both axes are linear so least squares also works in plot coordinates.
-  let left = Infinity, right = -Infinity, meanX = 0, meanY = 0;
-  for (const { x, y } of points) {
+  if (!fit || points.length < 2) return;
+  let left = Infinity, right = -Infinity;
+  for (const { x } of points) {
     left = Math.min(left, x);
     right = Math.max(right, x);
-    meanX += x / points.length;
-    meanY += y / points.length;
   }
-  let covariance = 0, variance = 0;
-  for (const { x, y } of points) {
-    covariance += (x - meanX) * (y - meanY);
-    variance += (x - meanX) ** 2;
-  }
-  if (!variance) return;
-  const predict = (x: number) => meanY + (x - meanX) * covariance / variance;
+  const screenY = (value: number) => p.y + (1 - scale.locate(value)) * p.h;
   ctx.setLineDash([5, 3]);
-  line(ctx, left, predict(left), right, predict(right), color);
+  ctx.beginPath();
+  ctx.moveTo(left, screenY(fit.samples[0]));
+  for (let i = 1; i < fit.samples.length; i++) {
+    ctx.lineTo(left + (right - left) * i / (fit.samples.length - 1), screenY(fit.samples[i]));
+  }
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
   ctx.setLineDash([]);
 }
 
@@ -406,6 +479,7 @@ function stackedSeries(data: ChartData, percent: boolean) {
 
 function paintRadar(ctx: CanvasRenderingContext2D, data: ChartData, p: Plot, format?: ChartFormat): void {
   const count = data.labels.length;
+  const labels = dataLabels(ctx, { kind: "radar", format }, data, p);
   const cx = p.x + p.w / 2;
   const cy = p.y + p.h / 2;
   const radius = Math.max(1, Math.min(p.w - 116, p.h - 44) / 2);
@@ -454,14 +528,17 @@ function paintRadar(ctx: CanvasRenderingContext2D, data: ChartData, p: Plot, for
       ctx.fill();
       ctx.globalAlpha = 1;
     }
-    if (format?.radarStyle) return;
     for (const [point, level] of levels.entries()) {
       if (level === null) continue;
+      const [x, y] = position(point, level);
+      labels.add(index, point, x, y - 10, format?.valueAxis);
+      if (format?.radarStyle) continue;
       ctx.beginPath();
-      ctx.arc(...position(point, level), 2.3, 0, Math.PI * 2);
+      ctx.arc(x, y, 2.3, 0, Math.PI * 2);
       ctx.fill();
     }
   });
+  labels.paint();
 }
 
 function seriesDash(dash?: string): number[] {

@@ -2,13 +2,17 @@ import { storeFormulaValue } from "../../formula/Evaluator";
 import { errorValue, type FormulaValue } from "../../formula/functions";
 import type { Cell } from "../../model/Cell";
 import { formatPlainNumber, looksLikeDateFormat } from "../../model/NumberFormat";
+import { PAPERS, readPageLayout } from "../../model/PageLayout";
 import { Sheet, type SheetVisibility } from "../../model/Sheet";
 import { PT_TO_PX } from "../../shared/constants";
 import { BIFF_ERRORS, BOF, EOF, MAX_XLS_COLS, MAX_XLS_ROWS, type BiffStream, type BiffRecord } from "./biff";
 import { binaryView } from "./CompoundFile";
-import { decodeBiffFormula, type BiffFormulaContext } from "./biffFormula";
+import { decodeBiffFormula, standaloneFormula, type BiffFormulaContext } from "./biffFormula";
 import { readContinuedString } from "./biffStrings";
 import { biffRange, readHyperlink, readHyperlinkTooltip, readValidation } from "./biffMetadata";
+import { readBreaks } from "./printLayout";
+import { CACHED_FORMULA, UNKNOWN_FORMULA, trackRecord } from "./saveCompatibility";
+import { DrawingReader } from "./readDrawings";
 import type { BiffStyles } from "./biffStyles";
 
 export interface SheetSource {
@@ -20,10 +24,12 @@ export interface SheetSource {
 
 interface Options {
   styles: BiffStyles;
+  sources: SheetSource[];
   strings: readonly string[];
   date1904: boolean;
   formulas: BiffFormulaContext;
   warnings: Set<string>;
+  skipped: number[];
 }
 
 interface FormulaCell {
@@ -33,6 +39,7 @@ interface FormulaCell {
   tokens: Uint8Array;
   value: FormulaValue;
   stringResult: boolean;
+  record: Uint8Array;
 }
 
 export function readBiffSheet(stream: BiffStream, source: SheetSource, options: Options): Sheet {
@@ -41,17 +48,22 @@ export function readBiffSheet(stream: BiffStream, source: SheetSource, options: 
   const sheet = new Sheet(source.name);
   sheet.visibility = source.visibility;
   const reader = new SheetReader(sheet, options);
+  const drawings = new DrawingReader(sheet, options);
   let nested = 0;
   let consumed = start.end;
   for (const record of stream.records(start.end)) {
     if (record.offset < consumed) continue;
+    if (!nested) drawings.read(stream, record);
     if (record.id === BOF) {
       nested += 1;
-      if (record.view.getUint16(2, true) === 0x0020) options.warnings.add("图表");
       continue;
     }
     if (record.id === EOF) {
-      if (nested === 0) return reader.finish();
+      if (nested === 0) {
+        const result = reader.finish();
+        drawings.finish();
+        return result;
+      }
       nested -= 1;
       continue;
     }
@@ -68,12 +80,45 @@ class SheetReader {
   private readonly tooltips = new Map<number, string>();
   private freeze?: [number, number];
   private frozen = false;
+  private fitToPage = false;
 
   constructor(private readonly sheet: Sheet, private readonly options: Options) {}
 
   read(stream: BiffStream, record: BiffRecord): number {
     const { id, bytes, view } = record;
+    trackRecord(this.options.skipped, id, false);
     switch (id) {
+      case 0x14: case 0x15: case 0x83: case 0x84:
+        if (bytes.length <= 8224) this.sheet.xlsPrintRecords[id] = bytes.slice();
+        break;
+      case 0x1a: case 0x1b:
+        readBreaks(this.sheet, record, this.options.warnings);
+        break;
+      case 0x2a: this.sheet.pageLayout.printHeadings = !!view.getUint16(0, true); break;
+      case 0x2b: this.sheet.pageLayout.printGridLines = !!view.getUint16(0, true); break;
+      case 0x81: this.fitToPage = !!(view.getUint16(0, true) & 0x100); break;
+      case 0x26: case 0x27: case 0x28: case 0x29: {
+        const side = (["left", "right", "top", "bottom"] as const)[id - 0x26];
+        const margin = view.getFloat64(0, true) * 96;
+        if (Number.isFinite(margin) && margin >= 0) this.sheet.pageLayout.margins[side] = margin;
+        break;
+      }
+      case 0xa1: {
+        const layout = this.sheet.pageLayout;
+        const flags = view.getUint16(10, true);
+        if (!(flags & 4)) {
+          const paper = PAPERS.find(p => p.excel === view.getUint16(0, true));
+          if (paper) layout.paper = paper.id;
+          if (!(flags & 0x40)) layout.orientation = flags & 2 ? "portrait" : "landscape";
+          const scale = view.getUint16(2, true);
+          if (scale) layout.scale = scale / 100;
+        }
+        if (this.fitToPage) {
+          layout.fitWidth = view.getUint16(6, true);
+          layout.fitHeight = view.getUint16(8, true);
+        }
+        break;
+      }
       case 0x0200:
         this.grow(view.getUint32(4, true), view.getUint16(10, true));
         break;
@@ -136,7 +181,6 @@ class SheetReader {
         this.tooltips.set(cellKey(range.sri, range.sci), tooltip);
         break;
       }
-      case 0x001c: this.options.warnings.add("批注"); break;
       case 0x01be: {
         const validation = readValidation(record, this.options.formulas);
         if (validation) this.sheet.dataValidations.push(validation);
@@ -154,12 +198,6 @@ class SheetReader {
       }
       case 0x0063: if (view.getUint16(0, true)) this.sheet.protection.objects = "1"; break;
       case 0x00dd: if (view.getUint16(0, true)) this.sheet.protection.scenarios = "1"; break;
-      case 0x005d: {
-        const type = view.byteLength >= 8 && view.getUint16(0, true) === 0x0015 ? view.getUint16(4, true) : 0;
-        if (type === 5) this.options.warnings.add("图表");
-        else if (type !== 0x19) this.options.warnings.add("图片及其他绘图对象");
-        break;
-      }
     }
     return record.end;
   }
@@ -171,9 +209,25 @@ class SheetReader {
         const ref = binaryView(tokens);
         tokens = this.shared.get(cellKey(ref.getUint16(1, true), ref.getUint16(3, true)));
       }
-      const formula = tokens && decodeBiffFormula(tokens, cell, this.options.formulas);
-      if (!formula) this.options.warnings.add("部分公式已保留原计算结果，无法重新计算");
+      let cached = false;
+      const formula = tokens && decodeBiffFormula(tokens, cell, this.options.formulas, () => { cached = true; });
       this.cell(cell.ri, cell.ci, cell.xf, cell.value, formula);
+      if (!formula) {
+        this.options.warnings.add(UNKNOWN_FORMULA);
+        const target = this.sheet.rows.getCellOrNew(cell.ri, cell.ci);
+        target.xlsResultOnly = this.sheet.name + "!" + cellKey(cell.ri, cell.ci);
+        if (!this.options.date1904 && tokens === cell.tokens && cell.record.length === 22 + tokens.length
+          && !(cell.record[14] & 8) && (!cell.stringResult || typeof cell.value === "string") && standaloneFormula(tokens)) {
+          this.sheet.xlsLocalFormulas.set(cellKey(cell.ri, cell.ci), {
+            origin: target.xlsResultOnly, body: cell.record.slice(6), text: target.text, value: target.value,
+            stringResult: typeof cell.value === "string" ? cell.value : undefined,
+          });
+        }
+      } else if (cached) {
+        this.options.warnings.add(CACHED_FORMULA);
+        const target = this.sheet.rows.getCellOrNew(cell.ri, cell.ci);
+        target.cachedFormula = target.text;
+      }
     }
     for (const { range, link, label } of this.links) {
       this.grow(range.eri + 1, range.eci + 1);
@@ -182,6 +236,7 @@ class SheetReader {
       cell.hyperlinkTooltip = this.tooltips.get(cellKey(range.sri, range.sci));
       if (!cell.text) cell.text = label || link;
     }
+    this.sheet.pageLayout = readPageLayout(this.sheet.pageLayout);
     if (this.frozen && this.freeze) this.sheet.setFreeze(...this.freeze);
     return this.sheet;
   }
@@ -253,7 +308,7 @@ class SheetReader {
       : kind === 2 ? errorValue(BIFF_ERRORS[raw] ?? "#VALUE!") : null;
     const cell: FormulaCell = {
       ri: view.getUint16(0, true), ci: view.getUint16(2, true), xf: view.getUint16(4, true),
-      tokens: bytes.subarray(22, 22 + length), value, stringResult: special && kind === 0,
+      record: bytes, tokens: bytes.subarray(22, 22 + length), value, stringResult: special && kind === 0,
     };
     this.formulas.push(cell);
     this.stringFormula = cell.stringResult ? cell : undefined;

@@ -182,6 +182,7 @@ function formatText(value: FormulaValue, format: string): FormulaValue {
     return `${(n * 100).toFixed(Math.max(0, decimals))}%`
   }
   const decimals = (/\.(0+)/.exec(fmt)?.[1].length) ?? (fmt.includes(".") ? 0 : 0)
+  if (/^0{2,}$/.test(fmt)) return (n < 0 ? "-" : "") + Math.abs(n).toFixed(0).padStart(fmt.length, "0")
   const hasThousands = fmt.includes(",")
   const fixed = n.toFixed(decimals)
   if (!hasThousands) return fixed

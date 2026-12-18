@@ -9,6 +9,7 @@ import type { Ast } from "./Ast";
 import { resolveNamedReference } from "./definedNames";
 import { isSpillFunction } from "./dynamicArrays";
 import { arrayError, uniqueMatrix } from "./unique";
+import { FORMULA_ITEMS } from "./FormulaInsert";
 import { FormulaError } from "./FormulaError";
 import {
   FUNCTIONS,
@@ -50,6 +51,19 @@ export type EvalCachePolicy = {
   computed: Set<string>;
 };
 
+const supportedCalls = new Set([...Object.keys(FUNCTIONS), ...FORMULA_ITEMS.map(({ name }) => name), "GETPIVOTDATA"]);
+
+// Check the whole expression before evaluation. IFERROR can otherwise conceal
+// an unsupported inner function and overwrite a valid Excel result.
+export function supportedExpression(ast: Ast): boolean {
+  switch (ast.kind) {
+    case "call": return supportedCalls.has(ast.name) && ast.args.every(supportedExpression);
+    case "binary": return supportedExpression(ast.left) && supportedExpression(ast.right);
+    case "unary": return supportedExpression(ast.expr);
+    default: return true;
+  }
+}
+
 export class Evaluator {
   constructor(
     private readonly sheet: Sheet,
@@ -90,6 +104,9 @@ export class Evaluator {
       }
       const n = Number(text);
       return Number.isFinite(n) && text.trim() !== "" ? n : text;
+    }
+    if (cell?.cachedFormula === text && cell.value !== undefined) {
+      return cachedFormulaValue(cell.value, cell.formulaResult);
     }
     if (this.cachePolicy && !this.cachePolicy.dirty.has(key) && cell?.value !== undefined) {
       return cachedFormulaValue(cell.value, cell.formulaResult);

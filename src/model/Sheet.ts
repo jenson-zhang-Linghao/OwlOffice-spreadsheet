@@ -39,6 +39,26 @@ import type { SheetProtection } from "./WorkbookProtection";
 
 export type SheetVisibility = "visible" | "hidden" | "veryHidden";
 
+// Binary charts are kept separately from charts editable in the browser.
+// Each patch offset belongs to the captured BIFF chart substream.
+export interface LegacyChart {
+  preview?: SheetChart;
+  anchor: Uint8Array;
+  data: Uint8Array;
+  references: Array<{ offset: number; index: number; ref: string; area: boolean; countOffset?: number }>;
+  fonts: Array<{ offset: number; style: CellStyle }>;
+  formats: Array<{ offset: number; code: string }>;
+  palette: string[];
+}
+
+export interface LegacyFormula {
+  origin: string;
+  body: Uint8Array;
+  text?: string;
+  value?: string | number;
+  stringResult?: string;
+}
+
 export class Sheet {
   name: string;
   visibility: SheetVisibility = "visible";
@@ -50,6 +70,10 @@ export class Sheet {
   styledTables: StyledTable[] = [];
   charts: SheetChart[] = [];
   preservedCharts: PreservedChart[] = [];
+  xlsSourceIndex?: number;
+  xlsPrintRecords: Record<number, Uint8Array> = {};
+  xlsLocalFormulas = new Map<number, LegacyFormula>();
+  xlsCharts: LegacyChart[] = [];
   dataValidations: DataValidation[] = [];
   readonly spills = new FormulaSpills();
   pageLayout = createPageLayout();
@@ -443,6 +467,7 @@ export class Sheet {
       (ri, ci) => cellDisplay(this.getCell(ri, ci), this.getCellStyle(ri, ci)),
       (ri, ci) => this.getCellVerdict(ri, ci),
       (ri, ci) => this.getCellMark(ri, ci),
+      (ri, ci) => this.getCell(ri, ci)?.value,
     );
   }
 

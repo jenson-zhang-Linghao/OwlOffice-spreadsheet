@@ -12,6 +12,7 @@ import type { EditHost } from "./EditHost";
 
 export class DeleteColumnCommand implements EditCommand {
   private readonly sheet: Sheet;
+  private restoreReferences!: () => void;
   private rowSnap!: Map<number, RowData>;
   private colSnap!: Map<number, ColData>;
   private mergeSnap!: CellRange[];
@@ -53,7 +54,7 @@ export class DeleteColumnCommand implements EditCommand {
     sheet.pageLayout = shiftPageLayout(sheet.pageLayout, "column", this.index, -this.count);
     sheet.shiftFreeze("column", this.index, -this.count);
     sheet.refreshFilterView();
-    shiftSheetFormulas(sheet, { type: "column", index: this.index, count: -this.count });
+    this.restoreReferences = shiftSheetFormulas(sheet, { type: "column", index: this.index, count: -this.count }, this.host.workbook);
     this.host.engine().recalculate(sheet);
     this.host.afterChange();
   }
@@ -68,6 +69,7 @@ export class DeleteColumnCommand implements EditCommand {
     sheet.styledTables = this.tableSnap;
     for (const [owner, charts] of this.chartSnap) owner.charts = charts;
     sheet.pageLayout = this.pageLayoutSnap;
+    this.restoreReferences();
     sheet.setFreeze(this.freezeSnap[0], this.freezeSnap[1]);
     this.host.engine().recalculate(sheet);
     this.host.afterChange();

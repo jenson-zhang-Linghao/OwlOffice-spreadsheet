@@ -3,15 +3,22 @@ import { CellRange } from "../../model/CellRange";
 import type { Sheet } from "../../model/Sheet";
 import {
   CHART_COLORS,
+  applyChartLabels,
+  chartLabels,
+  LABEL_KEYS,
   chartDataForKind,
   comboColumns,
   parseChartRange,
   readChartFormat,
   readChartGrouping,
   resolveChartData,
+  supportsChartAnalysis,
+  isPolynomialOrder,
+  trendOrder,
   type ChartAxisFormat,
   type ChartData,
   type ChartKind,
+  type ChartLabels,
   type ChartReference,
   type ChartSeries,
   type ChartSeriesBinding,
@@ -83,6 +90,35 @@ export function chartXml(sheet: Sheet, chart: SheetChart, findSheet?: ChartSheet
 ${legend}<c:plotVisOnly val="0"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`;
 }
 
+const LABEL_TAGS = {
+  showValues: "showVal", showCategory: "showCatName", showSeriesName: "showSerName",
+  showPercent: "showPercent", showBubbleSize: "showBubbleSize",
+} as const;
+
+function labelsXml(value: ChartLabels | undefined, kind: ChartKind, override = false): string {
+  if (!value) return "";
+  const flags = chartLabels(value, kind);
+  const tags = Object.entries(LABEL_TAGS).map(([key, tag]) => {
+    const checked = flags[key as keyof ChartLabels];
+    return checked || override ? `<c:${tag} val="${checked ? 1 : 0}"/>` : "";
+  }).join("");
+  return tags ? `<c:dLbls>${tags}</c:dLbls>` : "";
+}
+
+function readLabels(group: XmlNode | undefined, series: XmlNode, kind: ChartKind): ChartLabels {
+  const labels: ChartLabels = {};
+  for (const node of [child(group, "dLbls"), child(series, "dLbls")]) {
+    if (!node) continue;
+    const deleted = child(node, "delete");
+    if (deleted && !["0", "false"].includes(deleted.attrs.val)) return {};
+    for (const key of LABEL_KEYS) {
+      const flag = child(node, LABEL_TAGS[key]);
+      if (flag) labels[key] = !["0", "false"].includes(flag.attrs.val);
+    }
+  }
+  return chartLabels(labels, kind);
+}
+
 function chartElement(sheet: string, chart: SheetChart, data: ChartData, offset = 0): string {
   const { kind } = chart;
   if (kind === "combo") {
@@ -92,7 +128,7 @@ function chartElement(sheet: string, chart: SheetChart, data: ChartData, offset 
     return columns + lines;
   }
   const series = data.series.map((value, index) => seriesXml(sheet, chart, data, value, index + offset)).join("");
-  const labels = chart.format?.showValues ? '<c:dLbls><c:showVal val="1"/></c:dLbls>' : "";
+  const labels = labelsXml(chart.format, kind);
   const ids = offset && chart.secondary ? '<c:axId val="300"/><c:axId val="400"/>' : '<c:axId val="100"/><c:axId val="200"/>';
   if (kind === "pie" || kind === "doughnut") {
     const hole = kind === "doughnut" ? '<c:holeSize val="52"/>' : "";
@@ -123,11 +159,14 @@ function seriesXml(sheet: string, chart: SheetChart, data: ChartData, series: Ch
   const hideMarkers = kind === "scatter" && ["smooth", "line"].includes(chart.format?.scatterStyle ?? "");
   const marker = hideMarkers ? '<c:marker><c:symbol val="none"/></c:marker>' : kind === "line" || kind === "scatter" || kind === "radar"
     ? `<c:marker><c:symbol val="circle"/><c:size val="5"/><c:spPr>${fill}</c:spPr></c:marker>` : "";
-  const analysis = kind === "line" || kind === "scatter" || kind === "column" || kind === "area";
-  const trend = analysis && style?.linearTrend ? '<c:trendline><c:trendlineType val="linear"/></c:trendline>' : "";
+  const analysis = supportsChartAnalysis(kind, chart.grouping);
+  const order = trendOrder(style);
+  const trendType = order > 1 ? `<c:trendlineType val="poly"/><c:order val="${order}"/>` : '<c:trendlineType val="linear"/>';
+  const trend = analysis && style && order
+    ? `<c:trendline>${trendType}<c:dispRSqr val="${Number(!!style.showRSquared)}"/><c:dispEq val="${Number(!!style.showEquation)}"/></c:trendline>` : "";
   const errors = analysis && style?.errorPercent
     ? `<c:errBars><c:errDir val="y"/><c:errBarType val="both"/><c:errValType val="percentage"/><c:val val="${style.errorPercent}"/></c:errBars>` : "";
-  const properties = `<c:idx val="${index}"/><c:order val="${index}"/><c:tx>${title}</c:tx>${shape}${marker}${trend}${errors}`;
+  const properties = `<c:idx val="${index}"/><c:order val="${index}"/><c:tx>${title}</c:tx>${shape}${marker}${labelsXml(style?.labels, kind, true)}${trend}${errors}`;
   const categorySheet = binding?.categories?.sheet ?? sheet;
   const categoryRef = binding?.categories?.ref || data.categoryRef;
   const labels = series.categoryLabels ?? data.labels;
@@ -196,7 +235,7 @@ function axisLimit(name: "min" | "max", value: number | undefined): string {
   return value === undefined ? "" : `<c:${name} val="${value}"/>`;
 }
 
-export function decodeChartXml(xml: string, sheetName: string): (ChartSource & Pick<SheetChart, "kind" | "grouping" | "secondary" | "columnCount" | "title" | "legend" | "format">) | undefined {
+export function decodeChartXml(xml: string, sheetName: string, preserveAnalysis?: () => void): (ChartSource & Pick<SheetChart, "kind" | "grouping" | "secondary" | "columnCount" | "title" | "legend" | "format">) | undefined {
   const chart = child(parseXml(xml), "chart");
   const plot = child(chart, "plotArea");
   const chartTypes: Record<string, ChartKind> = { lineChart: "line", areaChart: "area", pieChart: "pie", doughnutChart: "doughnut", scatterChart: "scatter", bubbleChart: "bubble", barChart: "column", radarChart: "radar" };
@@ -230,13 +269,31 @@ export function decodeChartXml(xml: string, sheetName: string): (ChartSource & P
   const primary = numericAxes ? valueAxes.find((node) => node !== xAxis) : valueAxisFor(main) ?? valueAxes[0];
   const lineAxis = valueAxisFor(lines);
   const secondary = lineAxis && lineAxis !== primary ? lineAxis : undefined;
+  const labelFormat = { series: series.map((entry, index) => readSeriesFormat(entry, index)) };
+  // Preserve the native chart if rebuilding would change its regression model
+  // or silently discard a non-percentage, one-sided or horizontal error bar.
+  const unsupported = series.some((entry, index) => {
+    const trends = entry.children.filter(node => node.name === "trendline");
+    const errors = entry.children.filter(node => node.name === "errBars");
+    if (!trends.length && !errors.length) return false;
+    if (!supportsChartAnalysis(kind, grouping) || trends.length > 1 || errors.length > 1) return true;
+    const style = labelFormat.series[index];
+    const trend = trends[0];
+    if (trend && (!trendOrder(style) || child(trend, "intercept") ||
+      ["forward", "backward"].some(key => Number(child(trend, key)?.attrs.val ?? 0) !== 0))) return true;
+    return !!errors.length && !(style.errorPercent && style.errorPercent > 0 && Number.isFinite(style.errorPercent));
+  });
+  if (unsupported) {
+    preserveAnalysis?.();
+    return;
+  }
+  applyChartLabels(labelFormat, series.map((entry, index) => readLabels(index < columns.length ? main : lines, entry, kind)));
   const format = readChartFormat({
     legendPosition: child(legend, "legendPos")?.attrs.val,
     xAxis: readAxis(xAxis), valueAxis: readAxis(primary), secondaryAxis: readAxis(secondary),
     radarStyle: child(main, "radarStyle")?.attrs.val,
     scatterStyle: child(main, "scatterStyle")?.attrs.val,
-    showValues: ["1", "true"].includes(child(child(main, "dLbls"), "showVal")?.attrs.val ?? ""),
-    series: series.map((entry, index) => readSeriesFormat(entry, index)),
+    ...labelFormat,
   });
   const split = combo ? { columnCount: columns.length } : {};
   return { ...source, kind, ...split, ...(secondary && { secondary: true }), grouping, legend: !!legend, title: xmlText(child(child(chart, "title"), "tx")).trim(), ...(format && { format }) };
@@ -331,12 +388,19 @@ function readSeriesFormat(series: XmlNode, index: number): ChartSeriesFormat {
   const rgb = child(fill, "srgbClr")?.attrs.val;
   const color = rgb && `#${rgb.toLowerCase()}`;
   const dash = child(line, "prstDash")?.attrs.val;
-  const linearTrend = child(child(series, "trendline"), "trendlineType")?.attrs.val === "linear";
+  const trend = child(series, "trendline");
+  const trendType = child(trend, "trendlineType")?.attrs.val;
+  const order = Number(child(trend, "order")?.attrs.val);
+  const linearTrend = trendType === "linear";
+  const polynomialOrder = trendType === "poly" && isPolynomialOrder(order) ? order : undefined;
+  const enabled = (node?: XmlNode) => !!node && !["0", "false"].includes(node.attrs.val);
+  const showEquation = enabled(child(trend, "dispEq"));
+  const showRSquared = enabled(child(trend, "dispRSqr"));
   const errors = child(series, "errBars");
   const errorPercent = child(errors, "errValType")?.attrs.val === "percentage"
     && (child(errors, "errBarType")?.attrs.val ?? "both") === "both"
     && (child(errors, "errDir")?.attrs.val ?? "y") === "y" ? Number(child(errors, "val")?.attrs.val) : undefined;
-  return { linearTrend, errorPercent, color: color === CHART_COLORS[index % CHART_COLORS.length] ? undefined : color, dash };
+  return { linearTrend, polynomialOrder, showEquation, showRSquared, errorPercent, color: color === CHART_COLORS[index % CHART_COLORS.length] ? undefined : color, dash };
 }
 
 function isRectangularSeries(

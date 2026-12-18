@@ -1,6 +1,7 @@
 import { t } from "../../i18n/locale";
 import {
   CHART_TYPES,
+  MAX_XLS_SERIES_POINTS,
   chartDataForKind,
   isChartKind,
   parseChartRange,
@@ -12,17 +13,25 @@ import {
   type ChartSheetLookup,
   type SheetChart,
 } from "../../model/SheetChart";
+import { chartTrends } from "../../model/ChartTrend";
 import type { Sheet } from "../../model/Sheet";
+import { analysisFieldsMarkup, chartAnalysisFields } from "./ChartAnalysisFields";
+import { chartLabelFields, labelFieldsMarkup } from "./ChartLabelFields";
 import { Draw } from "../../render/Draw";
 import { paintChart } from "../../render/paintChart";
 
 export class ChartEditor {
   private dialog?: HTMLDialogElement;
 
-  constructor(private readonly findSheet?: ChartSheetLookup, private readonly overlayHost = document.body) {}
+  constructor(
+    private readonly findSheet?: ChartSheetLookup,
+    private readonly overlayHost = document.body,
+    private readonly isXls = () => false,
+  ) {}
 
   open(sheet: Sheet, chart: SheetChart, existing: boolean, save: (chart: SheetChart) => void): void {
     this.close();
+    const xls = this.isXls();
     const dialog = document.createElement("dialog");
     this.dialog = dialog;
     dialog.className = "ho-sheet-chart-dialog";
@@ -54,8 +63,9 @@ export class ChartEditor {
             <label class="ho-sheet-chart-check"><input name="headers" type="checkbox"> ${t("数据含系列标题")}</label>
             <label class="ho-sheet-chart-check"><input name="categories" type="checkbox"> ${t("包含分类标签或 X 轴数值")}</label>
             <label class="ho-sheet-chart-check"><input name="legend" type="checkbox"> ${t("显示图例")}</label>
-            <label class="ho-sheet-chart-check"><input name="showValues" type="checkbox"> ${t("显示数据标签")}</label>
-            <details class="ho-sheet-chart-axes">
+            ${labelFieldsMarkup()}
+            ${analysisFieldsMarkup()}
+            <details class="ho-sheet-chart-axes" data-chart-axes>
               <summary>${t("坐标轴标题")}</summary>
               <label><span data-category></span><input name="xTitle" maxlength="140"></label>
               <label><span data-value></span><input name="yTitle" maxlength="140"></label>
@@ -80,8 +90,10 @@ export class ChartEditor {
     const headers = form.elements.namedItem("headers") as HTMLInputElement;
     const categories = form.elements.namedItem("categories") as HTMLInputElement;
     const legend = form.elements.namedItem("legend") as HTMLInputElement;
-    const showValues = form.elements.namedItem("showValues") as HTMLInputElement;
-    const axes = form.querySelector<HTMLDetailsElement>(".ho-sheet-chart-axes")!;
+    const analysisPanel = form.querySelector<HTMLDetailsElement>("[data-analysis]")!;
+    const analysisFields = chartAnalysisFields(form, chart.format);
+    const labelFields = chartLabelFields(form, chart.format);
+    const axes = form.querySelector<HTMLDetailsElement>("[data-chart-axes]")!;
     const xTitle = form.elements.namedItem("xTitle") as HTMLInputElement;
     const yTitle = form.elements.namedItem("yTitle") as HTMLInputElement;
     const secondaryTitle = form.elements.namedItem("secondaryTitle") as HTMLInputElement;
@@ -115,16 +127,15 @@ export class ChartEditor {
     headers.checked = chart.headers;
     categories.checked = chart.categories;
     legend.checked = chart.legend;
-    showValues.checked = !!chart.format?.showValues;
 
     const config = (): SheetChart => {
       const range = parseChartRange(ref.value);
       const selectedKind = isChartKind(kind.value) ? kind.value : "column";
+      const selectedGrouping = readChartGrouping(selectedKind, grouping.value);
       return {
         ...chart,
         format: readChartFormat({
-          ...chart.format,
-          showValues: showValues.checked,
+          ...analysisFields.format(labelFields.format(selectedKind), selectedKind, selectedGrouping),
           xAxis: { ...chart.format?.xAxis, title: xTitle.value },
           valueAxis: { ...chart.format?.valueAxis, title: yTitle.value },
           secondaryAxis: selectedKind === "combo" && secondary.checked
@@ -136,7 +147,7 @@ export class ChartEditor {
         secondary: selectedKind === "combo" && secondary.checked || undefined,
         title: title.value.trim(), ref: chart.bindings ? chart.ref : range?.toString() ?? "",
         kind: selectedKind,
-        grouping: readChartGrouping(selectedKind, grouping.value),
+        grouping: selectedGrouping,
         direction: direction.value === "rows" ? "rows" : "columns",
         headers: headers.checked, categories: selectedKind === "bubble" || categories.checked, legend: legend.checked,
       };
@@ -153,7 +164,6 @@ export class ChartEditor {
       scatterStyle.closest("label")!.hidden = value.kind !== "scatter";
       radarStyle.closest("label")!.hidden = value.kind !== "radar";
       axes.hidden = ["pie", "doughnut", "radar"].includes(value.kind);
-      showValues.closest("label")!.hidden = axes.hidden;
       secondaryTitle.closest("label")!.hidden = !value.secondary;
       const xy = bubble || value.kind === "scatter";
       axes.querySelector("[data-category]")!.textContent = xy ? t("X 轴") : t("分类轴");
@@ -165,6 +175,9 @@ export class ChartEditor {
       const validRange = value.bindings || (range && range.eri < sheet.rows.len && range.eci < sheet.cols.len);
       const data = resolveChartData(sheet, validRange ? value : { ...value, ref: "" }, this.findSheet);
       const usable = chartDataForKind(value.kind, data);
+      labelFields.sync(value.kind, usable);
+      const fits = chartTrends(value, usable);
+      const analysisError = analysisFields.sync(value.kind, value.grouping, usable, fits);
       const hasValues = usable.series.some((series) => series.values.some((point) => point !== null));
       columns.max = String(Math.max(1, data.series.length - 1));
       if (combo && columns.valueAsNumber > Number(columns.max)) {
@@ -173,23 +186,30 @@ export class ChartEditor {
       }
       const needsSeries = combo && data.series.filter((entry) => entry.values.some((point) => point !== null)).length < 2;
       const lanes = range && (value.direction === "columns" ? range.colCount() : range.rowCount());
+      const tooManySeries = xls && !!lanes && (lanes - Number(value.categories)) / (bubble ? 2 : 1) > 255;
+      const tooManyPoints = xls && data.labels.length > MAX_XLS_SERIES_POINTS;
       const invalidBubble = bubble && ((!value.bindings && (!lanes || lanes < 3 || lanes % 2 !== 1))
         || !data.series.some((series) => series.values.some((point, i) => point !== null
           && (series.categoryNumbers ?? data.categoryNumbers)[i] != null && (series.sizes?.[i] ?? 0) > 0)));
       const hint = !validRange ? t("请输入当前工作表内的区域，例如 A1:D9。")
+        : tooManyPoints ? t("XLS 图表的每个系列最多支持 32,767 个数据点。")
+        : tooManySeries ? t("XLS 图表最多支持 255 个数据系列。")
+        : analysisError ? analysisError
         : invalidBubble ? t("气泡图需要 X 值、Y 值和正数大小，后续按 Y 值和大小成对排列。")
         : needsSeries ? t("组合图至少需要两个数值系列。")
         : !hasValues ? (value.kind === "pie" || value.kind === "doughnut"
           ? t("请为饼图或圆环图选择包含正数的数据。") : t("该区域里没有可绘制的数值。"))
           : combo ? t("前 {0} 个系列显示为柱形，其余显示为折线。", value.columnCount)
           : t("{0} 个系列 · {1} 个数据项", usable.series.length, usable.labels.length);
-      submit.disabled = !validRange || !hasValues || invalidBubble || needsSeries || (combo && !columns.value);
+      submit.disabled = !!analysisError || tooManyPoints || tooManySeries || !validRange || !hasValues || invalidBubble || needsSeries || (combo && !columns.value);
       feedback.textContent = hint;
       const width = Math.max(220, canvas.parentElement!.clientWidth - 16);
-      const height = Math.max(175, Math.min(245, Math.round(width * 0.6)));
+      const expanded = analysisPanel.open && !analysisPanel.hidden;
+      const height = Math.max(175, Math.min(expanded ? 390 : 245, Math.round(width * (expanded ? 0.9 : 0.6))));
       if (draw.cssWidth !== width || draw.cssHeight !== height) draw.resize(width, height);
-      paintChart(draw.ctx, value, data, width, height);
+      paintChart(draw.ctx, value, data, width, height, fits);
     };
+    analysisPanel.addEventListener("toggle", paint);
     let previousKind = chart.kind;
     form.addEventListener("input", (event) => {
       if (event.target === kind && isChartKind(kind.value)) {
@@ -203,6 +223,9 @@ export class ChartEditor {
       event.preventDefault();
       if (submit.disabled) return;
       const value = config();
+      // An explicitly replaced source no longer depends on the imported BIFF links.
+      if (xls && chart.xlsIndex !== undefined && (value.ref !== chart.ref || value.direction !== chart.direction ||
+        value.categories !== chart.categories || value.headers !== chart.headers)) delete value.xlsIndex;
       this.close();
       save(value);
     });

@@ -1,3 +1,4 @@
+import type { LegacyChart, Sheet } from "../model/Sheet";
 import type { RowData } from "../model/Rows";
 import type { PreservedChart } from "../model/SheetChart";
 import type { SheetJson } from "../model/SheetJson";
@@ -15,6 +16,8 @@ export interface WorkbookTransfer {
   protection: WorkbookProtection;
   fileSharing: FileSharing;
   importWarnings: string[];
+  xlsSource?: ArrayBuffer;
+  xlsSkippedIds: number[];
   definedNames: DefinedName[];
   keepEditables: boolean;
   editControlConfigured: boolean;
@@ -22,6 +25,10 @@ export interface WorkbookTransfer {
   sheets: {
     data: SheetJson;
     preservedCharts: PreservedChart[];
+    xlsSourceIndex?: number;
+    xlsCharts: LegacyChart[];
+    xlsPrintRecords: Record<number, Uint8Array>;
+    xlsLocalFormulas: Sheet["xlsLocalFormulas"];
     hiddenRows: Uint32Array<ArrayBuffer>;
     viewRows: Uint32Array<ArrayBuffer>;
     spills: SpillEntry[];
@@ -37,6 +44,8 @@ export function packWorkbook(book: Workbook): WorkbookTransfer {
     protection: book.protection,
     fileSharing: book.fileSharing,
     importWarnings: book.importWarnings,
+    xlsSource: book.xlsSource,
+    xlsSkippedIds: book.xlsSkippedIds,
     definedNames: book.definedNames,
     keepEditables: book.keepEditables,
     editControlConfigured: book.editControlConfigured,
@@ -61,6 +70,10 @@ export function packWorkbook(book: Workbook): WorkbookTransfer {
       return {
         data: writer.writeSheet(sheet, false),
         preservedCharts: sheet.preservedCharts,
+        xlsSourceIndex: sheet.xlsSourceIndex,
+        xlsCharts: sheet.xlsCharts,
+        xlsPrintRecords: sheet.xlsPrintRecords,
+        xlsLocalFormulas: sheet.xlsLocalFormulas,
         hiddenRows: Uint32Array.from(sheet.autoFilter.hiddenRows),
         viewRows: Uint32Array.from(sheet.autoFilter.viewRows),
         spills: sheet.spills.entries(),
@@ -70,20 +83,29 @@ export function packWorkbook(book: Workbook): WorkbookTransfer {
   };
 }
 
-export async function unpackWorkbook(packed: WorkbookTransfer, signal: AbortSignal): Promise<Workbook> {
+export async function unpackWorkbook(packed: WorkbookTransfer, signal: AbortSignal, progress?: (fraction: number) => void): Promise<Workbook> {
+  signal.throwIfAborted();
   const { sheets, ...settings } = packed;
   const book = Object.assign(new Workbook(), settings);
   const reader = new WorkbookReader();
   const decoder = new TextDecoder();
+  const total = sheets.reduce((n, sheet) => n + sheet.chunks.length, 0);
+  let completed = 0;
   let deadline = performance.now() + 8;
-  for (const { data, chunks, hiddenRows, viewRows, spills, preservedCharts } of sheets) {
+  for (const { data, chunks, hiddenRows, viewRows, spills, preservedCharts, xlsSourceIndex, xlsCharts, xlsPrintRecords, xlsLocalFormulas } of sheets) {
     signal.throwIfAborted();
     const sheet = reader.readSheet(data, false);
     sheet.preservedCharts = preservedCharts;
+    sheet.xlsSourceIndex = xlsSourceIndex;
+    sheet.xlsCharts = xlsCharts;
+    sheet.xlsPrintRecords = xlsPrintRecords;
+    sheet.xlsLocalFormulas = xlsLocalFormulas;
     for (const chunk of chunks) {
       const rows = JSON.parse(decoder.decode(chunk)) as RowEntry[];
       for (const [index, row] of rows) Object.assign(sheet.rows.getOrNew(index), row);
+      completed++;
       if (performance.now() >= deadline) {
+        progress?.(completed / total);
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
         signal.throwIfAborted();
         deadline = performance.now() + 8;

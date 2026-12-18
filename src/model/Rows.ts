@@ -100,6 +100,7 @@ export class Rows {
     if (!row.cells) {
       row.cells = {};
     }
+    if (!cell.note) delete cell.noteAuthor;
     row.cells[ci] = cell;
   }
 
@@ -112,6 +113,8 @@ export class Rows {
       delete cell.text;
       delete cell.value;
       delete cell.formulaResult;
+      delete cell.xlsResultOnly;
+      delete cell.cachedFormula;
       delete cell.hyperlink;
       delete cell.hyperlinkTooltip;
       this.setCell(ri, ci, cell);
@@ -119,6 +122,8 @@ export class Rows {
     }
     const cell = this.getCellOrNew(ri, ci);
     cell.text = text;
+    delete cell.xlsResultOnly;
+    delete cell.cachedFormula;
     delete cell.value;
     delete cell.formulaResult;
   }

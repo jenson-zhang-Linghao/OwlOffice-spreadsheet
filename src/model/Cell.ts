@@ -14,10 +14,15 @@ import type { Align, CellStyle } from "./CellStyle";
 export interface Cell {
   text?: string;
   value?: string | number;
+  /** Original imported formula whose cached result cannot be recalculated locally. */
+  cachedFormula?: string;
+  /** Imported BIFF formula for which only the cached result can be displayed. */
+  xlsResultOnly?: string;
   formulaResult?: "text" | "boolean" | "error" | "blank";
   style?: number;
   merge?: [number, number];
   note?: string;
+  noteAuthor?: string;
   comment?: CellComment;
   hyperlink?: string;
   hyperlinkTooltip?: string;
@@ -41,6 +46,7 @@ export function cellIsBlank(cell: Cell | undefined): boolean {
     && cell.style === undefined
     && !cell.merge
     && cell.value === undefined
+    && !cell.xlsResultOnly
     && !cell.note
     && !cell.comment
     && !cell.hyperlink;

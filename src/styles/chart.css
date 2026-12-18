@@ -93,6 +93,9 @@
 }
 
 .ho-sheet-chart-axes summary { cursor: pointer; }
+.ho-sheet-chart-axes[data-analysis] label:not(.ho-sheet-chart-check, [hidden]) {
+  grid-template-columns: minmax(64px, max-content) minmax(0, 1fr);
+}
 .ho-sheet-chart-axes label { margin-top: 8px; }
 
 .ho-sheet-chart-fields label[hidden] { display: none; }
@@ -145,6 +148,24 @@
 
 .ho-sheet-chart-dialog footer [type=submit] { background: #216752; color: #fff; }
 .ho-sheet-chart-dialog footer [type=submit]:disabled { opacity: .4; cursor: default; }
+
+@media (min-height: 360px) {
+  .ho-sheet-chart-dialog form {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    max-height: calc(100dvh - 66px);
+  }
+  .ho-sheet-chart-config { overflow: auto; }
+}
+
+@media (min-width: 561px) and (min-height: 580px) {
+  .ho-sheet-chart-fields { max-height: 100%; overflow: auto; }
+}
+
+@media (max-height: 800px) {
+  .ho-sheet-chart-fields { gap: 5px; }
+  .ho-sheet-chart-axes label { margin-top: 5px; }
+}
 
 @media (max-width: 560px) {
   .ho-sheet-chart-config { grid-template-columns: minmax(0, 1fr); }

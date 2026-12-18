@@ -39,7 +39,7 @@ export async function writeXlsxSheetParts(bytes: ArrayBuffer, book: Workbook): P
   const dynamicArrays = book.sheets.some((sheet) => sheet.spills.active);
   if (!names && !workbookProtection && !fileSharing && !sheetProtections.some(Boolean)
     && !manualRows.some((rows) => rows.length) && !filterColumns.some(Boolean) && !comments.some((entries) => entries.length) && !book.sheets.some((sheet) =>
-    sheet.charts.length || sheet.preservedCharts.length || sheet.showFormulas || sheet.dataValidations.length || sheet.pageLayout.rowBreaks.length || sheet.pageLayout.columnBreaks.length)
+    sheet.conditionalRules.some((rule) => rule.stopIfTrue) || sheet.charts.length || sheet.preservedCharts.length || sheet.showFormulas || sheet.dataValidations.length || sheet.pageLayout.rowBreaks.length || sheet.pageLayout.columnBreaks.length)
     && !linkExtras.some((links) => links.size) && !dynamicArrays) return bytes;
   const zip = await JSZip.loadAsync(bytes);
   let workbook = await text(zip, "xl/workbook.xml");
@@ -77,8 +77,13 @@ export async function writeXlsxSheetParts(bytes: ArrayBuffer, book: Workbook): P
     const breaks = pageBreaksXml(layout.rowBreaks, "row") + pageBreaksXml(layout.columnBreaks, "col");
     const validations = nativeValidationsXml(sheet.dataValidations);
     const protection = sheetProtections[index];
-    if (protection || breaks || sheet.showFormulas || filterColumns[index] || manualRows[index].length || validations || linkExtras[index].size || sheet.spills.active) {
+    const stopRules = new Set(sheet.conditionalRules.flatMap((rule, i) => rule.stopIfTrue ? [i + 1] : []));
+    if (stopRules.size || protection || breaks || sheet.showFormulas || filterColumns[index] || manualRows[index].length || validations || linkExtras[index].size || sheet.spills.active) {
       let xml = await text(zip, worksheet);
+      if (stopRules.size) {
+        xml = xml.replace(/<cfRule\b[^>]*>/g, (tag) => stopRules.has(Number(tag.match(/\bpriority="(\d+)"/)?.[1]))
+          ? tag.replace("<cfRule", '<cfRule stopIfTrue="1"') : tag);
+      }
       if (protection) xml = xml.replace(/<sheetData\s*\/>|<\/sheetData>/, (tag) => tag + protection);
       if (sheet.spills.active) xml = markArrayAnchors(xml, sheet);
       if (sheet.showFormulas) xml = xml.replace(/<sheetView(?=[\s/>])/, '<sheetView showFormulas="1"');
@@ -225,6 +230,17 @@ export async function openXlsxArchive(bytes: ArrayBuffer): Promise<{
         const options = sheetOptions.get(part);
         if (!options) continue;
         sheet.protection = options.protection;
+        if (options.conditions.length) {
+          const priorities = new Set(sheet.conditionalRules.map((rule) => rule.sourcePriority));
+          const stops = new Set(options.conditions.filter((entry) => entry.stop).map((entry) => entry.priority));
+          if (options.conditions.some((entry) => !priorities.has(entry.priority))) {
+            importWarning(book, "部分条件格式无法完整保留，建议另存副本。");
+          }
+          for (const rule of sheet.conditionalRules) {
+            if (rule.sourcePriority !== undefined && stops.has(rule.sourcePriority)) rule.stopIfTrue = true;
+            delete rule.sourcePriority;
+          }
+        }
         sheet.dataValidations = options.validations;
         applyNativeLinks(sheet, options.links);
         applyExcelNotes(sheet, notes.get(part) ?? []);
@@ -263,6 +279,10 @@ export async function openXlsxArchive(bytes: ArrayBuffer): Promise<{
 function readWorksheetOptions(xml: string) {
   const protection = /<(?:[\w.-]+:)?sheetProtection\b[^>]*>/.exec(xml)?.[0];
   return {
+    conditions: Array.from(xml.matchAll(/<cfRule\b[^>]*>/g), ([tag]) => ({
+      priority: Number(tag.match(/\bpriority=["'](\d+)/)?.[1]),
+      stop: /\bstopIfTrue=["'](?:1|true)["']/.test(tag),
+    })),
     protection: readSheetProtection(protection ? parseXml(protection.replace(/\/?\s*>$/, "/>"))?.attrs : undefined),
     validations: readNativeValidations(xml),
     links: readNativeLinks(xml),
@@ -386,7 +406,7 @@ function normalizePrefixes(xml: string, prefixes: Record<string, string>): strin
   }
 }
 
-function chartWarning(book: Workbook, message: string): void {
+function importWarning(book: Workbook, message: string): void {
   if (!book.importWarnings.includes(message)) book.importWarnings.push(message);
 }
 
@@ -403,7 +423,7 @@ async function preserveChart(zip: JSZip, book: Workbook, part: string, xml: stri
     }
     const file = zip.file(target);
     if (!contentType || !file) {
-      chartWarning(book, "部分图表附属资源无法完整保留。");
+      importWarning(book, "部分图表附属资源无法完整保留。");
       continue;
     }
     resources.push({ id, type, contentType, data: await file.async("uint8array") });
@@ -432,15 +452,16 @@ async function readChartParts(zip: JSZip, book: Workbook, parts: Map<string, str
       const bounds = readBounds(sheet, anchor);
       const chartText = await text(zip, linkedChart.part);
       if (!bounds || !chartText) {
-        chartWarning(book, "部分图表附属资源无法完整保留。");
+        importWarning(book, "部分图表附属资源无法完整保留。");
         continue;
       }
-      const external = decodeChartXml(chartText, sheet.name);
+      let preserveAnalysis = false;
+      const external = decodeChartXml(chartText, sheet.name, () => { preserveAnalysis = true; });
       const description = child(child(frame, "nvGraphicFramePr"), "cNvPr")?.attrs.descr;
       const local = decodeMetadata(description);
-      if (!external && !local) {
+      if (!external && (!local || preserveAnalysis)) {
         sheet.preservedCharts.push(await preserveChart(zip, book, linkedChart.part, chartText, bounds, linkedChart.type === CHART_EX_REL));
-        chartWarning(book, "部分图表暂不支持预览，保存时将保留原图表。");
+        importWarning(book, "部分图表暂不支持预览，保存时将保留原图表。");
         continue;
       }
       const id = local && !configs.some((item) => item.id === local.id)

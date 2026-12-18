@@ -8,7 +8,7 @@ import {
   type CellPriorityMark,
   type CellShapeMark,
 } from "./CellMarks";
-import { FilterCondition, type FilterConditionJson } from "./FilterCondition";
+import { FilterCondition, isCustomFilter, type FilterConditionJson } from "./FilterCondition";
 import { FilterSort, type FilterSortJson } from "./FilterSort";
 
 export const FILTER_PASS = "__so_pass__";
@@ -93,10 +93,10 @@ export function normalizeBadgeFilterValue(value: string): string {
 }
 
 export function compactFilterSelection(selected: string[], groups: string[][]): string[] {
-  const picked = selected.map(normalizeBadgeFilterValue);
+  const picked = new Set(selected.map(normalizeBadgeFilterValue));
   const out: string[] = [];
   for (const group of groups) {
-    const chosen = group.filter((key) => picked.includes(key));
+    const chosen = group.filter((key) => picked.has(key));
     if (chosen.length > 0 && chosen.length < group.length) {
       out.push(...chosen);
     }
@@ -198,8 +198,8 @@ export class AutoFilter {
     this.filters.push(new FilterCondition(ci, operator, value));
   }
 
-  setSort(ci: number, order: "asc" | "desc" | undefined): void {
-    this.sort = order ? new FilterSort(ci, order) : null;
+  setSort(ci: number, order: "asc" | "desc" | undefined, applied = false): void {
+    this.sort = order ? new FilterSort(ci, order, applied) : null;
   }
 
   items(
@@ -207,6 +207,7 @@ export class AutoFilter {
     display: (ri: number, ci: number) => string,
     verdict?: (ri: number, ci: number) => FilterVerdict | undefined,
     mark?: (ri: number, ci: number) => CellMark | undefined,
+    raw?: (ri: number, ci: number) => string | number | undefined,
   ): FilterColumnItems {
     const verdicts: Record<string, number> = {
       [FILTER_PASS]: 0,
@@ -215,13 +216,16 @@ export class AutoFilter {
     };
     const priorities: Record<string, number> = { [FILTER_PRI_NONE]: 0 };
     const shapes: Record<string, number> = { [FILTER_SHAPE_NONE]: 0 };
-    const values: Record<string, number> = {};
+    const values: Record<string, number> = Object.create(null);
     const valueMeta = new Map<string, { verdicts: Set<FilterVerdict>; priorities: Set<CellPriorityMark>; shapes: Set<CellShapeMark> }>();
     if (!this.active()) {
       return emptyFilterItems();
     }
     const { sri, eri } = this.range();
+    // A column menu offers all alternatives allowed by the other columns.
+    const visible = this.rowMatcher(display, verdict, mark, raw, ci);
     for (let ri = sri + 1; ri <= eri; ri += 1) {
+      if (!visible(ri)) continue;
       const flag = verdict?.(ri, ci) ?? "none";
       if (flag === "pass") verdicts[FILTER_PASS] += 1;
       else if (flag === "fail") verdicts[FILTER_FAIL] += 1;
@@ -284,6 +288,7 @@ export class AutoFilter {
     display: (ri: number, ci: number) => string,
     verdict?: (ri: number, ci: number) => FilterVerdict | undefined,
     mark?: (ri: number, ci: number) => CellMark | undefined,
+    raw?: (ri: number, ci: number) => string | number | undefined,
   ): void {
     this.hiddenRows = new Set();
     if (!this.active()) {
@@ -291,8 +296,9 @@ export class AutoFilter {
       return;
     }
     const range = this.range();
+    const visible = this.rowMatcher(display, verdict, mark, raw);
     for (let ri = range.sri + 1; ri <= range.eri; ri += 1) {
-      if (!this.rowVisible(ri, display, verdict, mark)) {
+      if (!visible(ri)) {
         this.hiddenRows.add(ri);
       }
     }
@@ -322,29 +328,38 @@ export class AutoFilter {
     }
   }
 
-  private rowVisible(
-    ri: number,
+  private rowMatcher(
     display: (ri: number, ci: number) => string,
     verdict?: (ri: number, ci: number) => FilterVerdict | undefined,
     mark?: (ri: number, ci: number) => CellMark | undefined,
-  ): boolean {
-    return this.filters.every((filter) => {
-      if (filter.operator === "value-in") return filter.includes(display(ri, filter.ci));
+    raw?: (ri: number, ci: number) => string | number | undefined,
+    exceptColumn?: number,
+  ): (ri: number) => boolean {
+    // Compile membership sets once per refresh, not for every row.
+    const tests = this.filters.filter(filter => filter.ci !== exceptColumn).map(filter => {
+      const ci = filter.ci;
+      if (isCustomFilter(filter.operator)) {
+        return (ri: number) => filter.matches(raw?.(ri, ci) ?? display(ri, ci));
+      }
+      if (filter.operator === "value-in") {
+        const values = new Set(filter.value);
+        return (ri: number) => values.has(display(ri, ci));
+      }
       const selected = filter.value.map(normalizeBadgeFilterValue);
       const wantedVerdict = new Set(selected.map(filterVerdictOf).filter((item): item is FilterVerdict => Boolean(item)));
       const wantedPriority = new Set(selected.map(parsePriorityFilterToken).filter((item): item is CellPriorityMark | "none" => item !== undefined));
       const wantedShape = new Set(selected.map(parseShapeFilterToken).filter((item): item is CellShapeMark | "none" => item !== undefined));
-      const values = selected.filter((item) => filterTokenKind(item) === "value");
-      const cellMark = mark?.(ri, filter.ci);
-      const flag = verdict?.(ri, filter.ci) ?? "none";
-      const priority = cellMark?.priority ?? "none";
-      const shape = cellMark?.shape ?? "none";
-      const verdictOk = wantedVerdict.size === 0 || wantedVerdict.has(flag);
-      const priorityOk = wantedPriority.size === 0 || wantedPriority.has(priority);
-      const shapeOk = wantedShape.size === 0 || wantedShape.has(shape);
-      const valueOk = values.length === 0 || values.includes(display(ri, filter.ci));
-      return verdictOk && priorityOk && shapeOk && valueOk;
+      const values = new Set(selected.filter(item => filterTokenKind(item) === "value"));
+      return (ri: number) => {
+        if (values.size && !values.has(display(ri, ci))) return false;
+        if (wantedVerdict.size && !wantedVerdict.has(verdict?.(ri, ci) ?? "none")) return false;
+        if (!wantedPriority.size && !wantedShape.size) return true;
+        const cellMark = mark?.(ri, ci);
+        return (!wantedPriority.size || wantedPriority.has(cellMark?.priority ?? "none"))
+          && (!wantedShape.size || wantedShape.has(cellMark?.shape ?? "none"));
+      };
     });
+    return (ri) => tests.every(test => test(ri));
   }
 
   private rebuildView(rowLen: number, display: (ri: number, ci: number) => string): void {
@@ -380,7 +395,7 @@ export class AutoFilter {
 
   private sortRows(rows: number[], display: (ri: number, ci: number) => string): void {
     const sort = this.sort;
-    if (!sort) {
+    if (!sort || sort.applied) {
       return;
     }
     const sign = sort.order === "desc" ? -1 : 1;

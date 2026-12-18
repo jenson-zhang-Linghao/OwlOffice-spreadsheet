@@ -1,6 +1,7 @@
 import { t } from "../i18n/locale";
 import type { FileSharing, WorkbookProtection } from "./WorkbookProtection";
 import { Sheet, type SheetVisibility } from "./Sheet";
+import { shiftSheetFormulas } from "../formula/shiftRefs";
 import { renameFormulaSheet } from "../formula/formulaRefs";
 import { cellIsFormula } from "./InputParse";
 import { mapChartReferences } from "./SheetChart";
@@ -44,6 +45,9 @@ export class Workbook {
   fileSharing: FileSharing = {};
   definedNames: DefinedName[] = [];
   importWarnings: string[] = [];
+  /** Original OLE bytes, used only by the native XLS save path. */
+  xlsSource?: ArrayBuffer;
+  xlsSkippedIds: number[] = [];
 
   resolveName(name: string, sheet: Sheet, explicitScope?: string): DefinedName | undefined {
     const target = name.toUpperCase();
@@ -131,6 +135,11 @@ export class Workbook {
     if (this.sheets[index].visibility === "visible" && this.visibleSheetIndices().length <= 1) return;
     const [deleted] = this.sheets.splice(index, 1);
     this.definedNames = this.definedNames.filter(({ scope }) => scope !== deleted.name);
+    shiftSheetFormulas(deleted, undefined, this);
+    for (const owner of this.sheets) {
+      owner.charts = owner.charts.map((chart) => mapChartReferences(chart, (ref) =>
+        ref.sheet?.toLowerCase() === deleted.name.toLowerCase() ? { ref: "" } : ref));
+    }
     if (index < this.activeIndex) this.activeIndex -= 1;
     this.activeIndex = Math.min(this.activeIndex, this.sheets.length - 1);
     this.ensureVisibleActiveSheet();
@@ -176,6 +185,12 @@ export class Workbook {
       entry.formula = renameFormulaSheet(entry.formula.startsWith("=") ? entry.formula : `=${entry.formula}`, previous, next).slice(1);
     }
     for (const entry of this.sheets) {
+      entry.dataValidations = entry.dataValidations.map((rule) => ({
+        ...rule, formula1: rule.formula1 && renameFormulaSheet(rule.formula1, previous, next),
+        formula2: rule.formula2 && renameFormulaSheet(rule.formula2, previous, next),
+      }));
+      entry.conditionalRules = entry.conditionalRules.map((rule) => rule.kind === "expression" && typeof rule.first === "string"
+        ? { ...rule, first: renameFormulaSheet(rule.first, previous, next) } : rule);
       entry.charts = entry.charts.map((chart) => mapChartReferences(chart, (ref) =>
         ref.sheet?.toLowerCase() === previous.toLowerCase() ? { ...ref, sheet: next } : ref));
       entry.rows.each((ri, row) => {
@@ -184,7 +199,9 @@ export class Workbook {
             cell.hyperlink = "#" + renameFormulaSheet("=" + cell.hyperlink.slice(1), previous, next).slice(1);
           }
           if (cell.text?.startsWith("=") && cellIsFormula(cell, entry.rawStyle(ri, Number(column)))) {
-            cell.text = renameFormulaSheet(cell.text, previous, next);
+            const renamed = renameFormulaSheet(cell.text, previous, next);
+            if (cell.cachedFormula === cell.text) cell.cachedFormula = renamed;
+            cell.text = renamed;
           }
         }
       });

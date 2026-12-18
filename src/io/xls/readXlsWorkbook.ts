@@ -6,6 +6,9 @@ import { BIFF8, BOF, EOF, BiffStream, biffString, type BiffRecord } from "./biff
 import { decodeBiffFormula, type BiffFormulaContext } from "./biffFormula";
 import { BiffStyles } from "./biffStyles";
 import { readSharedStrings } from "./biffStrings";
+import { applyPrintNames, printNameKind, type PrintName } from "./printLayout";
+import { trackRecord } from "./saveCompatibility";
+import { attachXlsCharts } from "./readChart";
 import { readBiffSheet, type SheetSource } from "./readBiffSheet";
 
 interface BiffName {
@@ -28,14 +31,17 @@ export function parseXlsWorkbook(input: ArrayBuffer): Workbook {
   const bytes = storage.read("Workbook") ?? storage.read("Book");
   if (!bytes) throw new Error(t("此 .xls 文件缺少 Excel 工作簿数据流。"));
   try {
-    return readWorkbook(new BiffStream(bytes));
+    const book = readWorkbookStream(new BiffStream(bytes));
+    if (storage.hasExtraStreams()) book.importWarnings.push("其他 OLE 嵌入对象或附加数据流");
+    book.xlsSource = input;
+    return book;
   } catch (error) {
     if (error instanceof RangeError) throw new Error(t("此 .xls 文件不完整，或包含无效的工作簿记录。"), { cause: error });
     throw error;
   }
 }
 
-function readWorkbook(stream: BiffStream): Workbook {
+export function readWorkbookStream(stream: BiffStream): Workbook {
   const first = stream.record(0);
   if (first.id !== BOF || first.view.getUint16(0, true) !== BIFF8 || first.view.getUint16(2, true) !== 5) {
     throw new Error(t("此 .xls 版本尚不支持。请选择 Excel 97–2003（BIFF8）工作簿。"));
@@ -45,6 +51,7 @@ function readWorkbook(stream: BiffStream): Workbook {
   const sources: SheetSource[] = [];
   const supBooks: boolean[] = [];
   const references: Array<{ book: number; first: number; last: number }> = [];
+  const printNames: PrintName[] = [];
   const localNames: Array<BiffName | undefined> = [];
   const warnings = new Set<string>();
   let strings: string[] = [];
@@ -56,6 +63,7 @@ function readWorkbook(stream: BiffStream): Workbook {
     if (record.offset < consumed) continue;
     const { id, bytes, view } = record;
     if (id === EOF) { globalsEnd = record.end; break; }
+    trackRecord(book.xlsSkippedIds, id, true);
     switch (id) {
       case 0x002f: throw new Error(t("此 .xls 工作簿已加密，请先在 Excel 中解除打开密码。"));
       case 0x0085: {
@@ -94,7 +102,12 @@ function readWorkbook(stream: BiffStream): Workbook {
         }
         break;
       }
-      case 0x0018: localNames.push(readName(record)); break;
+      case 0x0018: {
+        // Formula name indices include reserved names, even when not user-editable.
+        localNames.push(readName(record, printNames));
+        break;
+      }
+      case 0x0019: if (view.getUint16(0, true)) book.protection.lockWindows = "1"; break;
       case 0x00d3: warnings.add("VBA 宏"); break;
       case 0x0012: if (view.getUint16(0, true)) book.protection.lockStructure = "1"; break;
       case 0x0013: {
@@ -129,28 +142,32 @@ function readWorkbook(stream: BiffStream): Workbook {
       continue;
     }
     if (source.offset < globalsEnd) throw new RangeError("BIFF sheet offset");
-    const sheet = readBiffSheet(stream, source, { styles, strings, date1904, formulas: context, warnings });
+    const sheet = readBiffSheet(stream, source, { styles, strings, date1904, formulas: context, warnings, sources, skipped: book.xlsSkippedIds });
+    sheet.xlsSourceIndex = index;
     if (index === active) book.activeIndex = book.sheets.length;
     book.sheets.push(sheet);
   }
   if (!book.sheets.length) throw new Error(t("此 .xls 文件没有可打开的普通工作表。"));
   book.ensureVisibleActiveSheet();
   for (const sheet of book.sheets) sheet.styles = styles.styles.slice();
+  applyPrintNames(book.sheets, printNames, referenceSheets, warnings);
+  attachXlsCharts(book.sheets, warnings);
   book.importWarnings = [...warnings];
   return book;
 }
 
-function readName({ bytes, view }: BiffRecord): BiffName | undefined {
+function readName({ bytes, view }: BiffRecord, printNames: PrintName[]): BiffName | undefined {
   if (bytes.length < 15) throw new RangeError("BIFF name length");
   const flags = view.getUint16(0, true);
-  // Macro names and reserved names such as _FilterDatabase are not ordinary workbook names.
-  if (flags & 0x002e) return;
+  if (flags & 0x000e) return; // Macro or function name.
   const name = biffString(bytes, 14, view.getUint8(3));
   const size = view.getUint16(4, true);
   const scope = view.getUint16(8, true);
   if (name.end + size > bytes.length) throw new RangeError("BIFF name formula");
-  return {
-    name: name.text, scope, hidden: Boolean(flags & 1),
-    tokens: bytes.subarray(name.end, name.end + size),
-  };
+  const tokens = bytes.subarray(name.end, name.end + size);
+  const builtin = !!(flags & 0x20);
+  const kind = printNameKind(name.text, builtin);
+  if (kind) printNames.push({ kind, scope, tokens, builtin });
+  if (kind || builtin) return;
+  return { name: name.text, scope, hidden: Boolean(flags & 1), tokens };
 }

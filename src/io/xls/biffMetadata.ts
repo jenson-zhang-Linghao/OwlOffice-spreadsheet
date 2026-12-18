@@ -3,9 +3,9 @@ import type { DataValidation } from "../../model/WorkbookMetadata";
 import { MAX_XLS_COLS, biffCharacters, biffString, type BiffRecord } from "./biff";
 import { decodeBiffFormula, type BiffFormulaContext } from "./biffFormula";
 
-const URL_MONIKER = [0xe0, 0xc9, 0xea, 0x79, 0xf9, 0xba, 0xce, 0x11, 0x8c, 0x82, 0, 0xaa, 0, 0x4b, 0xa9, 0x0b];
-const RELATIONS = ["between", "notBetween", "equal", "notEqual", "greaterThan", "lessThan", "greaterThanOrEqual", "lessThanOrEqual"];
-const VALIDATIONS = ["none", "whole", "decimal", "list", "date", "time", "textLength", "custom"];
+export const URL_MONIKER = [0xe0, 0xc9, 0xea, 0x79, 0xf9, 0xba, 0xce, 0x11, 0x8c, 0x82, 0, 0xaa, 0, 0x4b, 0xa9, 0x0b];
+export const RELATIONS = ["between", "notBetween", "equal", "notEqual", "greaterThan", "lessThan", "greaterThanOrEqual", "lessThanOrEqual"];
+export const VALIDATIONS = ["none", "whole", "decimal", "list", "date", "time", "textLength", "custom"];
 
 export function biffRange(view: DataView, offset: number): CellRange {
   const range = new CellRange(view.getUint16(offset, true), view.getUint16(offset + 4, true),

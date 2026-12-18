@@ -11,6 +11,22 @@ export function readSharedStrings(records: BiffRecord[]): string[] {
   return strings;
 }
 
+// Only modify an unshared, unformatted string that still fits in the same
+// record. The caller owns this private stream copy and discards it on failure.
+export function patchSharedStrings(records: BiffRecord[], edits: Map<number, string>): boolean {
+  const count = records[0].view.getUint32(4, true);
+  const replacements = new Set(edits.values());
+  if (replacements.size !== edits.size) return false;
+  const cursor = new StringBlocks(records, 8);
+  for (let i = 0; i < count; i++) {
+    const text = edits.get(i);
+    if (text === undefined) {
+      if (replacements.has(cursor.richString())) return false;
+    } else if (!cursor.replacePlain(text)) return false;
+  }
+  return true;
+}
+
 export function readContinuedString(records: BiffRecord[], offset = 0): string {
   const cursor = new StringBlocks(records, offset);
   const length = cursor.uint(2);
@@ -22,6 +38,20 @@ class StringBlocks {
   private index = 0;
 
   constructor(private readonly records: BiffRecord[], private offset: number) {}
+
+  replacePlain(text: string): boolean {
+    if (this.uint(2) !== text.length) return false;
+    const flags = this.uint(1);
+    const bytes = this.current();
+    if (flags > 1 || this.offset + text.length * (1 + flags) > bytes.length) return false;
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      if (!flags && code > 255) return false;
+      bytes[this.offset++] = code & 255;
+      if (flags) bytes[this.offset++] = code >> 8;
+    }
+    return true;
+  }
 
   richString(): string {
     const count = this.uint(2);

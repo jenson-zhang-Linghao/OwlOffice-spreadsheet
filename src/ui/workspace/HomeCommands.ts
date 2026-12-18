@@ -1,10 +1,11 @@
+import { openRuleManager } from "../data/RuleManager";
 import { t } from "../../i18n/locale";
 import { ResizeCommand, captureDimensionSizes } from "../../edit/ResizeCommand";
 import { ReplaceCellsCommand, type CellReplacement } from "../../edit/ReplaceCellsCommand";
-import { translateFormula } from "../../edit/fillSeries";
+import { copyMovedCell, sortedCellChanges } from "../../edit/sortCells";
 import { formulaStub, guessNumberRange } from "../../formula/FormulaInsert";
 import { scanFormulaRefs } from "../../formula/formulaRefs";
-import { compareFilterValue, type AutoFilterJson } from "../../model/AutoFilter";
+import type { AutoFilterJson } from "../../model/AutoFilter";
 import { cellDisplay, cloneCell, isFormula, type Cell } from "../../model/Cell";
 import { CellRange } from "../../model/CellRange";
 import { CELL_STYLE_PRESETS, DEFAULT_COLOR_SCALE, TABLE_STYLE_PRESETS, clearRulesInRanges, parseHomeRange, type ConditionalRule, type StyledTable } from "../../model/HomeStyles";
@@ -135,16 +136,41 @@ export class HomeCommands {
   private fill(direction: FillDirection): void {
     const ws = this.workspace;
     const sheet = ws.sheet();
-    const range = ws.selection.range;
-    if (!range.multiple() || !this.canEdit(range) || sheet.merges.intersects(range)) return;
+    const range = ws.selection.range.clone();
+    if (ws.selection.ranges().length !== 1) return window.alert(t("请选择一个连续区域。"));
+    // A single row or column takes its source from the adjacent edge.
+    if (direction === "down") {
+      if (range.rowCount() === 1) {
+        do { range.sri--; } while (sheet.autoFilter.hiddenRows.has(range.sri));
+      } else {
+        while (range.sri <= range.eri && sheet.autoFilter.hiddenRows.has(range.sri)) range.sri++;
+      }
+    } else if (direction === "up") {
+      if (range.rowCount() === 1) {
+        do { range.eri++; } while (sheet.autoFilter.hiddenRows.has(range.eri));
+      } else {
+        while (range.eri >= range.sri && sheet.autoFilter.hiddenRows.has(range.eri)) range.eri--;
+      }
+    }
+    if (range.sri > range.eri) return;
+    if (range.colCount() === 1 && direction === "right") range.sci--;
+    if (range.colCount() === 1 && direction === "left") range.eci++;
+    if (range.sri < 0 || range.sci < 0 || range.eri >= sheet.rows.len || range.eci >= sheet.cols.len) return;
+    if (!this.canEdit(range)) return;
+    if (sheet.merges.intersects(range)) return window.alert(t("请先取消所选区域中的合并单元格。"));
     const changes: CellReplacement[] = [];
     range.each((ri, ci) => {
+      if (sheet.autoFilter.hiddenRows.has(ri)) return;
       const srcRi = direction === "down" ? range.sri : direction === "up" ? range.eri : ri;
       const srcCi = direction === "right" ? range.sci : direction === "left" ? range.eci : ci;
-      if (srcRi !== ri || srcCi !== ci) {
-        changes.push({ ri, ci, cell: copyMovedCell(sheet, srcRi, srcCi, ri, ci) });
-      }
+      if (srcRi === ri && srcCi === ci) return;
+      const cell = copyMovedCell(sheet, srcRi, srcCi, ri, ci) ?? {};
+      cell.comment = sheet.getCell(ri, ci)?.comment;
+      if (cell.comment) delete cell.note;
+      changes.push({ ri, ci, cell });
     });
+    if (sheet.dataValidations.length && !ws.acceptsInput(changes.map(({ ri, ci, cell }) =>
+      ({ ri, ci, text: cell?.text ?? "", value: cell?.value })))) return;
     this.replace(changes);
   }
 
@@ -221,6 +247,10 @@ export class HomeCommands {
     const ranges = ws.selection.ranges();
     const previous = sheet.conditionalRules;
     let next: ConditionalRule[];
+    if (kind === "manage" || kind === "new") {
+      if (!ws.canMutateStructure()) return ws.onLockedEdit?.();
+      return openRuleManager(ws, kind === "new");
+    }
     if (kind === "clear-all") {
       if (!ws.canMutateStructure()) return;
       next = [];
@@ -340,19 +370,7 @@ export class HomeCommands {
       window.alert(t("排序区域含合并单元格，请先取消合并。"));
       return;
     }
-    const column = ws.selection.ci;
-    const rows = Array.from({ length: range.rowCount() }, (_, index) => {
-      const ri = range.sri + index;
-      const cell = sheet.getCell(ri, column);
-      return { ri, value: String(cell?.value ?? cellDisplay(cell, sheet.getCellStyle(ri, column))) };
-    });
-    const sign = order === "asc" ? 1 : -1;
-    rows.sort((a, b) => !a.value || !b.value ? Number(!a.value) - Number(!b.value) : sign * compareFilterValue(a.value, b.value));
-    const changes: CellReplacement[] = [];
-    range.each((ri, ci) => {
-      const srcRi = rows[ri - range.sri].ri;
-      if (srcRi !== ri) changes.push({ ri, ci, cell: copyMovedCell(sheet, srcRi, ci, ri, ci) });
-    });
+    const changes = sortedCellChanges(sheet, range, ws.selection.ci, order);
     if (filterBounds && filter.sort) {
       const before = sheet.captureFilter();
       const after = { ...before, sort: null };
@@ -561,15 +579,6 @@ function askNumber(title: string, initial: string): number | undefined {
     return undefined;
   }
   return Number(answer);
-}
-
-function copyMovedCell(sheet: Sheet, srcRi: number, srcCi: number, ri: number, ci: number): Cell | undefined {
-  const cell = cloneCell(sheet.getCell(srcRi, srcCi));
-  if (cell?.text && cellIsFormula(cell, sheet.getCellStyle(srcRi, srcCi))) {
-    cell.text = translateFormula(cell.text, ri - srcRi, ci - srcCi, sheet.name);
-    delete cell.value;
-  }
-  return cell;
 }
 
 function sumCell(sheet: Sheet, ri: number, ci: number, fn: string, ref: string): Cell {

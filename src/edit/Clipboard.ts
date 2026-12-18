@@ -7,6 +7,7 @@ export interface ClipPayload {
   sheet: Sheet;
   range: CellRange;
   cells: Array<Array<Cell | undefined>>;
+  sourceRows: number[];
   spillChildren?: Set<string>;
 }
 
@@ -19,8 +20,12 @@ export class Clipboard {
       ? CellRange.cell(0, 0)
       : ranges.reduce((acc, item) => acc.union(item));
     const cells: Array<Array<Cell | undefined>> = [];
+    const sourceRows: number[] = [];
+    const filtered = mode === "copy" && sheet.autoFilter.hiddenRows.size > 0;
     const spillChildren = new Set<string>();
     for (let ri = box.sri; ri <= box.eri; ri += 1) {
+      if (filtered && sheet.isRowHidden(ri)) continue;
+      sourceRows.push(ri);
       const row: Array<Cell | undefined> = [];
       for (let ci = box.sci; ci <= box.eci; ci += 1) {
         const selected = ranges.some((item) => item.includes(ri, ci));
@@ -32,15 +37,15 @@ export class Clipboard {
         const anchor = cell && sheet.spills.childAnchor(ri, ci);
         if (cell && anchor) {
           cell.text = String(cell.value ?? "");
-          if (ranges.some((item) => item.includes(anchor.ri, anchor.ci))) {
-            spillChildren.add(`${ri - box.sri},${ci - box.sci}`);
+          if ((!filtered || !sheet.isRowHidden(anchor.ri)) && ranges.some((item) => item.includes(anchor.ri, anchor.ci))) {
+            spillChildren.add(`${cells.length},${ci - box.sci}`);
           }
         }
         row.push(cell);
       }
       cells.push(row);
     }
-    this.payload = { mode, sheet, range: box.clone(), cells };
+    this.payload = { mode, sheet, range: box.clone(), cells, sourceRows };
     if (spillChildren.size) this.payload.spillChildren = spillChildren;
     return this.payload;
   }

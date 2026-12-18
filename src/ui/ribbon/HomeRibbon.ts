@@ -91,6 +91,7 @@ export function homeRibbonMarkup(): string {
             ["condition-greaterThan", t("大于…")], ["condition-lessThan", t("小于…")], ["condition-between", t("介于…")],
             ["condition-equal", t("等于…")], ["condition-text", t("文本包含…")], ["condition-duplicate", t("重复值")],
             ["condition-color-scale", t("红黄绿色阶")],
+            ["condition-new", t("新建规则…")], ["condition-manage", t("管理规则…")],
             ["condition-clear-selection", t("清除选区规则")], ["condition-clear-all", t("清除整张表的规则")],
           ].map(([act, label]) => item(act, label)).join(""), "large")}
           ${menu(t("套用表格格式"), icons.tableFormat, TABLE_STYLE_PRESETS.map((style) => `<button type="button" data-act="table-${style.id}" class="ho-home-table-style" style="--style-bg:${style.header};--style-fg:#fff">${t(style.label)}</button>`).join(""), "large")}

@@ -11,6 +11,7 @@ import type { EditHost } from "./EditHost";
 
 export class InsertRowCommand implements EditCommand {
   private readonly sheet: Sheet;
+  private restoreReferences!: () => void;
   private snapshot!: Map<number, RowData>;
   private mergeSnap!: CellRange[];
   private filterSnap!: AutoFilterJson;
@@ -47,7 +48,7 @@ export class InsertRowCommand implements EditCommand {
     sheet.pageLayout = shiftPageLayout(sheet.pageLayout, "row", this.index, this.count);
     sheet.shiftFreeze("row", this.index, this.count);
     sheet.refreshFilterView();
-    shiftSheetFormulas(sheet, { type: "row", index: this.index, count: this.count });
+    this.restoreReferences = shiftSheetFormulas(sheet, { type: "row", index: this.index, count: this.count }, this.host.workbook);
     this.host.engine().recalculate(sheet);
     this.host.afterChange();
   }
@@ -61,6 +62,7 @@ export class InsertRowCommand implements EditCommand {
     sheet.styledTables = this.tableSnap;
     for (const [owner, charts] of this.chartSnap) owner.charts = charts;
     sheet.pageLayout = this.pageLayoutSnap;
+    this.restoreReferences();
     sheet.setFreeze(this.freezeSnap[0], this.freezeSnap[1]);
     this.host.engine().recalculate(sheet);
     this.host.afterChange();

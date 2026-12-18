@@ -1,5 +1,7 @@
 import { cloneCell, type Cell } from "../model/Cell";
 import { CellRange } from "../model/CellRange";
+import { parseTypedInput, writeParsedInput } from "../model/InputParse";
+import type { IncomingCell } from "./dataValidation";
 import type { Sheet } from "../model/Sheet";
 import type { EditCommand } from "./EditCommand";
 import type { EditHost } from "./EditHost";
@@ -13,7 +15,7 @@ export class ReplaceCellsCommand implements EditCommand {
   private rowLength = 0;
   private columnLength = 0;
 
-  constructor(private readonly host: EditHost, private readonly changes: CellReplacement[]) {
+  constructor(private readonly host: EditHost, private readonly changes: CellReplacement[] | IncomingCell[]) {
     this.sheet = host.sheet();
   }
 
@@ -23,11 +25,13 @@ export class ReplaceCellsCommand implements EditCommand {
     this.rowLength = sheet.rows.len;
     this.columnLength = sheet.cols.len;
     this.heights.clear();
-    for (const { ri, ci, cell } of this.changes) {
-      this.heights.set(ri, sheet.rows.get(ri)?.height);
+    for (const change of this.changes) {
+      const { ri, ci } = change;
+      if (!this.heights.has(ri)) this.heights.set(ri, sheet.rows.get(ri)?.height);
       sheet.rows.len = Math.max(sheet.rows.len, ri + 1);
       sheet.cols.len = Math.max(sheet.cols.len, ci + 1);
-      sheet.rows.setCell(ri, ci, cloneCell(cell));
+      if ("cell" in change) sheet.rows.setCell(ri, ci, cloneCell(change.cell));
+      else writeParsedInput(sheet, ri, ci, parseTypedInput(change.text, sheet.getCellStyle(ri, ci).numFmt));
     }
     this.refresh(true);
   }

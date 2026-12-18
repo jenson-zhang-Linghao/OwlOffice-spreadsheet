@@ -2,7 +2,7 @@ import { normalizeStyle, type BorderStyle, type CellStyle } from "../../model/Ce
 import { excelColorToCss } from "../xlsx/excelColor";
 import { biffString, type BiffRecord } from "./biff";
 
-const FORMATS: Record<number, string> = {
+export const FORMATS: Record<number, string> = {
   1: "0", 2: "0.00", 3: "#,##0", 4: "#,##0.00",
   5: '"$"#,##0;("$"#,##0)', 6: '"$"#,##0;[Red]("$"#,##0)',
   7: '"$"#,##0.00;("$"#,##0.00)', 8: '"$"#,##0.00;[Red]("$"#,##0.00)',
@@ -18,7 +18,7 @@ const FORMATS: Record<number, string> = {
   58: 'm"月"d"日"',
 };
 
-const BORDER = ["", "thin", "medium", "dashed", "dotted", "thick", "double", "hair",
+export const BORDER = ["", "thin", "medium", "dashed", "dotted", "thick", "double", "hair",
   "mediumDashed", "dashDot", "mediumDashDot", "dashDotDot", "mediumDashDotDot", "slantDashDot"];
 
 /** XF, Font and Palette indices are workbook-wide. Resolve once and intern the styles. */
@@ -68,15 +68,16 @@ export class BiffStyles {
     return style === undefined ? undefined : this.styles[style]?.numFmt;
   }
 
-  private convert(view: DataView): CellStyle {
-    if (view.byteLength < 20) throw new RangeError("BIFF XF length");
+  chartPalette(): string[] {
+    return Array.from({ length: 56 }, (_, i) => this.color(i + 8));
+  }
+
+  chartFormat(id: number): string | undefined {
+    return this.formats.get(id);
+  }
+
+  fontStyle(fontIndex: number): CellStyle {
     const style: CellStyle = {};
-    const xf = view.getUint16(4, true);
-    const parent = this.frames[xf >>> 4]?.view;
-    const protection = ((xf & 4) || (view.getUint8(9) & 128) ? undefined : parent)?.getUint16(4, true) ?? xf;
-    if (!(protection & 1)) style.locked = false;
-    if (protection & 2) style.hidden = true;
-    const fontIndex = view.getUint16(0, true);
     // BIFF reserves index 4 although it is not present in the Font record list.
     const font = this.fonts[fontIndex > 4 ? fontIndex - 1 : fontIndex];
     if (font) {
@@ -91,6 +92,18 @@ export class BiffStyles {
       if (flags & 8) style.strike = true;
     }
 
+    return style;
+  }
+
+  private convert(view: DataView): CellStyle {
+    if (view.byteLength < 20) throw new RangeError("BIFF XF length");
+    const style: CellStyle = {};
+    const xf = view.getUint16(4, true);
+    const parent = this.frames[xf >>> 4]?.view;
+    const protection = ((xf & 4) || (view.getUint8(9) & 128) ? undefined : parent)?.getUint16(4, true) ?? xf;
+    if (!(protection & 1)) style.locked = false;
+    if (protection & 2) style.hidden = true;
+    Object.assign(style, this.fontStyle(view.getUint16(0, true)));
     const fmt = view.getUint16(2, true);
     style.numFmt = this.formats.get(fmt) ?? FORMATS[fmt];
     const alignment = view.getUint8(6);
@@ -110,6 +123,11 @@ export class BiffStyles {
       const name = BORDER[(edges >>> (4 * i)) & 15];
       if (name) border[side] = [name, this.color(colors[i])];
     });
+    const diagonal = BORDER[(fills >>> 21) & 15];
+    if (diagonal && (edges >>> 30)) {
+      border.diagonal = { stroke: [diagonal, this.color((fills >>> 14) & 127)],
+        up: Boolean(edges & 0x80000000), down: Boolean(edges & 0x40000000) };
+    }
     if (Object.keys(border).length) style.border = border;
     if (fills >>> 26) style.bgcolor = this.color(view.getUint16(18, true) & 127, "#ffffff");
     return style;

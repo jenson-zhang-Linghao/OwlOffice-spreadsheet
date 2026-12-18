@@ -34,7 +34,8 @@ describe("native Excel 97–2003 open", () => {
     expect(sheet.getCellControlKind(1, 4)).toBe("dropdown");
     expect(validationOptions(book, sheet, sheet.dataValidations[0].formula1)).toEqual(["完成", "待办"]);
     expect(book.definedNames).toContainEqual(expect.objectContaining({ name: "SalesTotal", formula: "销售数据!$B$2" }));
-    expect(book.importWarnings).toEqual(["批注"]);
+    expect(book.importWarnings).toEqual([]);
+    expect(sheet.getCell(1, 3)).toMatchObject({ note: "这是一条中文备注", noteAuthor: "Author" });
     expect(sheet.getCell(1, 2)).toMatchObject({ text: "=选项!A1+B2", value: 500.25 });
 
     const engine = new FormulaEngine();
@@ -55,7 +56,11 @@ describe("native Excel 97–2003 open", () => {
     const book = parseXlsWorkbook(sample("legacy-charts").buffer);
     expect(book.sheets.map((sheet) => sheet.name)).toEqual(["渠道运营"]);
     expect(book.active().getCell(1, 1)?.text).toBe("渠道订单与准时履约");
-    expect(book.importWarnings).toContain("图表");
+    expect(book.active().xlsCharts).toHaveLength(3);
+    expect(book.active().charts.map(c => [c.kind, c.ref])).toEqual([
+      ["column", "B6:E18"], ["line", "B23:E35"], ["doughnut", "B40:C43"],
+    ]);
+    expect(book.importWarnings).toEqual([]);
   });
 
   it("retains cached values and reports undecodable formulas", () => {

@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import ExcelJS from "exceljs";
-import { parseCsvWorkbook } from "../../src/io/csv/readCsvWorkbook";
+import { parseCsvWorkbook, readCsvWorkbook } from "../../src/io/csv/readCsvWorkbook";
 import { writeCsvSheet } from "../../src/io/csv/writeCsvSheet";
 import { FormulaEngine } from "../../src/formula/FormulaEngine";
 import { XlsxWriter } from "../../src/io/xlsx/XlsxWriter";
@@ -97,4 +97,29 @@ describe("CSV save", () => {
     expect(reopened.getCell(1, 0)?.text).toBe("C;D");
     expect(reopened.getCell(0, 1)).toBeUndefined();
   });
+});
+
+it("yields CSV parsing between batches, honours cancellation and keeps quoted fields intact", async () => {
+  const data = bytes('001,"a\nb",3\r\n'.repeat(3000));
+  const stop = new AbortController();
+  let clock = 0;
+  const now = vi.spyOn(performance, "now").mockImplementation(() => clock += 10);
+  try {
+    const progress: number[] = [];
+    await expect(readCsvWorkbook(data, stop.signal, fraction => {
+      progress.push(fraction);
+      stop.abort();
+    })).rejects.toMatchObject({ name: "AbortError" });
+    expect(progress).toHaveLength(1);
+    expect(progress[0]).toBeGreaterThan(0);
+    expect(progress[0]).toBeLessThan(1);
+    const book = await readCsvWorkbook(data, new AbortController().signal, fraction => progress.push(fraction));
+    expect(progress.length).toBeGreaterThan(2);
+    expect(progress).toEqual([...progress].sort((a, b) => a - b));
+    expect(book.active().getCell(2999, 0)?.text).toBe("001");
+    expect(book.active().getCell(2999, 1)?.text).toBe("a\nb");
+    expect(book.active().getCell(2999, 2)?.value).toBe(3);
+  } finally {
+    now.mockRestore();
+  }
 });

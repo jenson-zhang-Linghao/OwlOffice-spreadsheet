@@ -16,15 +16,20 @@ export interface DataValidation {
 
 const validationRanges = new WeakMap<DataValidation, CellRange[]>();
 
+export function validationAreas(rule: DataValidation): CellRange[] {
+  let ranges = validationRanges.get(rule);
+  if (!ranges) {
+    ranges = (rule.attributes.sqref ?? "").trim().split(/\s+/).filter(Boolean).map(CellRange.valueOf);
+    validationRanges.set(rule, ranges);
+  }
+  return ranges;
+}
+
+export function validationAt(rules: readonly DataValidation[], ri: number, ci: number): DataValidation | undefined {
+  return rules.find((rule) => validationAreas(rule).some((range) => range.includes(ri, ci)));
+}
+
 export function listValidationAt(rules: readonly DataValidation[], ri: number, ci: number): DataValidation | undefined {
-  return rules.find((rule) => {
-    const { type, showDropDown, sqref } = rule.attributes;
-    if (type !== "list" || showDropDown === "1" || showDropDown === "true" || !sqref) return false;
-    let ranges = validationRanges.get(rule);
-    if (!ranges) {
-      ranges = sqref.trim().split(/\s+/).filter(Boolean).map(CellRange.valueOf);
-      validationRanges.set(rule, ranges);
-    }
-    return ranges.some((range) => range.includes(ri, ci));
-  });
+  const rule = validationAt(rules, ri, ci);
+  return rule?.attributes.type === "list" && !["1", "true"].includes(rule.attributes.showDropDown) ? rule : undefined;
 }

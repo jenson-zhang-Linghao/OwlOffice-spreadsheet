@@ -85,6 +85,12 @@ export class InputController {
     }
     const meta = event.metaKey || event.ctrlKey;
     const key = event.key;
+    if (!meta && event.altKey && !event.shiftKey && key === "ArrowDown"
+      && ws.sheet().autoFilter.includes(ws.selection.ri, ws.selection.ci) && ws.canMutateStructure()) {
+      event.preventDefault();
+      ws.openFilterMenu(ws.selection.ci);
+      return;
+    }
     if (isFormulaBarExpandKey(event)) {
       event.preventDefault();
       ws.formulaBarExpand?.();
@@ -176,6 +182,16 @@ export class InputController {
     if (!event.altKey && (hideRow || hideColumn)) {
       event.preventDefault();
       ws.setDimensionsHidden(hideRow ? "row" : "column", !event.shiftKey);
+      return true;
+    }
+    if (!event.shiftKey && !event.altKey && (lower === "d" || lower === "r") && !ws.isReadOnly()) {
+      event.preventDefault();
+      if (!event.repeat) ws.homeCommands.run(lower === "d" ? "fill-down" : "fill-right");
+      return true;
+    }
+    if (event.shiftKey && !event.altKey && lower === "l") {
+      event.preventDefault();
+      if (!event.repeat) ws.toggleAutoFilter();
       return true;
     }
     if (lower === "z") {
@@ -408,7 +424,7 @@ export class InputController {
     }
     if (event.key === "Enter") {
       event.preventDefault();
-      ws.commitEdit(event.shiftKey ? "up" : "down");
+      ws.commitEdit(event.ctrlKey || event.metaKey ? "selection" : event.shiftKey ? "up" : "down");
       return;
     }
     if (event.key === "Tab") {

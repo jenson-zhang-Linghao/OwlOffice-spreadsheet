@@ -59,6 +59,8 @@ export class ClearRangeCommand implements EditCommand {
           delete cell.text;
           delete cell.value;
           delete cell.formulaResult;
+          delete cell.cachedFormula;
+          delete cell.xlsResultOnly;
           delete cell.hyperlink;
           delete cell.hyperlinkTooltip;
         }
